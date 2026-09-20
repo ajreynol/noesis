@@ -11,8 +11,8 @@ can be wrong about it. The proposal is that the meaning of a signature be a
 definitions**, and that the relation between them be a **theorem** rather than a
 convention.
 
-That is the `noesis` entry as the ecosystem reserved it. What this charter adds
-is that it is being built, and what it is being built *as*.
+That is the `noesis` entry as the ecosystem first wrote it down. What this
+charter adds is that it is being built, and what it is being built *as*.
 
 ## The charter
 
@@ -99,10 +99,11 @@ to be a child project, so reaching it is also the instruction to leave.
   compiler tree's, by role, and it is the one input here that this project cannot
   supply for itself. [docs/prerequisites.md](docs/prerequisites.md) says what
   turns on it.
-- **Reporting defects, and taking the name.** Findings leave through this
-  repository's ordinary discipline, carried by a person. The name is reserved in
-  the ecosystem's register, which kanon keeps, and the entry that would say it is
-  taken is a person's edit in somebody else's tree; nothing here makes it.
+- **Reporting defects, and editing the register.** Findings leave through this
+  repository's ordinary discipline, carried by a person. The ecosystem's names
+  are kanon's register, and the entry recording this project — including any
+  later change to it — is a person's edit in somebody else's tree; nothing here
+  makes one.
 
 **Publishing stance.** **Not yet, and the condition is goal 3.** There is no
 `report/`. What exists is a charter, a pass ledger and the 609 lines of
@@ -171,12 +172,18 @@ semantics be something a reader **understands** by reading a definition, rather
 than something a program produces and nobody reads.
 
 The etymology is the ecosystem's rather than this project's: the name was coined
-in [`why-eunoia.md`][why] before there was anything to attach it to, and the
-register carries it under *reserved, and free to take*. **This directory has not
-taken it.** A name is claimed when a person adds a line to the register saying
-where it lives, that file is in anoieu's tree, and nothing here edits it. A
-reader who finds `noesis` reserved rather than started should read that as an
-edit that is owed, and the entry it is owed is *started, in eudaimonia*.
+in [`why-eunoia.md`][why] before there was anything to attach it to.
+
+**The register, and the edit that is no longer owed.** The ecosystem's names
+live in [kanon's glossary][names], and `noesis` **is** in it — recorded as a
+child project of eudaimonia, with this charter as what the entry points at, and
+with the parent and the path recorded alongside it in kanon's inventory. Read on
+2026-09-20. The register also stopped being a vocabulary of *reserved* and
+*taken* when it became a dictionary, so the earlier account here — that the
+entry read *reserved, and free to take*, and that an edit recording its start
+was owed — describes a page that no longer exists. That line is a person's edit
+in somebody else's tree, which is the only way it could have got there; this
+directory neither made it nor asked for it.
 
 ## Where this stands with the audit that placed it
 
@@ -290,3 +297,4 @@ still stated as fact rather than as intention.*
 [p3]: https://github.com/ajreynol/kanon/blob/main/tools/ynoia/docs/proposals.md
 [why]: https://github.com/ajreynol/kanon/blob/main/tools/ynoia/docs/why-eunoia.md
 [ready]: https://github.com/cvc5/ethos/blob/main/docs/noesis-readiness.md
+[names]: https://github.com/ajreynol/kanon/blob/main/docs/glossary.md#noesis
