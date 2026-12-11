@@ -1,5 +1,10 @@
 # Open question 7, from this side
 
+> **Parked on 2026-12-10.** This page was written for noesis's first charter, a
+> verified Eunoia compiler. "The charter" and the goal numbers below mean
+> [that charter](https://github.com/ajreynol/eudaimonia/blob/98872c1/tools/noesis/README.md),
+> not the current one. [What would restart it](README.md#parked-the-compiler).
+
 > **Where is the line between the invariant core and what a signature
 > contributes?** eudaimonia's blocker and arrangement **B**'s design question
 > are the same question, and euthyna cannot advise logos on modularizing

@@ -1,5 +1,10 @@
 # What this rests on
 
+> **Parked on 2026-12-10.** This page was written for noesis's first charter, a
+> verified Eunoia compiler. "The charter" and the goal numbers below mean
+> [that charter](https://github.com/ajreynol/eudaimonia/blob/98872c1/tools/noesis/README.md),
+> not the current one. [What would restart it](README.md#parked-the-compiler).
+
 The three things [`P3`][p3] named as prerequisites for the noesis entry, what
 state each is in, and — the part that changed when a person set a concrete goal —
 which of them this project **waits on** and which it merely **wants**.

@@ -1,32 +1,30 @@
 # Documentation
 
-Every document in this child project, and what each one is for. The charter,
-[`../README.md`](../README.md), is the entry point and everything here assumes it
-has been read — in particular what the goal is (a Eunoia compiler in Lean, with a
-per-pass claim about what is proved, validated or merely checked) and what it
-refuses (authority over what a `.eos` file means, which stays with the compiler
-that exists).
+[The charter](../README.md) is the entry point. It was replaced on 2026-12-10:
+noesis now defines how text becomes a term, and no longer aims at a verified
+Eunoia compiler.
 
-| document | what it is for |
+**Nothing is written for the current charter yet.** Its first goal is a proved
+fragment of SMT-LIB problem files.
+
+## Parked: the compiler
+
+These belong to [the first charter](https://github.com/ajreynol/eudaimonia/blob/98872c1/tools/noesis/README.md).
+They are kept, with a note added at the top of each page, but are not maintained
+and are no part of the current goals.
+
+| parked | what it is |
 | --- | --- |
-| [`question-7.md`](question-7.md) | Where the invariant core stops and a signature begins, read from this tree's evidence — the three partial answers this repository already holds, the different line the compiler's tree draws under the same name, and why a compiler written before this is settled will hardcode one calculus. Goal 1. |
-| [`passes.md`](passes.md) | The pass ledger: every pass of the compiler, noesis's counterpart, the strength that counterpart can carry — proved, validated per run, or checked — and what remains in the trusted base when all of it works. Goal 2. |
-| [`prerequisites.md`](prerequisites.md) | What this work rests on: the audit's three prerequisites re-read as a trusted-base ledger, which one this project waits on and which it merely wants. |
-| [`eos-in-lean.md`](eos-in-lean.md) | What a Lean definition of `smt.eos` looks like: the half that is cheap, the four things that do not go through, and the finding that the meaning of a `.eos` file is not a function of the `.eos` file. Goal 4, first pass, with the code in [`../lean/`](../lean/Eos.lean). |
+| [`question-7.md`](question-7.md) | where the invariant core of a checker stops and a signature begins, from this repository's evidence |
+| [`passes.md`](passes.md) | every pass of `ethos-eoc`, and whether a Lean counterpart could be proved, validated per run, or only checked |
+| [`prerequisites.md`](prerequisites.md) | what a verified compiler would rest on, and which project owns each part |
+| [`eos-in-lean.md`](eos-in-lean.md) | what a Lean definition of `smt.eos` looks like, and the four things that do not go through |
+| [`../lean/Eos.lean`](../lean/Eos.lean) | that definition, for the core symbols, with 23 guards against the generated Lean. [`../lean/check.sh`](../lean/check.sh) runs them |
 
-The documents the charter promises and that do not exist yet, each waiting on
-something specific rather than on a schedule:
+**Restart it if** many calculi need sound checkers, or if people come to rely on
+the verification conditions `ethos-eoc` generates.
 
-- **the probe** (goal 3) — `linear_patterns` in Lean with its theorem. The first
-  thing here that is code, and the first that can fail informatively;
-- **the preservation statements** (goal 4), one per pass, which are not writable
-  before [`question-7.md`](question-7.md) has a second calculus in it, because a
-  statement written against one calculus is a statement about that calculus.
-  [`eos-in-lean.md`](eos-in-lean.md) is the other half of that goal — the
-  definitions a statement would be written over — and it found a second reason
-  five of the six aggregates are not statable yet, which is nearer than the
-  second calculus and is this project's own to fix;
-- **the compiler and its theorem** (goal 5).
-
-None of these absences is a gap to be filled on a schedule. A document written
-before its evidence is worth less than the space where it would go.
+**Where to restart.** What exists is a fragment of a semantics, not a verified
+compiler. Recheck it against the current compiler and Lean versions first: it was
+measured at ethos `140716f7` and logos `be479120`, with Lean 4.33.0. The first
+probe is still a preservation theorem for `linear_patterns`.

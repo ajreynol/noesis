@@ -1,5 +1,10 @@
 # The pass ledger
 
+> **Parked on 2026-12-10.** This page was written for noesis's first charter, a
+> verified Eunoia compiler. "The charter" and the goal numbers below mean
+> [that charter](https://github.com/ajreynol/eudaimonia/blob/98872c1/tools/noesis/README.md),
+> not the current one. [What would restart it](README.md#parked-the-compiler).
+
 Every pass the compiler has, what noesis's counterpart is, and which of the three
 strengths that counterpart can carry. **Goal 2**, and nothing below goal 2 in the
 charter is well-posed before this page is right.
