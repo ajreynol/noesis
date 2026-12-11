@@ -4,8 +4,23 @@
 noesis now defines how text becomes a term, and no longer aims at a verified
 Eunoia compiler.
 
-**Nothing is written for the current charter yet.** Its first goal is a proved
-fragment of SMT-LIB problem files.
+**A first sketch exists, for CPC proofs rather than problem files.** On
+2026-12-11 the maintainer chose to start with the assumptions of CPC proofs. The
+charter's goal 1 still names problem files and has not been changed.
+
+| file | what it is |
+| --- | --- |
+| [`../Noesis/Meaning.lean`](../Noesis/Meaning.lean) | the definition: what the assumptions of a proof file mean, given a model. It builds no term. `Refuted` is what a checker's `correct` should mean |
+| [`../Noesis/Examples.lean`](../Noesis/Examples.lean) | the three parser bugs of logos #552, each proved to change a satisfiable assumption into an unsatisfiable one |
+
+`lake build` in `tools/noesis` checks both, on logos's Lean (4.36.0). No reader
+is proved against the definition yet. Logos's parser cannot be, because its
+term reader is `partial`.
+
+**The charter's description of `define` disagrees with the manual.** The charter
+says the Eunoia user manual makes `define` capture. The manual at ethos
+`15630b7a` (line 168) calls it a hygienic macro, and the definition follows the
+manual.
 
 ## Parked: the compiler
 

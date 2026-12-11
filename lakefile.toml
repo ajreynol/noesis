@@ -1,0 +1,6 @@
+name = "noesis"
+version = "0.1.0"
+defaultTargets = ["Noesis"]
+
+[[lean_lib]]
+name = "Noesis"
