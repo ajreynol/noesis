@@ -1,5 +1,6 @@
 import Noesis.Lexer
 import Noesis.Show
+import Noesis.Cvc5Lowering
 
 /-!
 # The `noesis` command
@@ -9,6 +10,7 @@ noesis tokens (--signature | --proof) FILE
 noesis signature FILE
 noesis proof [--signature SIG] FILE
 noesis problem [--signature SIG] FILE
+noesis cvc5 [--signature SIG] FILE
 ```
 
 `tokens` prints the tokens of a file, one per line, with `\`, newline, return
@@ -26,6 +28,9 @@ includes. `probes/terms/` compares the terms with the ones ethos builds.
 `problem` prints the term the problem reader (`Noesis.Problem`) gives each
 assertion of an SMT-LIB problem, escaped in the same way, and each command it
 refuses. `probes/problems/` checks that a proof's assumptions are among them.
+
+`cvc5` prints the typed assertion trees of the pre-solving parser model.
+With `--signature`, it prints the explicit CPC terms of the assertions.
 
 `include` is resolved from the directory of the file that has it, and a file
 already included is not read again. The definitions do not read `include`:
@@ -46,7 +51,8 @@ def usage : String :=
   "usage: noesis tokens (--signature | --proof) FILE\n" ++
   "       noesis signature FILE\n" ++
   "       noesis proof [--signature SIG] FILE\n" ++
-  "       noesis problem [--signature SIG] FILE"
+  "       noesis problem [--signature SIG] FILE\n" ++
+  "       noesis cvc5 [--signature SIG] FILE"
 
 def lexicon? : String → Option Lexicon
   | "--signature" => some .signature
@@ -153,6 +159,23 @@ def runProblem (sig : Option String) (file : String) : IO UInt32 := do
     The reader reads the whole problem: {if whole then "yes" else "no"}."
   return 0
 
+def runCvc5 (signature : Option String) (file : String) : IO UInt32 := do
+  let some problem := Cvc5.readText (← readText file)
+    | IO.eprintln s!"{file}: outside the cvc5 parser fragment"; return 1
+  match signature with
+  | none =>
+    for expr in problem.assertions do
+      IO.println (Cvc5.showExpr expr)
+  | some sig =>
+    let cmds ← load .signature sig (← IO.mkRef [])
+    let some scope := elabSignature Scope.builtin cmds
+      | IO.eprintln s!"{sig}: could not read the signature"; return 1
+    let some terms := Cvc5.lowerScript scope problem
+      | IO.eprintln s!"{file}: could not lower every assertion to CPC"; return 1
+    for term in terms.assertions do
+      IO.println (escape (showTerm term).toList)
+  return 0
+
 def main (args : List String) : IO UInt32 := do
   try
     match args with
@@ -169,6 +192,8 @@ def main (args : List String) : IO UInt32 := do
     | ["proof", file] => runProof none file
     | ["problem", "--signature", sig, file] => runProblem (some sig) file
     | ["problem", file] => runProblem none file
+    | ["cvc5", "--signature", sig, file] => runCvc5 (some sig) file
+    | ["cvc5", file] => runCvc5 none file
     | _ => IO.eprintln usage; return 2
   catch e =>
     IO.eprintln e

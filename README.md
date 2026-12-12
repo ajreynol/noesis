@@ -81,17 +81,17 @@ on that capture. An SMT-LIB `let` preserves lexical scope.
 
 ## Goals, in order
 
-1. **Verify the first CPC assumption reader.** Start with Booleans and integers,
-   declarations of constants and functions, `define`, `assume`, and binders
-   over `@var` variables. The standalone reader has a text agreement theorem,
-   and a probe feeds its translated assumptions to Kairos. The remaining
-   step is to relate the values of those terms in the two models and compose
-   that with Kairos's `correct` theorem for a proof supplied on its own.
-2. **Model the cvc5 problem parser on the same fragment.** Specify in Lean
-   which Boolean and integer inputs a pinned safe-mode cvc5 accepts and how
-   it elaborates them into typed terms. Compare acceptance and term structure
-   against cvc5 before solving, then prove that lowering those terms into CPC
-   preserves their meaning.
+1. **Verify the first CPC assumption reader.** Done for the initial fragment.
+   The standalone Kairos integration proves refutation of the assumptions in
+   the original CPC text. It covers Boolean and integer terms, declarations of
+   constants and curried functions, `define`, `assume`, and single-variable
+   universal quantifiers over `@var` variables.
+   [Standalone checker](docs/spec.md#standalone-cpc-reader)
+2. **Model the cvc5 problem parser.** The quantifier-free Boolean and integer
+   fragment has a typed model, a differential check against pinned safe-mode
+   cvc5, and a proof that lowering preserves the value of supported assertions.
+   Extending the typed model to quantified inputs remains open.
+   [Parser model](docs/spec.md#cvc5-parser-model)
 3. **Verify the reference-file path.** Compose the problem reader's theorem
    with the checker model and the assumption membership check. Kairos
    `--reference` is the intended first integration. A `correct` result should
@@ -136,8 +136,9 @@ project that imports the definition is choosing to state its theorem against it.
 ## What remains trusted
 
 The language definitions and lexical grammar, the decoding of the file's bytes
-into characters, Lean, and each project's link between Noesis's terms and its
-own. Tests compare the grammar with Ethos and will compare the problem parser
+into characters, and Lean. The initial standalone Kairos fragment has a
+proved model link. Other integrations must establish their own link between
+models. Tests compare the grammar with Ethos and will compare the problem parser
 model with a pinned cvc5. A proof that cvc5's C++ implementation follows the
 model is a separate milestone.
 
@@ -159,8 +160,8 @@ and terms for comparison with other readers. The intended first user is
 Kairos, subject to its maintainer's agreement.
 
 **Publishing stance** remains *not yet*. The lexer and first SMT-LIB reader have
-agreement theorems. The standalone CPC agreement theorem reaches the original
-text in Noesis's model. The link to the checker model is still open.
+agreement theorems. The standalone Kairos theorem reaches the original
+CPC text on the first fragment.
 
 **Eudaimonia is its home** because every checker eudaimonia generates carries an
 unverified parser, so the parent gains from the result directly.

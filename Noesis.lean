@@ -9,3 +9,6 @@ import Noesis.Capture
 import Noesis.Show
 import Noesis.Problem
 import Noesis.ProblemAgrees
+import Noesis.Cvc5
+import Noesis.Cvc5Lowering
+import Noesis.Cvc5Agrees
