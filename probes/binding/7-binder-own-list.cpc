@@ -1,0 +1,5 @@
+; expect: correct
+(include "sig.eo")
+; A binder's variables are listed with the constructor its declaration names:
+; (all ((x Int)) (P x)) is (all (bind x none) (P x)).
+(step s1 true :rule same :args ((all ((x Int)) (P x)) (all (bind (@var "x" Int)) (P (@var "x" Int)))))

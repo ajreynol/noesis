@@ -9,17 +9,21 @@ replaced on 2026-12-10, and noesis no longer aims at a verified Eunoia compiler.
 | --- | --- |
 | [`spec.md`](spec.md) | the target: the three definitions, what is proved about each parser, the two theorems about a checker's `correct` they serve, and how far the code is from it |
 | [`../Noesis/Sexp.lean`](../Noesis/Sexp.lean) | s-expressions, in logos's shape |
+| [`../Noesis/Lexer.lean`](../Noesis/Lexer.lean) | ethos's lexical grammar, from characters to s-expressions, and a reader proved to return exactly what it allows |
 | [`../Noesis/SmtLib.lean`](../Noesis/SmtLib.lean) | the SMT-LIB definition: what a problem file's assertions mean, given a model. It builds no term |
 | [`../Noesis/Eunoia.lean`](../Noesis/Eunoia.lean) | the Eunoia definition: the term an expression of a signature or a proof stands for |
-| [`../Noesis/Cpc.lean`](../Noesis/Cpc.lean) | the CPC definition: those terms valued in a model of CPC's operators, and `Refuted` |
+| [`../Noesis/Cpc.lean`](../Noesis/Cpc.lean) | the CPC definition: those terms valued in a model of the signature's operators, and `Refuted`. It is written for any signature in the fragment |
 | [`../Noesis/Probes.lean`](../Noesis/Probes.lean) | the Eunoia definition against ethos: the binding probes and cases of sugar, each proved to give the term ethos builds |
 | [`../Noesis/Capture.lean`](../Noesis/Capture.lean) | one text that is a refuted CPC proof and a satisfiable SMT-LIB problem, because only Eunoia captures |
 | [`../Noesis/Examples.lean`](../Noesis/Examples.lean) | the three parser bugs of logos #552, written as problem files, each proved to change a satisfiable assertion into an unsatisfiable one |
-| [`../probes/binding/`](../probes/binding/) | six small proofs that show how ethos binds names, each with its expected verdict. `run.sh path/to/ethos` checks them |
+| [`../probes/binding/`](../probes/binding/) | eight small proofs that show how ethos binds names, each with its expected verdict. `run.sh path/to/ethos` checks them |
+| [`../probes/lexer/`](../probes/lexer/) | compares the grammar with ethos's own lexer, on files and on random text. `run.sh path/to/ethos-checkout [FILE...]` builds ethos's lexer and runs it |
+| [`../Main.lean`](../Main.lean) | the `noesis` command. `noesis tokens (--signature \| --proof) FILE` prints a file's tokens |
 
-`lake build` in `tools/noesis` checks the Lean, on logos's Lean (4.36.0). No
-parser exists yet. Logos's parser cannot be as it is written, because its
-term reader is `partial`.
+`lake build` in `tools/noesis` checks the Lean, on logos's Lean (4.36.0), and
+`lake build noesis` builds the command. The lexer is proved. No reader of
+meaning, from s-expressions to a checker's terms, exists yet. Logos's cannot be
+proved as it is written, because its term reader is `partial`.
 
 **`define` is hygienic for symbols and captures variables.** The Eunoia manual
 says both, at lines 170 and 635 of ethos `e13c7a42`, and ethos does both: a

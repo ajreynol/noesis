@@ -1,12 +1,18 @@
 import Noesis.Eunoia
 
 /-!
-# What the assumptions of a CPC proof mean
+# What the assumptions of a proof mean
 
-A CPC proof is a Eunoia file over CPC's signature. `Noesis.Eunoia` says which
-term each assumption stands for. This file gives each of those terms a value, in
-a model of CPC's operators, and says what a checker's `correct` about the proof
-should mean when it is not given the problem.
+A proof is a Eunoia file over a signature. `Noesis.Eunoia` says which term each
+assumption stands for. This file gives each of those terms a value, in a model
+of the signature's operators, and says what a checker's `correct` about the
+proof should mean when it is not given the problem.
+
+Nothing here is particular to CPC. What a constant of the signature means is the
+model's, and how a binder writes its variables is the signature's: `forall`,
+declared `:binder @list`, takes a list built with `@list` and ended by its nil.
+CPC is the signature this project is for, and its examples use CPC's
+declarations. The signature's own rules and programs are not studied here.
 
 A term's value depends on a value for each constant the proof declares, and on a
 value for each variable, which is a name and a type. A quantifier, such as
@@ -23,8 +29,8 @@ open Noesis.Eunoia
 /-! ## What the caller supplies -/
 
 /--
-What CPC's signature and its model supply. The definitions below decide only how
-a term's value is put together from the values of its parts. What the operators
+What a model of the signature supplies. The definitions below decide only how a
+term's value is put together from the values of its parts. What the operators
 mean belongs to the model.
 -/
 structure Model where
@@ -48,8 +54,9 @@ structure Model where
   /-- Apply a function value to one argument. -/
   apply : Val → Val → Option Val
   /--
-  Which constants are quantifiers: `some true` for a universal one such as
-  `forall`, and `some false` for an existential one such as `exists`.
+  Which binders are quantifiers: `some true` for a universal one such as
+  `forall`, and `some false` for an existential one such as `exists`. That a
+  constant is a binder, and how it writes its variables, is the signature's.
   -/
   quantifier : String → Option Bool
 
@@ -71,12 +78,26 @@ abbrev Model.true : M.Val := M.bool True
 
 /-! ## Terms -/
 
-/-- The variables of a binder's list, `(eo::List::cons x … eo::List::nil)`. -/
-def binderList : Term → Option (List (String × Term))
-  | .const "eo::List::nil" => some []
-  | .app (.app (.const "eo::List::cons") (.var x ty)) rest => do
-    let vs ← binderList rest
-    some ((x, ty) :: vs)
+/--
+How the binder `q` writes its variables, if the signature declares it
+`:binder cons`: the constant its list is built with, and that list's nil. For
+CPC's `forall` they are `eo::List::cons` and `eo::List::nil`, which `@list` names.
+A `cons` with no nil is outside the fragment.
+-/
+def binderShape (sig : Scope) (q : String) : Option (String × Term) :=
+  match sig.find q with
+  | some (.const (some (.binder cons))) =>
+    match declHead sig cons with
+    | some (.sugar c (some (.rightAssocNil nil))) => some (c, nil)
+    | _ => none
+  | _ => none
+
+/-- The variables of a list `(cons x … nil)`. -/
+def binderList (cons : String) (nil : Term) (t : Term) : Option (List (String × Term)) :=
+  if t = nil then some [] else
+  match t with
+  | .app (.app (.const c) (.var x ty)) rest =>
+    if c = cons then ((x, ty) :: ·) <$> binderList cons nil rest else none
   | _ => none
 
 /--
@@ -100,26 +121,27 @@ def constValue (I : String → Option M.Val) (c : String) : Option M.Val :=
 
 /--
 The value of a term under `I`, which gives the proof's constants their values,
-and `σ`, which gives the variables theirs.
+and `σ`, which gives the variables theirs. `sig` is the scope the signature
+leaves, which says how each binder writes its variables.
 -/
-def value (I : String → Option M.Val) : Assignment M → Term → Option M.Val
+def value (sig : Scope) (I : String → Option M.Val) : Assignment M → Term → Option M.Val
   | σ, .var x ty => σ x ty
   | _, .const c => constValue M I c
   | _, .numeral n => M.numeral n
   | _, .string s => M.string s
   | _, .param _ => none
   | σ, .app (.app (.const q) vars) body =>
-    match M.quantifier q with
-    | some universal => do
-      let xs ← binderList vars
-      quantify M universal (fun σ' => value I σ' body) σ xs
-    | none => do
+    match M.quantifier q, binderShape sig q with
+    | some universal, some (cons, nil) => do
+      let xs ← binderList cons nil vars
+      quantify M universal (fun σ' => value sig I σ' body) σ xs
+    | _, _ => do
       let f ← constValue M I q
-      let g ← M.apply f (← value I σ vars)
-      M.apply g (← value I σ body)
+      let g ← M.apply f (← value sig I σ vars)
+      M.apply g (← value sig I σ body)
   | σ, .app f a => do
-    let fv ← value I σ f
-    let av ← value I σ a
+    let fv ← value sig I σ f
+    let av ← value sig I σ a
     M.apply fv av
 
 /-! ## Proofs -/
@@ -138,7 +160,7 @@ every assumption true. `sig` is the scope the proof's signature leaves.
 -/
 def Satisfiable (sig : Scope) (proof : List Sexp) : Prop :=
   ∃ p J, elabProof sig proof = some p ∧ Sorted M p J ∧
-    ∀ t ∈ p.assumptions, value M (interp M p J) .empty t = some M.true
+    ∀ t ∈ p.assumptions, value M sig (interp M p J) .empty t = some M.true
 
 /--
 What a checker's `correct` should mean when it is not given the problem: the
@@ -148,7 +170,7 @@ from counting as refuted.
 -/
 def Refuted (sig : Scope) (proof : List Sexp) : Prop :=
   (∃ p, elabProof sig proof = some p ∧ ∀ J, Sorted M p J →
-    ∀ t ∈ p.assumptions, (value M (interp M p J) .empty t).isSome) ∧
+    ∀ t ∈ p.assumptions, (value M sig (interp M p J) .empty t).isSome) ∧
   ¬ Satisfiable M sig proof
 
 end Noesis.Cpc

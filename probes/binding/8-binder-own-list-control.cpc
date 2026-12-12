@@ -1,0 +1,4 @@
+; expect: error
+(include "sig.eo")
+; The control for probe 7: a list of another variable is another term.
+(step s1 true :rule same :args ((all ((x Int)) (P x)) (all (bind (@var "y" Int)) (P (@var "y" Int)))))

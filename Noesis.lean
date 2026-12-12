@@ -1,4 +1,5 @@
 import Noesis.Sexp
+import Noesis.Lexer
 import Noesis.SmtLib
 import Noesis.Examples
 import Noesis.Eunoia

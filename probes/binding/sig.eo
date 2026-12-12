@@ -1,10 +1,15 @@
 ; The least signature that shows how a proof binds names: integers, one
 ; predicate, a binder, the CPC spelling of a variable, and a rule whose step
-; checks only that its two arguments are the same term.
+; checks only that its two arguments are the same term. `all` is a binder whose
+; list has its own constructor, `bind`, rather than eo::List::cons.
 (declare-const Int Type)
 (declare-const String Type)
 (declare-consts <string> String)
 (declare-const P (-> Int Bool))
 (declare-const forall (-> eo::List Bool Bool) :binder eo::List::cons)
 (define @var ((s String) (T Type)) (eo::var s T))
+(declare-const Vars Type)
+(declare-const none Vars)
+(declare-const bind (-> Int Vars Vars) :right-assoc-nil none)
+(declare-const all (-> Vars Bool Bool) :binder bind)
 (declare-rule same ((a Bool) (b Bool)) :args (a b) :requires (((eo::eq a b) true)) :conclusion true)

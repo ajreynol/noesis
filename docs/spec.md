@@ -55,11 +55,15 @@ definition. The three bugs of logos #552 were of this kind: logos printed
 | layer | the definition | the parser |
 | --- | --- | --- |
 | bytes to characters | none: UTF-8 decoding is trusted | Lean's |
-| characters to s-expressions | a grammar, as a relation between a string and a list of `Sexp` | a lexer and bracket matcher, proved to return the derivation the grammar allows |
+| characters to s-expressions | a grammar, as a relation between characters and a list of `Sexp`: `Reads` in [`Lexer.lean`](../Noesis/Lexer.lean) | a lexer and bracket matcher, `readChars`, proved to return exactly what the grammar allows |
 | s-expressions to meaning | one per language, below | a reader into the checker's terms, proved to agree with it |
 
 The grammars are close and not equal. A CPC proof writes the rational `49/100`,
 which is not an SMT-LIB token, where its problem file writes the decimal `0.49`.
+Ethos reads both kinds of file with one grammar, and noesis's grammar is ethos's.
+SMT-LIB's own is narrower: it has no rationals, and no numerals with a leading
+zero, such as `007`. The SMT-LIB definition gives such atoms no meaning, so the
+difference does not reach a theorem.
 
 ## Binding: where the languages differ
 
@@ -150,6 +154,10 @@ declared constants, and under none of them are all of its assumptions true.
 - **A CPC proof is a Eunoia file over `Cpc.eo`.** Its terms are read by the
   Eunoia definition with CPC's declarations in scope. Then they are valued in a
   model of CPC's operators. Logos's model is the intended one.
+- **Nothing in the definition is particular to CPC.** It reads a proof over any
+  signature whose declarations are in the fragment, and how a binder lists its
+  variables is taken from the signature's `:binder`. CPC is the signature it is
+  for. What a signature's rules and programs mean is not studied.
 - **Only the commands that bear on assumptions count:** declarations, `define`
   and `assume`. `step`, `assume-push` and `step-pop` are skipped. If a step is
   misread, the checker checks a different proof of the same assumptions, and
@@ -190,18 +198,31 @@ As of 2026-12-11, `lake build` proves everything below. Nothing uses `sorry`.
 
 | part | exists | missing |
 | --- | --- | --- |
-| characters to s-expressions | `Sexp`, in logos's shape | the grammar, the lexer, any theorem |
+| characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs, a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
 | SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean): atoms, application, `let`, `forall`, `exists`; declarations, `define-fun`, `assert`, `check-sat`; `Satisfiable` and `Unsatisfiable` | the rest of goal 2, a parser |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean): the term an expression stands for, with variables as a name and a type, `define` as a capturing macro, `:binder`, the associativity attributes, `:chainable`, `:pairwise`, `:arg-list` and `eo::var` | types, so overloading and parametric nil terminators; `:list`; other literals; other `eo::` operators |
-| CPC | [`Cpc.lean`](../Noesis/Cpc.lean): a term's value in a model of CPC's operators; `Satisfiable` and `Refuted` for a proof | `declare-sort` and datatypes in a proof, a parser |
+| CPC | [`Cpc.lean`](../Noesis/Cpc.lean): a term's value in a model of a signature's operators, with each binder's list as the signature declares it; `Satisfiable` and `Refuted` for a proof | `declare-sort` and datatypes in a proof, a parser |
 | the two theorems | nothing | all of them |
 
+**The lexical grammar is ethos's, as far as testing can show.** The theorem
+says the reader is the grammar. Whether the grammar is ethos's is checked by
+[`probes/lexer/`](../probes/lexer/), which builds ethos's own lexer into a small
+program and compares its tokens with `noesis tokens`. On 2026-12-11, against
+ethos `e13c7a42`, they agreed on all 8,823 distinct `.eo`, `.cpc` and `.smt2`
+files in the maintainer's checkouts (636, 338 and 7,849), each read as a
+signature and as a proof, and on 20,000 random texts built from the places
+where tokens meet. Both refused the same 404 files as proofs, among them cvc5's
+finite-field literals such as `#f5m7`, which are not SMT-LIB. The grammar is
+still trusted: a test is not a proof.
+
 **The Eunoia definition gives ethos's terms on every probe.**
-[`Probes.lean`](../Noesis/Probes.lean) proves, for the six binding probes, three
-more cases of binding and nine of sugar, that the definition builds the term
-ethos `e13c7a42` builds, or refuses what ethos refuses. Each theorem is checked by evaluation in Lean's kernel. One case was
-learned from ethos and not from the manual: a `define`'s parameter is not a
-variable, so a binder of the same name in its body hides it.
+[`Probes.lean`](../Noesis/Probes.lean) proves, for the eight binding probes,
+three more cases of binding and nine of sugar, that the definition builds the
+term ethos `e13c7a42` builds, or refuses what ethos refuses. Each theorem is
+checked by evaluation in Lean's kernel. One case was learned from ethos and not
+from the manual: a `define`'s parameter is not a variable, so a binder of the
+same name in its body hides it. Probes 7 and 8 use a binder whose list has a
+constructor of its own, so the definition is not tied to CPC's `eo::List`.
 
 **Capture decides a verdict.** [`Capture.lean`](../Noesis/Capture.lean) reads
 one text both ways. As a CPC proof, `(define f ((y Int)) (exists ((x Int)) (not
@@ -226,11 +247,11 @@ evaluated. `=` and `<` are in, because `:chainable` needs no nil.
 
 **What comes next**, in this order:
 
-1. The grammar and the lexer, characters to `Sexp`, with its theorem. Then a
-   command that prints the terms the Eunoia definition gives a file, so that it
-   can be compared with ethos on anoieu's desugaring cases, on CPC's own
-   signature and on proofs cvc5 prints. How much of `Cpc.eo` is outside the
-   fragment is the first number to measure.
+1. A command that prints the terms the Eunoia definition gives a file, so
+   that it can be compared with ethos on anoieu's desugaring cases, on CPC's
+   own signature and on proofs cvc5 prints. How much of `Cpc.eo` is outside
+   the fragment is the first number to measure. The lexer, the first step, is
+   done.
 2. The problem parser of the first theorem: SMT-LIB text to terms of CPC's
    signature, proved to agree with `SmtLib.denote` given a link between the two
    models and the n-ary facts for the operators it nests.

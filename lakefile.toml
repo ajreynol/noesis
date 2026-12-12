@@ -4,3 +4,7 @@ defaultTargets = ["Noesis"]
 
 [[lean_lib]]
 name = "Noesis"
+
+[[lean_exe]]
+name = "noesis"
+root = "Main"

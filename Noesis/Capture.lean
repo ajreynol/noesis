@@ -118,19 +118,24 @@ theorem proof_reads :
     some ⟨[], [existsX (existsX (.app (.const "not") (Probes.ap2 "=" vx vx)))]⟩ := by
   decide +kernel
 
+/-- `exists` writes its variables as `@list` does: with `eo::List::cons`, ended by `eo::List::nil`. -/
+theorem exists_shape :
+    binderShape signature "exists" = some ("eo::List::cons", .const "eo::List::nil") := by
+  decide +kernel
+
 /-- No integer differs from itself, so the proof is refuted. -/
 theorem proof_refuted : Refuted Toy signature proof := by
   refine ⟨⟨_, proof_reads, ?_⟩, ?_⟩
   · intro J _ t ht
     simp only [List.mem_singleton] at ht
     subst ht
-    simp [existsX, vx, value, binderList, quantify, Probes.list, Probes.ap2, Probes.const,
+    simp [existsX, vx, value, exists_shape, binderList, quantify, Probes.list, Probes.ap2, Probes.const,
       toySort, toyQuantifier, constValue, interp, toyConst, apply, arity, evalOp]
   · rintro ⟨p, J, hp, -, hall⟩
     rw [proof_reads] at hp
     cases hp
     have h := hall _ (List.mem_singleton_self _)
-    simp [existsX, vx, value, binderList, quantify, Probes.list, Probes.ap2, Probes.const,
+    simp [existsX, vx, value, exists_shape, binderList, quantify, Probes.list, Probes.ap2, Probes.const,
       toySort, toyQuantifier, Assignment.bind, constValue, interp, toyConst, apply, arity,
       evalOp, Model.true, eq_iff_iff] at h
     -- The outer `x` is not used: the inner binder captured it.

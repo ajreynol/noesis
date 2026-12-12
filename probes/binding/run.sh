@@ -10,6 +10,6 @@ for f in [0-9]-*.cpc; do
   out=$("$ethos" "$f" 2>&1)
   if [ "$out" = correct ]; then got=correct; else got=error; fi
   if [ "$got" = "$expect" ]; then mark=ok; else mark=DIFFERS; status=1; fi
-  printf '%-8s %-26s expected %-8s got %s\n' "$mark" "$f" "$expect" "$got"
+  printf '%-8s %-32s expected %-8s got %s\n' "$mark" "$f" "$expect" "$got"
 done
 exit $status

@@ -11,7 +11,8 @@ desugaring cases were read out of the type error that a `define` with a wrong
 `:type` provokes, as anoieu's `tests/oracle_desugar.py` does.
 
 The signature is the one those runs used: the part of CPC that the probes need,
-with `forall` bound to `eo::List::cons` as `@list` is in CPC.
+with `forall` bound to `eo::List::cons` as `@list` is in CPC, and a binder `all`
+whose list has a constructor of its own.
 -/
 
 namespace Noesis.Probes
@@ -41,6 +42,10 @@ abbrev e : List Sexp → Sexp := .expr
 (declare-const forall (-> @List Bool Bool) :binder @list)
 (declare-const forallE (-> @List Bool Bool) :binder eo::List::cons)
 (define @var ((s String) (T Type)) (eo::var s T))
+(declare-const Vars Type)
+(declare-const none Vars)
+(declare-const bind (-> Int Vars Vars) :right-assoc-nil none)
+(declare-const all (-> Vars Bool Bool) :binder bind)
 (declare-const P (-> Int Bool))
 (declare-const a Bool)
 (declare-const b Bool)
@@ -71,6 +76,12 @@ def signature : List Sexp :=
      a ":binder", a "eo::List::cons"],
    e [a "define", a "@var", e [e [a "s", a "String"], e [a "T", a "Type"]],
      e [a "eo::var", a "s", a "T"]],
+   e [a "declare-const", a "Vars", a "Type"],
+   e [a "declare-const", a "none", a "Vars"],
+   e [a "declare-const", a "bind", e [a "->", a "Int", a "Vars", a "Vars"],
+     a ":right-assoc-nil", a "none"],
+   e [a "declare-const", a "all", e [a "->", a "Vars", a "Bool", a "Bool"],
+     a ":binder", a "bind"],
    e [a "declare-const", a "P", e [a "->", a "Int", a "Bool"]],
    e [a "declare-const", a "a", a "Bool"],
    e [a "declare-const", a "b", a "Bool"],
@@ -255,6 +266,28 @@ theorem forall_explicit_list :
       [e [a "forall", e [a "@list", e [a "@var", a "\"x\"", a "Int"]],
         e [a "P", e [a "@var", a "\"x\"", a "Int"]]]]) =
     some [forallT [vx] (P vx)] := by decide +kernel
+
+/--
+Probe 7: a binder's variables are listed with the constructor its declaration
+names. `all` is declared `:binder bind`, so `(all ((x Int)) (P x))` is
+`(all (bind x none) (P x))`, the term the explicit list writes.
+-/
+theorem binder_own_list :
+    assumed (assuming [] [e [a "all", e [e [a "x", a "Int"]], e [a "P", a "x"]]]) =
+    some [.app (.app (const "all") (ap2 "bind" vx (const "none"))) (P vx)] := by decide +kernel
+
+theorem binder_own_list_explicit :
+    assumed (assuming []
+      [e [a "all", e [a "bind", e [a "@var", a "\"x\"", a "Int"]],
+        e [a "P", e [a "@var", a "\"x\"", a "Int"]]]]) =
+    some [.app (.app (const "all") (ap2 "bind" vx (const "none"))) (P vx)] := by decide +kernel
+
+/-- Probe 8, the control: a list of another variable is another term. -/
+theorem binder_own_list_control :
+    assumed (assuming []
+      [e [a "all", e [a "bind", e [a "@var", a "\"y\"", a "Int"]],
+        e [a "P", e [a "@var", a "\"y\"", a "Int"]]]]) ≠
+    some [.app (.app (const "all") (ap2 "bind" vx (const "none"))) (P vx)] := by decide +kernel
 
 /-- `(_ or a b)` is the plain application `(_ (_ or a) b)`, with no nil. -/
 theorem explicit_application :

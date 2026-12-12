@@ -124,9 +124,10 @@ project that imports the definition is choosing to state its theorem against it.
 
 ## What remains trusted
 
-The three definitions, the decoding of the file's bytes into characters, Lean,
-and each project's link between noesis's terms and its own. The first is the one to
-keep small.
+The three definitions and the lexical grammar beneath them, the decoding of the
+file's bytes into characters, Lean, and each project's link between noesis's
+terms and its own. The first is the one to keep small. The grammar is compared
+with ethos's lexer by test, and the lexer is proved to follow it.
 
 ## What could sink it
 
@@ -141,10 +142,11 @@ keep small.
 ## Delivery and home
 
 **It will deliver** a Lake library on logos's Lean version, with no dependency on
-logos, kairos or Mathlib, and later a command that writes the explicit form. It has
+logos, kairos or Mathlib, and a command, `noesis`, which prints a file's tokens
+today and is to write the explicit form. It has
 no users today. The first is meant to be kairos, if kairos's maintainer agrees.
 
-**Publishing stance:** not yet. No parser is proved.
+**Publishing stance:** not yet. The lexer is proved, and no reader of meaning is.
 
 **Eudaimonia is its home** because every checker eudaimonia generates carries an
 unverified parser, so the parent gains from the result directly.
