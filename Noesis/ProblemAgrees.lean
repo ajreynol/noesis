@@ -1387,4 +1387,19 @@ theorem unsatisfiable_iff (L : Link N sig) {problem : List Sexp} {p : Problem}
     obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hv
     exact hdef J (hsorted.mp hs) t ht
 
+/-- Refuting a subset of the assertions refutes the original problem, provided
+every assertion is defined in each sorted interpretation of its declarations. -/
+theorem unsatisfiable_of_refuted_assumptions (L : Link N sig)
+    {problem : List Sexp} {p : Problem} {assumptions : List Term}
+    (hp : readProblem sig problem = some p)
+    (hsubset : ∀ t ∈ assumptions, t ∈ p.assertions)
+    (hdefined : ∀ J, Cpc.Sorted N p.consts J → ∀ t ∈ p.assertions,
+      (Cpc.value N sig (Cpc.interp N p.consts J) .empty t).isSome)
+    (hrefuted : Cpc.RefutedTerms N sig p.consts assumptions) :
+    SmtLib.Unsatisfiable L.smt problem := by
+  apply (unsatisfiable_iff L hp).mpr
+  refine ⟨hrefuted.1, hdefined, ?_⟩
+  rintro ⟨J, hJ, htrue⟩
+  exact hrefuted.2.2 ⟨J, hJ, fun t ht => htrue t (hsubset t ht)⟩
+
 end Noesis.Problem

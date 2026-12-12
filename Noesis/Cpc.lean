@@ -1,4 +1,5 @@
 import Noesis.Eunoia
+import Noesis.Lexer
 
 /-!
 # What the assumptions of a proof mean
@@ -190,5 +191,40 @@ proof has a meaning, and its assumptions are refuted.
 -/
 def Refuted (sig : Scope) (proof : List Sexp) : Prop :=
   ∃ p, elabProof sig proof = some p ∧ RefutedTerms M sig p.consts p.assumptions
+
+/-! ## Standalone proof text -/
+
+/-- Standalone proof text uses the supplied signature and declares its own constants. -/
+def standalone (cmds : List Sexp) : Bool :=
+  cmds.all fun
+    | .expr (.atom "include" :: _) | .expr (.atom "reference" :: _) => false
+    | _ => true
+
+/-- Read all declarations and assumptions over an already elaborated signature. -/
+def readProofText (sig : Scope) (text : String) : Option Proof := do
+  let cmds ← Lexer.readText .proof text
+  if standalone cmds then elabProof sig cmds else none
+
+/-- The reader returns exactly the declarations and assumptions the text writes. -/
+theorem readProofText_iff {sig : Scope} {text : String} {p : Proof} :
+    readProofText sig text = some p ↔
+      ∃ cmds, Lexer.Reads .proof text.toList cmds ∧
+        standalone cmds = true ∧ elabProof sig cmds = some p := by
+  simp [readProofText, Option.bind_eq_bind, Option.bind_eq_some_iff, Lexer.readText_iff]
+
+/-- The declarations and assumptions of this standalone text have a meaning and are refuted. -/
+def RefutedText (sig : Scope) (text : String) : Prop :=
+  ∃ cmds, Lexer.Reads .proof text.toList cmds ∧ standalone cmds = true ∧ Refuted M sig cmds
+
+/-- A checker can establish refutation using the exact declarations and assumptions read. -/
+theorem refutedText_iff {sig : Scope} {text : String} :
+    RefutedText M sig text ↔
+      ∃ p, readProofText sig text = some p ∧ RefutedTerms M sig p.consts p.assumptions := by
+  constructor
+  · rintro ⟨cmds, hlex, hstandalone, p, helab, hrefuted⟩
+    exact ⟨p, readProofText_iff.mpr ⟨cmds, hlex, hstandalone, helab⟩, hrefuted⟩
+  · rintro ⟨p, hread, hrefuted⟩
+    obtain ⟨cmds, hlex, hstandalone, helab⟩ := readProofText_iff.mp hread
+    exact ⟨cmds, hlex, hstandalone, p, helab, hrefuted⟩
 
 end Noesis.Cpc

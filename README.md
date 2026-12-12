@@ -1,12 +1,11 @@
 # Noesis
 
-**Formal definitions, in Lean, of SMT-LIB problem files, Eunoia signatures and
-CPC proofs, and parsers verified against them.** Noesis says what each kind of
-file means as it is written, and provides for each a parser proved to respect
-that. It is a library for other projects to build on.
-[`docs/spec.md`](docs/spec.md) states the target: the three definitions, what
-is proved about each parser, and the two theorems about a checker's `correct`
-that they make possible.
+Noesis is building **verified readers in Lean for the SMT-LIB problems and CPC
+proofs of cvc5's safe mode**. It defines what the problem's assertions and the proof's
+assumptions mean as written. It reads the Eunoia declarations needed to give
+those terms their meaning over `Cpc.eo`. The library is intended for checkers
+such as Kairos and Logos. [`docs/spec.md`](docs/spec.md) states the definitions,
+the parser guarantees, and what a checker's `correct` verdict can establish.
 
 A **child project** of the Eudaimonia build framework, started on 2026-09-01 and
 given this charter in place of its first one, which was a verified Eunoia
@@ -24,7 +23,31 @@ from: logos [#552](https://github.com/cvc5/logos/pull/552) fixed three. The `let
 bug among them was in ethos, logos, kairos and pathos at once, so comparing the
 checkers with each other could not show it.
 
-## What it proves
+## Scope
+
+- **SMT-LIB problems.** The target is the input fragment admitted by cvc5's
+  `--safe-mode=safe` with CPC proof production. Safe mode limits the theories,
+  commands and options to features with proof and model support. The first
+  milestone uses non-incremental scripts with one `check-sat`.
+  `check-sat-assuming` and incremental sessions are deferred.
+  [cvc5 option reference](https://cvc5.github.io/docs/cvc5-1.4.2/options.html#lbl-option-safe-mode)
+- **CPC proofs.** The target is the proof text cvc5 emits for that fragment,
+  over its corresponding `Cpc.eo`. This is the safe CPC fragment that Logos
+  targets. Expert theories, `CpcExpert.eo`, and proof output that requires
+  unrestricted or stable mode are outside the charter.
+  [cvc5 CPC documentation](https://cvc5.github.io/docs/cvc5-1.4.2/proofs/output_cpc.html)
+- **Eunoia signatures.** Support declarations, attributes, macros and the
+  typing and evaluation needed to read the target CPC terms. A new Eunoia
+  feature enters the roadmap when a safe-mode proof or its signature needs it.
+  The implementation can stay parameterized over signatures.
+
+Safe mode sets the coverage target. Each milestone names the smaller fragment
+it supports. The agreement theorems concern the meaning of text the readers
+accept, regardless of who wrote it. Measure coverage against a named cvc5
+revision, invocation and signature snapshot so that changes to safe mode or
+CPC are visible. [Safe-mode baseline](docs/spec.md#safe-mode-baseline)
+
+## What the readers must prove
 
 **Meaning is defined on the text, by each language's own rules.** In SMT-LIB, a
 `let` binds a name to a value, a quantifier binds a variable, and a `define-fun`
@@ -48,68 +71,48 @@ value the text has.* Three points about this statement:
 - **It names no calculus.** The signature and the type of terms are
   parameters, as they are in logos's shared parser.
 
-**Eunoia's files follow Eunoia's rules, and a CPC proof is a Eunoia file.** The
-[user manual](https://github.com/cvc5/ethos/blob/e13c7a42/user_manual.md?plain=1#L635)
-says that a `define` captures, and ethos at that commit does. The manual also
-calls `define` hygienic, and ethos reads a `define`'s free symbols where it is
-written. cvc5's proofs rely on the capture, so the CPC definition captures too.
-A problem file's `let` does not. [`docs/spec.md`](docs/spec.md#binding-where-the-languages-differ)
-has the cases, measured against ethos.
+**CPC follows Eunoia's binding rules.** A `define` reads its free symbols where
+it is written and can capture variables during expansion. cvc5's proofs rely
+on that capture. An SMT-LIB `let` preserves lexical scope.
+[Eunoia user manual](https://github.com/cvc5/ethos/blob/e13c7a42/user_manual.md?plain=1#L635),
+[binding probes](docs/spec.md#binding-where-the-languages-differ)
 
 ## Goals, in order
 
-1. **A first fragment of proofs and problem files, proved.** Booleans and
-   integers, with total functions throughout. Characters to s-expressions for
-   both. For CPC proofs: declarations, `define`, `assume` and binders over
-   `@var` variables, as cvc5 prints them. For problem files: declarations, `let`,
-   quantifiers, `assert` and one `check-sat`. It is done when kairos could use it
-   for `--reference` on that fragment, and when the known capture and quoting
-   witnesses are refused or read correctly. On 2026-12-11 the maintainer chose
-   to start with the proofs.
-2. **The rest of what `kairos --reference` accepts**: `define-fun`, `define-sort`,
-   datatypes, indexed identifiers, strings and `check-sat-assuming`.
-3. **Eunoia's application sugar**: `:list`, the associativity attributes and their
-   nil terminators, `:chainable`, `:pairwise`, `:arg-list`, `:binder`. The rules
-   follow
-   [sapheneia's account](https://github.com/ajreynol/eunoia/blob/main/tools/sapheneia/docs/manual.md#45-the-desugaring-algorithm)
-   and are compared with ethos on
-   [anoieu's cases](https://github.com/ajreynol/anoieu/blob/main/tests/desugar/cases.txt).
-   With goal 1's binding rules, and the typing and evaluation that overloads and
-   nil terminators with parameters need, this completes the definition of
-   Eunoia's terms.
-4. **The explicit form.** Write a signature back out with every application spelled
-   out, so that other tools can read it without knowing the sugar.
+1. **Verify the first CPC assumption reader.** Start with Booleans and integers,
+   declarations of constants and functions, `define`, `assume`, and binders
+   over `@var` variables. The standalone reader has a text agreement theorem,
+   and a probe feeds its translated assumptions to Kairos. The remaining
+   step is to relate the values of those terms in the two models and compose
+   that with Kairos's `correct` theorem for a proof supplied on its own.
+2. **Verify the reference-file path on the same fragment.** Use the existing
+   SMT-LIB reader, extend it for the integer operators the examples need, and
+   compose its theorem with the checker model and the assumption membership
+   check. Kairos `--reference` is the intended first integration. A `correct`
+   result should establish unsatisfiability of the original SMT-LIB file.
+3. **Expand from measured safe-mode gaps.** Cover `declare-sort` and inductive
+   datatype declarations on both paths, then prioritize `define-fun`, indexed
+   identifiers, and the remaining operators and sugar by the safe-mode corpus.
+   Each extension should have a concrete input or proof that needs it.
 
-**Wishue:** all of the `eo::` operators defined in Lean, not only the few that
-types and nil terminators use, and the programs that `ethos-eoc` generates for
-them proved equal to the definitions. Most of the recent disagreements between
-ethos and logos were there.
+[`docs/spec.md`](docs/spec.md#what-comes-next) gives the milestones and the
+checks that close them.
 
 ## How other projects use it
-
-Noesis does not write Rust or C++. A translator into either would have to be
-trusted or verified, which is the problem its first charter had.
 
 | project | what it uses | what it then trusts |
 | --- | --- | --- |
 | kairos, logos and telos, in Lean | the library, with their own terms and model | the definitions |
-| `ethos-eoc`, for its Lean, Rust and SMT-LIB output | the explicit form, as its input | the printer, and ethos's reading of a file without sugar |
 | ethos and pathos's front end | the definitions, run beside them as a test | their own parsers, as now |
-
-**The explicit form needs no change to the compiler.** On 2026-12-10, at ethos
-`e13c7a42`, one small signature was written twice by hand, with sugar and without.
-The two compiled to identical Lean, Rust and SMT-LIB, and a wrong expansion gave
-different Lean. That is one example, and goal 4 repeats it on CPC. Declarations
-keep their attributes, because the list operators look the nil terminator up.
 
 **Ethos stays a separate implementation.** Where it and the definition disagree,
 one of them is wrong, and finding out which is part of the work.
 
 ## What is out of scope
 
-- **Verifying `ethos-eoc` or ethos.** The compiler goal is parked. Its notes stay
-  in `docs/`, with the condition for restarting it: many calculi that need sound
-  checkers, or people relying on the generated verification conditions.
+- **General Eunoia tooling.** Full `eo::` coverage, an explicit-form signature
+  printer, verification of `ethos-eoc` and verification of ethos are outside
+  the reader roadmap. [Parked compiler notes](docs/README.md#parked-the-compiler)
 - **The meaning of SMT-LIB's operators.** Logos's model gives that. Noesis is about
   which term the text denotes.
 - **The meaning of `.eos` files.** That is `ethos-eoc`'s.
@@ -118,9 +121,6 @@ one of them is wrong, and finding out which is part of the work.
   term a file stands for: which overload a name stands for, and what a nil
   terminator with parameters is. On 2026-12-12 the maintainer chose that noesis
   define these, rather than have the caller supply types.
-- **Reading large proofs quickly.** Problem files come first. Where a checker tests
-  each assumption against the problem's assertions, a mistake in reading the proof
-  cannot make it accept a wrong one.
 
 **It has no authority over either language.** The SMT-LIB standard governs problem
 files, and the Eunoia user manual and ethos govern Eunoia. A disagreement is a
@@ -136,23 +136,24 @@ with ethos's lexer by test, and the lexer is proved to follow it.
 
 ## What could sink it
 
-- **Few proofs match their problem file.** Checkers compare assumptions with
-  assertions syntactically, and cvc5 may print an assumption in another form than
-  the input's. Measure this on real proofs before goal 2. If it is rare for them to
-  match, the theorem covers little until cvc5 or the comparison changes.
-- **The generic statement is too weak, or too awkward to use.** Kairos has to turn
-  "every interpretation" into logos's model. If it cannot do that cheaply on goal
-  1's fragment, stop and write down why.
+- **Few problem files are read whole.** Assumption matching generally works in
+  the baseline cases where both files are read whole, but most problem files
+  still hit an unsupported construct. Report both whole-file coverage and
+  assumption matching as the reader grows. [Safe-mode baseline](docs/spec.md#safe-mode-baseline)
+- **The model link is too awkward to use.** The reference path needs a link
+  to Logos's concrete model, including the meaning of every assertion in the
+  supported fragment. Establish that on the first fragment before expanding.
 
 ## Delivery and home
 
 **It will deliver** a Lake library on logos's Lean version, with no dependency on
 logos, kairos or Mathlib, and a command, `noesis`, which prints a file's tokens
-and terms today and is to write the explicit form. It has
-no users today. The first is meant to be kairos, if kairos's maintainer agrees.
+and terms for comparison with other readers. The intended first user is
+Kairos, subject to its maintainer's agreement.
 
-**Publishing stance:** not yet. The lexer is proved, and so is a first problem
-reader; no proof reader is.
+**Publishing stance** remains *not yet*. The lexer and first SMT-LIB reader have
+agreement theorems. The standalone CPC agreement theorem reaches the original
+text in Noesis's model. The link to the checker model is still open.
 
 **Eudaimonia is its home** because every checker eudaimonia generates carries an
 unverified parser, so the parent gains from the result directly.

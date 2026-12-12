@@ -145,6 +145,29 @@ theorem proof_refuted : Refuted Toy signature proof := by
     | prop => simp [toyInSort] at hw
     | pap => simp [toyInSort] at hw
 
+/-- The same witness as standalone CPC text, with a quoted binder name. -/
+def proofText : String :=
+  "(define f ((y Int)) (exists ((|x| Int)) (not (= y x))))\n\
+   (assume @p (exists ((x Int)) (f x)))\n"
+
+theorem proof_text_reads : readProofText signature proofText = elabProof signature proof := by
+  decide +kernel
+
+theorem proof_text_refuted : RefutedText Toy signature proofText := by
+  obtain ⟨p, hp, hrefuted⟩ := proof_refuted
+  exact (refutedText_iff Toy).mpr ⟨p, proof_text_reads.trans hp, hrefuted⟩
+
+/- A successful first assumption cannot hide a later unreadable assumption,
+and standalone reading needs the signature supplied by the caller. -/
+example : readProofText signature (proofText ++ "(assume @q undeclared)") = none := by
+  decide +kernel
+
+example : readProofText signature ("(include \"other.eo\")\n" ++ proofText) = none := by
+  decide +kernel
+
+example : readProofText signature ("(reference \"problem.smt2\")\n" ++ proofText) = none := by
+  decide +kernel
+
 end Cpc
 
 /-! ## As an SMT-LIB problem -/

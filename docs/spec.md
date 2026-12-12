@@ -1,18 +1,26 @@
 # The target
 
-Noesis is building towards **three definitions in Lean, and a parser verified
-against each**:
+Noesis is building Lean definitions and verified readers for **the SMT-LIB
+problems and CPC proofs of cvc5's safe mode**. Each format has a different role.
 
-| language | its files | the definition gives | governed by |
+| language | files in scope | the definition gives | governed by |
 | --- | --- | --- | --- |
-| **SMT-LIB 2** | problem files (`.smt2`), including the one a proof's `reference` names | the value of each assertion, under an interpretation of the declared symbols | the SMT-LIB standard |
-| **Eunoia** | signatures (`.eo`) | the term each expression stands for, given the declarations before it | the Eunoia user manual, and ethos |
-| **CPC** | the proofs `cvc5 --proof-format=cpc` prints | the value of each assumption: the term Eunoia gives it, valued in a model of CPC's operators | Eunoia's rules, over cvc5's `Cpc.eo` |
+| **SMT-LIB 2** | safe-mode problem files (`.smt2`), including the one a proof's `reference` names | the value of each assertion under an interpretation of its declared symbols | the SMT-LIB standard |
+| **Eunoia** | the parts of `Cpc.eo` needed to read the target proofs | the term each expression stands for, given the declarations before it | the Eunoia user manual and Ethos |
+| **CPC** | proof files (`.cpc`) emitted for those problems | the value of each assumption in a model of CPC's operators | Eunoia's rules over the corresponding `Cpc.eo` |
 
 A definition is meant to be read by a person. A parser is a Lean function from
 a file's characters to a checker's terms, with a theorem that it agrees with the
-definition. [The charter](../README.md) says why and in which order. This page
-says what will be stated, and how far the code is from it.
+definition. [The charter](../README.md) gives the motivation and scope.
+
+The first profile is a non-incremental script with one `check-sat`, run in
+cvc5's `--safe-mode=safe` with proof production. Use CPC output with
+`--dag-thresh=0` to avoid printer-introduced `let` in proof terms. Safe mode
+is a property of the cvc5 configuration. The readers implement language
+semantics for the fragment they support. The first profile defers
+`check-sat-assuming` and incremental commands even where cvc5 admits them in
+safe mode. Measure coverage against recorded cvc5 and signature revisions.
+[The safe-mode baseline](#safe-mode-baseline)
 
 ## The theorems they are for
 
@@ -27,9 +35,11 @@ This follows from three facts:
 
 1. **The checker's theorem, as today:** the assumption terms cannot all hold.
 2. **Each assumption term is one of the problem's assertion terms.** This is
-   the check `reference` makes. It compares terms, so it needs no definition.
+   the check `reference` makes. The checker must interpret the declarations
+   used by both sides consistently.
 3. **The problem parser agrees with the SMT-LIB definition.** Each assertion
-   term it returns has the value its text has.
+   term it returns has the value its text has. The theorem also needs every
+   assertion to have a Boolean value under each sorted interpretation.
 
 The proof parser is not among them. If it misreads an assumption, the term it
 produces still has to be one of the problem's assertions. So, with the problem,
@@ -43,14 +53,22 @@ each calculus proves it for its operators. `Link` in
 [`Problem.lean`](../Noesis/Problem.lean) states it, with the other facts that
 relate an SMT-LIB model to a model of the signature.
 
+`unsatisfiable_of_refuted_assumptions` composes these facts in Lean. It uses
+assumption membership under the problem's declarations, the refutation of
+those assumptions, and definedness of every assertion. The checker integration
+must supply those facts in the same model. [Problem agreement](../Noesis/ProblemAgrees.lean)
+
 **Without the problem:**
 
 > **`Refuted proof`: the proof's assumptions, as written, cannot all hold.**
 
-`Refuted` is stated with the CPC definition and names no parser. It follows from
-the checker's theorem and one fact: the proof parser agrees with the CPC
-definition. The three bugs of logos #552 were of this kind: logos printed
-`correct` for proofs whose assumptions were satisfiable.
+`Refuted` is stated on s-expressions with the CPC definition. `RefutedText`
+connects that statement to the original text through the lexical grammar. The
+standalone reader's `refutedText_iff` reduces the text claim to refutation of
+the declarations and assumptions it returns. For Kairos, the remaining link
+relates their values to the terms in its soundness theorem. The three bugs of
+logos #552 were of this kind: logos printed `correct` for proofs whose
+assumptions were satisfiable.
 
 ## Three layers in every parser
 
@@ -124,9 +142,9 @@ value of its declared sort, makes every assertion true.
   does not depend on its body having one, so with a strict `let`,
   `(let ((y e)) (forall ((x Int)) y))` would have no value where its
   substitution has one.
-- **The commands**, in the charter's order: declarations, `assert` and one
-  `check-sat`. Then `define-fun`, `define-sort`, datatypes, indexed identifiers,
-  strings and `check-sat-assuming`.
+- **The first commands** are declarations, `assert` and one `check-sat`.
+  Additional declarations, definitions and term syntax enter as safe-mode
+  inputs need them.
 - **The caller supplies** the sorts and the theory operators. An operator is
   applied to all of its arguments at once, as SMT-LIB writes it. Logos's model
   is the intended one.
@@ -149,10 +167,10 @@ value of its declared sort, makes every assertion true.
   or a variable, which is a name and a type.
 - **What it covers.** Declarations and their attributes. `define`, with its
   free symbols read where it is written and its arguments captured as above.
-  Binders declared with `:binder`. Application sugar (charter goal 3):
-  `:list`, the associativity attributes and their nil terminators,
-  `:chainable`, `:pairwise` and `:arg-list`, following
-  [sapheneia's §4.5](https://github.com/ajreynol/eunoia/blob/75fd0d0f/tools/sapheneia/docs/manual.md#45-the-desugaring-algorithm).
+  Binders declared with `:binder` and application sugar where needed by CPC,
+  including the associativity attributes and their nil terminators,
+  `:chainable`, `:pairwise` and `:arg-list`.
+  [Sapheneia's desugaring algorithm](https://github.com/ajreynol/eunoia/blob/75fd0d0f/tools/sapheneia/docs/manual.md#45-the-desugaring-algorithm)
 - **Types decide the term in two places.** A name declared twice is
   overloaded, and stands for its most recent declaration whose application has
   a type: CPC's `(- a)` is the second `-` and `(- a b)` the first. A nil
@@ -180,10 +198,8 @@ value of its declared sort, makes every assertion true.
 - **Literals are read as ethos reads them.** `-5` is a numeral and `2/4` the
   rational `1/2`. In a proof a decimal is a rational and a hexadecimal a binary,
   as ethos makes them by default.
-- **Printed, it is the explicit form** of charter goal 4: the signature with
-  every application spelled out.
-- **What it leaves out.** Typing beyond what the term needs, the rest of the
-  `eo::` operators (the charter's wishue), and what a proof rule means.
+- **What it leaves out.** General Eunoia typing and evaluation beyond what
+  CPC term reading needs, and the meaning of proof rules.
 
 ### CPC proofs
 
@@ -193,15 +209,14 @@ declared constants, and under none of them are all of its assumptions true.
 - **A CPC proof is a Eunoia file over `Cpc.eo`.** Its terms are read by the
   Eunoia definition with CPC's declarations in scope. Then they are valued in a
   model of CPC's operators. Logos's model is the intended one.
-- **Nothing in the definition is particular to CPC.** It reads a proof over any
-  signature whose declarations are in the fragment, and how a binder lists its
-  variables is taken from the signature's `:binder`. CPC is the signature it is
-  for. What a signature's rules and programs mean is not studied.
+- **The definition is parameterized over the signature.** A binder gets its
+  variable list shape from the signature's `:binder`. Coverage is measured on
+  the safe CPC signature and the programs needed to read its terms.
 - **Only the commands that bear on assumptions count:** declarations, `define`
   and `assume`. `step`, `assume-push` and `step-pop` are skipped. If a step is
   misread, the checker checks a different proof of the same assumptions, and
   its verdict about them still holds.
-- **The first fragment is what cvc5 prints** for Booleans and integers:
+- **The first fragment uses what safe-mode cvc5 prints** for Booleans and integers:
   declarations, `define` with no parameters, `assume`, and binders over `@var`
   variables.
 - **A proof has no `let` and no `eo::` operators.** Ethos refuses both, and the
@@ -220,12 +235,14 @@ Three things are stated about each one:
 1. **It agrees with the definition.** If it returns terms, then under every
    interpretation each term has the value its text has. For a Eunoia
    signature, it returns the term the definition gives.
-2. **It accepts what it must.** A parser that refuses everything satisfies 1. So
-   each fragment says what must be accepted, and that is proved or tested: for
-   CPC, at least what cvc5 prints; for SMT-LIB, at least what
-   `kairos --reference` accepts.
+2. **It accepts what the supported fragment requires.** For CPC and SMT-LIB,
+   test paired safe-mode inputs and proofs in the fragment. For Eunoia, test
+   the parts of the corresponding signature those terms depend on. Kairos's
+   `--reference` is the first integration target.
 3. **It may refuse.** Ethos and logos refuse a `let` that would capture, and a
-   noesis parser may too. Statement 2 says where it may not.
+   Noesis parser may too. An unsupported construct must fail the whole read
+   when its meaning is needed for the theorem. The diagnostic CLI can step
+   past such a command to show later terms.
 
 **The terms are the checker's.** The signature, the type of terms, and how a
 noesis term maps to the checker's are parameters, as they are in logos's shared
@@ -237,15 +254,15 @@ measure.
 
 ## How far the code is from this
 
-As of 2026-12-12, `lake build` proves everything below. Nothing uses `sorry`.
+As of 2026-12-12, `lake build` checks the Lean definitions and theorems below.
 
 | part | exists | missing |
 | --- | --- | --- |
 | characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs, a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
-| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean): atoms, application, `let`, `forall`, `exists`; declarations, `define-fun`, `assert`, `check-sat`; `Satisfiable` and `Unsatisfiable`. [`Problem.lean`](../Noesis/Problem.lean): a reader into terms of a signature, proved in [`ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) to agree with the definition. `noesis problem` prints what it reads | the rest of goal 2; in the reader, `define-fun` and literals other than numerals |
-| Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean): the term an expression stands for, with variables as a name and a type, `define` as a capturing macro, `:binder`, the associativity attributes, `:chainable`, `:pairwise`, `:arg-list`, `eo::var`, every literal category, parameters written as arguments, and the typing and evaluation that choose an overload and infer a nil terminator with parameters. `noesis signature` and `noesis proof` print what it gives a file | `:list`; decimals and hexadecimals in a signature; the other `eo::` operators; recursive programs; `as` |
-| CPC | [`Cpc.lean`](../Noesis/Cpc.lean): a term's value in a model of a signature's operators, with each binder's list as the signature declares it; `Satisfiable` and `Refuted` for a proof | `declare-sort` and datatypes in a proof, a parser |
-| the two theorems | fact 3 of the first, for the reader's fragment: `unsatisfiable_iff` | joining facts 1 and 2 to it; the proof parser, for the second |
+| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `Satisfiable` and `Unsatisfiable`. [`Problem.lean`](../Noesis/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`, with agreement proved in [`ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | common safe-mode inputs with operators whose nil terminators need types, overloaded or indexed operators, additional declarations, `define-fun`, and literals other than numerals |
+| Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
+| CPC | [`Cpc.lean`](../Noesis/Cpc.lean) defines the value of each assumption and proves that the standalone text reader returns exactly the declarations and assumptions specified by the grammar and elaborator | a proved link to the checker model, and semantics for `declare-sort` and datatypes |
+| the two theorems | `unsatisfiable_of_refuted_assumptions` for reference checking given a `Link` between models, and `refutedText_iff` for the standalone proof reader | establishing the hypotheses from the checker's model and verdict |
 
 **The lexical grammar is ethos's, as far as testing can show.** The theorem
 says the reader is the grammar. Whether the grammar is ethos's is checked by
@@ -285,7 +302,13 @@ though a program in the fragment may still have cases it cannot read. No
 command lacks a meaning, so the definition gives the whole signature one, which
 `Satisfiable` and `Refuted` need.
 
-**On the proofs cvc5 prints, the definition and ethos agree on every term.**
+### Earlier unrestricted measurements
+
+These runs used cvc5's unrestricted configuration. They record behavior of the
+definitions and probes. The [safe-mode baseline](#safe-mode-baseline) measures
+coverage for the current charter.
+
+**The definitions and Ethos agreed on every term both could print.**
 [`probes/terms/`](../probes/terms/) reads each assumption through `noesis proof`
 and through ethos, and compares the two. On 2026-12-12 it was run on 581 proofs,
 those cvc5 `a307c0f7` gave for the unsat problems of its own regressions with
@@ -323,7 +346,9 @@ proof for it. Other projects here already pass the option. Ethos prints a string
 doubling its quotes, so the string `"` comes out as three quotes, which ethos
 cannot read back; the harness reads ethos's output allowing for that.
 
-**The problem reader is proved for goal 1's problem files.** It reads
+### Problem reader and agreement
+
+The first problem reader has an agreement theorem. It reads
 declarations of constants and functions, `let`, `forall` and `exists`, `assert`
 and `check-sat`, and applications of the signature's operators, desugared by the
 Eunoia definition, so its terms are the ones a proof writes. A function declared
@@ -362,10 +387,10 @@ It accepts `(and a)`, which SMT-LIB does not allow, as ethos does: as
 that the reader refuses the capture witness of logos #552 and reads the quoting
 witness correctly, and that a function's type is the one a proof gives it.
 
-**On cvc5's proofs, the reader's terms are the assumptions.**
+**Assumptions mostly matched where the problem was read whole.**
 [`probes/problems/`](../probes/problems/) runs `noesis problem` on each problem
 and `noesis proof` on its proof, and asks whether each assumption is one of the
-assertions. On the same 581 proofs and the same `Cpc.eo`, it reads 85 problems
+assertions. On the earlier unrestricted set of 581 proofs, it reads 85 problems
 whole, and 180 of the 183 assumptions of their proofs are among the
 assertions. Two of the other three use `and` or `or` with one argument, which cvc5 prints as the argument alone;
 ethos's own reference check refuses those proofs too. The third compares a real
@@ -402,19 +427,98 @@ the proofs read whole from 131 to 392. The problem reader still refuses an
 operator whose nil terminator is not a constant or a literal, so `+` and `*`
 keep problems out.
 
-**What comes next**, in this order:
+### Safe-mode baseline
 
-1. `declare-sort` and datatypes in a proof, with their meaning in `Cpc.lean`:
-   77 proofs.
-2. Joining the three facts of the first theorem. One more fact is needed:
-   `Unsatisfiable` asks that every assertion have a value, and a checker's
-   verdict speaks only of the assumptions its proof uses. Ethos types every
-   assertion of the problem, and nothing in noesis says what that gives.
-3. `+` and `*` in the problem reader, and its proof: the nil terminator is a
-   term the reader has to type.
-4. The proof parser, for the theorem without the problem.
-5. `as` and the list operators, for 23 proofs.
+The 2026-12-12 run used cvc5 `a307c0f79e`, Noesis `b878be1`, and Eudaimonia's
+[flattened CPC snapshot](../../../new_checker/examples/cpc/README.md). It used
+the `regress0` and `regress1` cases marked with a single `EXPECT: unsat`, with
+no regression-specific command-line arguments, one `check-sat`, and no
+incremental or `get-` commands. Each CPC proof was taken from inside cvc5's
+parentheses after the `unsat` response.
 
-The command that prints terms, the comparison with ethos, the problem reader for
-goal 1's problem files, with its proof, and the typing that overloading and nil
-terminators need, are done.
+```sh
+cvc5 --safe-mode=safe --dump-proofs --check-proofs --dag-thresh=0 --tlimit=5000 problem.smt2
+```
+
+This cvc5 revision defaults to CPC and rejects an explicit
+`--proof-format-mode=cpc` in safe mode. The existing
+[`cvc5-proofs.sh`](../probes/terms/cvc5-proofs.sh) selects the format explicitly
+and was used for the earlier unrestricted run. The safe-mode run allowed up
+to 9 seconds wall time for cvc5 and 20 seconds per Noesis reader invocation.
+
+| what was measured | result |
+| --- | ---: |
+| selected inputs | 664 |
+| cvc5 rejected the configuration for the input | 156 |
+| cvc5 timed out | 2 |
+| CPC proofs produced without trust steps | 506 |
+| CPC assumption and declaration reads completed without gaps | 428 of 506 |
+| SMT-LIB problems read whole | 79 of 506 |
+| both files read whole | 76 of 506 |
+| every proof assumption matched an assertion, among whole pairs | 73 of 76 |
+
+The measurement compares the terms printed by the diagnostic readers. The
+three mismatches account for three of 266 assumptions in the whole pairs.
+Of the 78 proofs with a gap or timeout, 52 first hit a sort or datatype
+declaration, 24 first hit a `define`, one first hit a constant declaration,
+and one timed out on shared terms. On the problem side, the first gap was an
+`assert` in 352 of 427 incomplete reads. The problem reader is the larger
+coverage bottleneck. A whole read measures elaboration of assumptions or
+assertions. The checker will still need the end-to-end agreement theorem and
+its own proof-rule checks for a verdict.
+
+### Standalone CPC reader
+
+`Cpc.readProofText` reads a proof over an elaborated signature. It returns
+`none` if the text is unreadable, if it contains an `include` or `reference`
+directive, or if the elaborator cannot read an assumption or declaration.
+`readProofText_iff` states exact agreement with the grammar and elaborator.
+`refutedText_iff` lets the caller prove refutation of the original text from
+refutation of the returned terms. [`Capture.lean`](../Noesis/Capture.lean)
+exercises the theorem on a quoted binder and a capturing macro and checks
+that an unreadable later assumption causes the entire read to fail.
+
+The [Kairos probe](../probes/kairos/Assumptions.lean) translates the returned
+terms into Logos's representation, checks they match the assumptions that
+Logos read, and supplies them to Kairos with Logos's parsed proof commands.
+Three safe-mode cvc5 cases passed on the Kairos checker built against Logos
+`7d6ace3`. They used a quoted Boolean constant, contradictory integer bounds,
+and a quantified predicate contradicted at zero. The third proof shares an
+`@var` with `define`. A model correspondence theorem is needed to use the
+checker result as a proof of `RefutedText`.
+
+Build Noesis with `lake build Noesis` and Kairos with `lake build Kairos`. From
+the Eudaimonia root, put both build paths on `LEAN_PATH` and run the probe on
+standalone `.cpc` files extracted from cvc5's output as above.
+
+```sh
+noesis_lib="$PWD/tools/noesis/.lake/build/lib/lean"
+kairos_libs=$(cd /path/to/kairos && lake env printenv LEAN_PATH)
+LEAN_PATH="$noesis_lib:$kairos_libs" lean --run tools/noesis/probes/kairos/Assumptions.lean \
+  new_checker/examples/cpc/Cpc.eo proof.cpc
+```
+
+## What comes next
+
+1. **Finish the standalone checker theorem on the first fragment.** Prove
+   that the terms passed to the checker have the values in `Cpc.RefutedTerms`,
+   including the types of fresh constants and the values of bound variables.
+   Compose the text theorem with Kairos's `correct___kairos_check`.
+2. **Prove the reference path on the same fragment.** Start with pairs the
+   problem reader already reads, instantiate `Problem.Link` in the checker
+   model, and use the proved assumption-subset theorem with the checker's
+   membership and Boolean translation checks. Read the
+   integer arithmetic cases that need `+`, `*` and overloaded `-` using the
+   existing Eunoia typing and nil evaluation, and prove agreement for them.
+   The integration must establish that the input has one query, since the
+   current reader stops at the first `check-sat`. Close this milestone with
+   the theorem behind Kairos `--reference` on real safe-mode pairs. Generate
+   those proofs with cvc5's `--proof-print-reference` so the proofs use the
+   declarations in the SMT-LIB file. [Upstream requests](upstream-requests.md)
+3. **Expand and measure both paths.** Make the safe-mode corpus run repeatable,
+   recording generation failures, whole reads, timeouts and assumption matches.
+   Add `declare-sort` and inductive datatype declarations, including their
+   model semantics. Prioritize later work on `define-fun`, indexed operators,
+   `as`, list operators and other syntax by the safe-mode cases they unlock.
+   Record the first gap and investigate printed-term mismatches before
+   extending the claimed fragment.
