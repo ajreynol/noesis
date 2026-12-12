@@ -89,6 +89,8 @@ abbrev Toy : Model where
   bool := .prop
   const := toyConst
   numeral n := some (.int n)
+  rational _ _ := none
+  binary _ := none
   string _ := none
   apply := apply
   quantifier := toyQuantifier

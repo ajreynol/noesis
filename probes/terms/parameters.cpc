@@ -1,0 +1,10 @@
+; Constants whose parameters are written as arguments, over CPC's signature.
+(declare-const a Int)
+(declare-const v (BitVec 4))
+(declare-const P (-> Int Bool))
+(assume @a (= (@purify a) a))
+(assume @b (= (extract 1 0 v) #b00))
+(assume @c (= (@bit 2 v) true))
+(assume @d (= (zero_extend 2 v) #b000000))
+(assume @e (= (lambda ((x Int)) (P x)) (lambda ((y Int)) (P y))))
+(assume @f (@quantifiers_skolemize (forall ((x Int)) (P x)) 0))

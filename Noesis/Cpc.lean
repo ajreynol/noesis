@@ -49,7 +49,10 @@ structure Model where
   one argument at a time, so this is the value of `or` alone.
   -/
   const : String → Option Val
-  numeral : Nat → Option Val
+  numeral : Int → Option Val
+  /-- A rational in lowest terms, as `Term.rational` holds it. -/
+  rational : Int → Nat → Option Val
+  binary : List Bool → Option Val
   string : String → Option Val
   /-- Apply a function value to one argument. -/
   apply : Val → Val → Option Val
@@ -128,6 +131,8 @@ def value (sig : Scope) (I : String → Option M.Val) : Assignment M → Term �
   | σ, .var x ty => σ x ty
   | _, .const c => constValue M I c
   | _, .numeral n => M.numeral n
+  | _, .rational n d => M.rational n d
+  | _, .binary bits => M.binary bits
   | _, .string s => M.string s
   | _, .param _ => none
   | σ, .app (.app (.const q) vars) body =>

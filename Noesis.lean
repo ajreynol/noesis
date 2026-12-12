@@ -6,3 +6,4 @@ import Noesis.Eunoia
 import Noesis.Probes
 import Noesis.Cpc
 import Noesis.Capture
+import Noesis.Show

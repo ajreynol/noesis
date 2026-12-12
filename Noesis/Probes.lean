@@ -294,4 +294,71 @@ theorem explicit_application :
     assumed (assuming [] [e [a "_", a "or", a "a", a "b"]]) =
     some [ap2 "or" (const "a") (const "b")] := by decide +kernel
 
+/-! ## Declarations
+
+These read proofs over `signature` and a few declarations shaped as CPC's are.
+Ethos built the same terms for `probes/terms/literals.cpc` and
+`probes/terms/parameters.cpc` over CPC's own signature on 2026-12-11.
+-/
+
+/-- The terms a proof over `signature` and `extra` assumes, if it has a meaning. -/
+def assumedOver (extra : List Sexp) (proof : List Sexp) : Option (List Term) := do
+  let Γ ← elabSignature Scope.builtin (signature ++ extra)
+  let p ← elabProof Γ proof
+  some p.assumptions
+
+/--
+A declared type does not matter. CPC's `<` has a type that only typing could
+read, and `(< k k k)` is still chained with `and`.
+-/
+theorem type_does_not_matter :
+    assumedOver
+      [e [a "declare-parameterized-const", a "<", e [e [a "T", a "Type", a ":implicit"]],
+        e [a "->", a "T", a "T", e [a "eo::requires", e [a "$is_arith_type", a "T"], a "true",
+          a "Bool"]], a ":chainable", a "and"]]
+      (assuming [] [e [a "<", a "k", a "k", a "k"]]) =
+    some [ap2 "and" (ap2 "<" (const "k") (const "k"))
+      (ap2 "and" (ap2 "<" (const "k") (const "k")) (const "true"))] := by decide +kernel
+
+/-- A parameter that is not `:implicit` is written as an argument: `(extract 1 0 k)`. -/
+theorem written_parameters :
+    assumedOver
+      [e [a "declare-parameterized-const", a "extract",
+        e [e [a "m", a "Int", a ":implicit"], e [a "h", a "Int"], e [a "l", a "Int"]],
+        e [a "->", a "Int", a "Int"]]]
+      (assuming [] [e [a "extract", a "1", a "0", a "k"]]) =
+    some [.app (.app (.app (const "extract") (.numeral 1)) (.numeral 0)) (const "k")] := by
+  decide +kernel
+
+/--
+A constant declared twice is overloaded, and ethos chooses by type. The
+definition has no types, so it does not choose: the name is outside the
+fragment, and a proof that uses it has no meaning here.
+-/
+theorem overload_is_outside :
+    assumedOver
+      [e [a "declare-const", a "neg", e [a "->", a "Int", a "Int", a "Int"]],
+       e [a "declare-const", a "neg", e [a "->", a "Int", a "Int"]]]
+      (assuming [] [e [a "=", e [a "neg", a "k"], a "k"]]) = none := by decide +kernel
+
+/-! ## Literals -/
+
+/--
+Literals as ethos reads them in a proof: a rational in lowest terms, a decimal
+as a rational, a hexadecimal as a binary, and `-0` as `0`. Ethos `e13c7a42`
+built these terms for `probes/terms/literals.cpc` on 2026-12-11. A signature
+does not normalize, and the fragment does not read decimals or hexadecimals
+there.
+-/
+theorem literals :
+    literalOf true "2/4" = some ("<rational>", .rational 1 2) ∧
+    literalOf true "0.50" = some ("<rational>", .rational 1 2) ∧
+    literalOf true "-10.5" = some ("<rational>", .rational (-21) 2) ∧
+    literalOf true "0/5" = some ("<rational>", .rational 0 1) ∧
+    literalOf true "-0" = some ("<numeral>", .numeral 0) ∧
+    literalOf true "-7" = some ("<numeral>", .numeral (-7)) ∧
+    literalOf true "#xA" = some ("<binary>", .binary [true, false, true, false]) ∧
+    literalOf true "#b0011" = some ("<binary>", .binary [false, false, true, true]) ∧
+    literalOf false "0.5" = none ∧ literalOf false "#xA" = none := by decide +kernel
+
 end Noesis.Probes

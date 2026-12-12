@@ -143,7 +143,7 @@ with ethos's lexer by test, and the lexer is proved to follow it.
 
 **It will deliver** a Lake library on logos's Lean version, with no dependency on
 logos, kairos or Mathlib, and a command, `noesis`, which prints a file's tokens
-today and is to write the explicit form. It has
+and terms today and is to write the explicit form. It has
 no users today. The first is meant to be kairos, if kairos's maintainer agrees.
 
 **Publishing stance:** not yet. The lexer is proved, and no reader of meaning is.

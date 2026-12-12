@@ -1,0 +1,22 @@
+; anoieu's desugaring cases (tests/desugar/cases.txt at anoieu 646e898) that have
+; no parameters and no eo:: operator, each as an assumption. Read them over
+; anoieu's tests/desugar/context.eo.
+(assume @c1 (or a b))
+(assume @c2 (or a))
+(assume @c3 (or a b c))
+(assume @c4 (or a (or b c)))
+(assume @c5 (and a b c))
+(assume @c6 (=> a b c))
+(assume @c7 (xor a b c))
+(assume @c8 (orns a b))
+(assume @c9 (>= 1 2))
+(assume @c10 (>= 1 2 3))
+(assume @c11 (>= 1 2 3 4))
+(assume @c12 (distinct 1 2 3))
+(assume @c13 (distinctL 1 2 3))
+(assume @c14 (forall ((x Int)) (P x)))
+(assume @c15 (forall ((x Int) (y Int)) (P x)))
+(assume @c16 (or a (forall ((x Int)) (P x))))
+(assume @c17 (as set.empty (Set Int)))
+(assume @c18 (or (as set.empty (Set Int)) a))
+(assume @c21 (or (@cons 1 @nil) a))

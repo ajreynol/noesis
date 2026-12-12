@@ -139,8 +139,14 @@ value of its declared sort, makes every assertion true.
   `:list`, the associativity attributes and their nil terminators,
   `:chainable`, `:pairwise` and `:arg-list`, following
   [sapheneia's §4.5](https://github.com/ajreynol/eunoia/blob/75fd0d0f/tools/sapheneia/docs/manual.md#45-the-desugaring-algorithm).
+- **A declared type does not matter to the term**, except through overloading
+  and parametric nil terminators. CPC's `<` is declared with a type only typing
+  could read, and `(< a b c)` is still `(and (< a b) (and (< b c) true))`.
 - **Overloads need types.** Choosing between them is a parameter, and the
-  caller supplies it.
+  caller supplies it. Until it does, an overloaded name is outside the fragment.
+- **Literals are read as ethos reads them.** `-5` is a numeral and `2/4` the
+  rational `1/2`. In a proof a decimal is a rational and a hexadecimal a binary,
+  as ethos makes them by default.
 - **Printed, it is the explicit form** of charter goal 4: the signature with
   every application spelled out.
 - **What it leaves out.** Typing, the evaluation of `eo::` operators and
@@ -200,7 +206,7 @@ As of 2026-12-11, `lake build` proves everything below. Nothing uses `sorry`.
 | --- | --- | --- |
 | characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs, a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
 | SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean): atoms, application, `let`, `forall`, `exists`; declarations, `define-fun`, `assert`, `check-sat`; `Satisfiable` and `Unsatisfiable` | the rest of goal 2, a parser |
-| Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean): the term an expression stands for, with variables as a name and a type, `define` as a capturing macro, `:binder`, the associativity attributes, `:chainable`, `:pairwise`, `:arg-list` and `eo::var` | types, so overloading and parametric nil terminators; `:list`; other literals; other `eo::` operators |
+| Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean): the term an expression stands for, with variables as a name and a type, `define` as a capturing macro, `:binder`, the associativity attributes, `:chainable`, `:pairwise`, `:arg-list`, `eo::var`, every literal category, and parameters written as arguments. `noesis signature` and `noesis proof` print what it gives a file | types, so overloading and parametric nil terminators; `:list`; decimals and hexadecimals in a signature; `eo::` operators other than `eo::var` |
 | CPC | [`Cpc.lean`](../Noesis/Cpc.lean): a term's value in a model of a signature's operators, with each binder's list as the signature declares it; `Satisfiable` and `Refuted` for a proof | `declare-sort` and datatypes in a proof, a parser |
 | the two theorems | nothing | all of them |
 
@@ -217,12 +223,53 @@ still trusted: a test is not a proof.
 
 **The Eunoia definition gives ethos's terms on every probe.**
 [`Probes.lean`](../Noesis/Probes.lean) proves, for the eight binding probes,
-three more cases of binding and nine of sugar, that the definition builds the
-term ethos `e13c7a42` builds, or refuses what ethos refuses. Each theorem is
+three more cases of binding, nine of sugar, two of declarations and ten
+literals, that the definition builds the term ethos `e13c7a42` builds, or
+refuses what ethos refuses. A third declaration theorem states the one choice
+that differs from ethos on purpose: an overloaded name is outside the
+fragment. Each theorem is
 checked by evaluation in Lean's kernel. One case was learned from ethos and not
 from the manual: a `define`'s parameter is not a variable, so a binder of the
 same name in its body hides it. Probes 7 and 8 use a binder whose list has a
 constructor of its own, so the definition is not tied to CPC's `eo::List`.
+
+**CPC's signature is read whole.** `noesis signature` on eudaimonia's flattened
+`Cpc.eo` finds 1,229 commands. The 631 rules are skipped. Of the 189 constants
+it declares, 177 are in the fragment. The other 12 are `-`, declared twice, and
+the 11 constants with a parametric nil: `+`, `*`, `str.++`, six bit-vector
+operators, `@from_bools` and `@@TypedList.cons`. 30 of the 153 `define`s are in
+the fragment, and none of the 251 programs. No command lacks a meaning, so the
+definition gives the whole signature one, which `Satisfiable` and `Refuted` need.
+
+**On the proofs cvc5 prints, the definition and ethos agree on every term.**
+[`probes/terms/`](../probes/terms/) reads each assumption through `noesis proof`
+and through ethos, and compares the two. On 2026-12-11 it was run on 581 proofs,
+those cvc5 `a307c0f7` gave for the unsat problems of its own regressions with
+one query and no options in `regress0` and `regress1`, over `Cpc.eo`, against
+ethos `e13c7a42`. `cvc5-proofs.sh` makes such proofs. The
+definition reads 131 proofs whole, and all 226 of their assumptions are ethos's
+terms. Read one command at a time, stepping over the ones with no meaning, it
+reads 1,299 of the 2,035 assumptions: 1,289 agree, none differ, and ethos could
+not print the other 10. Those are in one proof that declares its own `is`, a
+name the signature has; ethos reads it as an overload, and the definition gives
+such a proof no meaning. The probe files `literals.cpc`, `parameters.cpc` and
+`anoieu-cases.cpc` agree in every case the definition reads.
+
+**What keeps a proof out is types, and declarations a proof makes.** A failing
+command's own reason was counted, not the commands that fail because they use
+it. `+` and `*` are such a reason in 210 and 186 proofs, `-` in 153 and
+`str.++` in 93. By that count, reading `+`, `*` and `-` would let 98 more proofs
+be read whole, `str.++` too 188, and the bit-vector operators as well 225: an
+estimate, since a proof may fail again further on. After those come `declare-sort` and datatypes
+declared in a proof, in 130 and 56 commands, which need a meaning in `Cpc.lean`
+too, and theories this `Cpc.eo` lacks, such as relations.
+
+**Two things were learned about the tools.** In the one problem with a
+`define-fun` tried by hand, cvc5 printed the function's body with `let` inside a
+proof's `define`, unless `--dag-thresh=0` was given, and ethos refused the
+proof for it. Other projects here already pass the option. Ethos prints a string without
+doubling its quotes, so the string `"` comes out as three quotes, which ethos
+cannot read back; the harness reads ethos's output allowing for that.
 
 **Capture decides a verdict.** [`Capture.lean`](../Noesis/Capture.lean) reads
 one text both ways. As a CPC proof, `(define f ((y Int)) (exists ((x Int)) (not
@@ -247,14 +294,13 @@ evaluated. `=` and `<` are in, because `:chainable` needs no nil.
 
 **What comes next**, in this order:
 
-1. A command that prints the terms the Eunoia definition gives a file, so
-   that it can be compared with ethos on anoieu's desugaring cases, on CPC's
-   own signature and on proofs cvc5 prints. How much of `Cpc.eo` is outside
-   the fragment is the first number to measure. The lexer, the first step, is
-   done.
-2. The problem parser of the first theorem: SMT-LIB text to terms of CPC's
+1. The problem parser of the first theorem: SMT-LIB text to terms of CPC's
    signature, proved to agree with `SmtLib.denote` given a link between the two
    models and the n-ary facts for the operators it nests.
-3. Types, as far as parametric nil terminators need them, so that `+` and `*`
-   can be read.
+2. Types, as far as overloading and parametric nil terminators need them, so
+   that `+`, `*`, `-` and `str.++` can be read. On cvc5's proofs this is the
+   largest gain there is: about 188 more proofs read whole.
+3. `declare-sort` and datatypes in a proof, with their meaning in `Cpc.lean`.
 4. The proof parser, for the theorem without the problem.
+
+The command that prints terms, and the comparison with ethos, are done.

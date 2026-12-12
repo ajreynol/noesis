@@ -30,17 +30,31 @@ The rules follow
 [sapheneia's account](https://github.com/ajreynol/eunoia/blob/75fd0d0f/tools/sapheneia/docs/manual.md#4-application-sugar),
 and `Noesis.Probes` checks them against the terms ethos `e13c7a42` builds.
 
+**A declared type does not matter.** Which term `(< a b)` stands for depends
+on the attribute `<` was declared with, not on its type, so a type that only
+typing could read, such as CPC's `(-> T T (eo::requires ($is_arith_type T) true
+Bool))`, leaves `<` in the fragment. Types matter to the term only through
+overloading and parametric nil terminators, which are outside it.
+
+**Literals are read as ethos reads them.** `-5` is a numeral, and `2/4` is the
+rational `1/2`. In a proof, a decimal is a rational, so `0.5` is `1/2`, and a
+hexadecimal is a binary, so `#xA` is `#b1010`. A signature keeps them apart,
+and this fragment does not read decimals or hexadecimals there. Each category
+needs its `declare-consts`.
+
 **The first fragment** covers `declare-const`, `declare-parameterized-const`
-whose parameters are all implicit, `declare-consts` for numerals and strings,
-and `define` whose parameters carry no attribute. Its attributes are
+whose parameters are implicit, or are written as arguments when it has no
+attribute but `:binder`, `declare-consts`, and `define` whose parameters carry
+no attribute. Its attributes are
 `:right-assoc-nil` and `:left-assoc-nil` with a nil that names no parameter,
 `:right-assoc`, `:left-assoc`, `:chainable`, `:pairwise`, `:arg-list` and
 `:binder`. Of Eunoia's evaluation it has only `eo::var`, because CPC's `@var` is a
 `define` over it.
 
 It leaves out overloading and everything else that needs types, `:list`
-parameters, parametric nil terminators, `:let-binder`, literals other than
-numerals and strings, `as` and `!`, and every other `eo::` operator. A
+parameters, parametric nil terminators, `:let-binder`, decimals and
+hexadecimals in a signature, numerals with a leading zero, `as` and `!`, and
+every other `eo::` operator. A
 declaration it cannot read makes its name *outside*: an expression that uses the
 name has no meaning here, and a parser may refuse it.
 -/
@@ -62,7 +76,11 @@ inductive Term where
   | param (i : Nat)
   /-- The application of a function to one argument. `(f a b)` is `((f a) b)`. -/
   | app (f a : Term)
-  | numeral (n : Nat)
+  | numeral (n : Int)
+  /-- A rational in lowest terms: `den` is positive and shares no factor with `num`. -/
+  | rational (num : Int) (den : Nat)
+  /-- A binary constant, its bits from the most significant: `#b01` has width 2. -/
+  | binary (bits : List Bool)
   | string (s : String)
   deriving DecidableEq, Repr, Inhabited
 
@@ -168,15 +186,83 @@ def symbolName (a : String) : Option String :=
     if c.isDigit ∨ c = ':' ∨ c = '"' ∨ c = '#' ∨ a ∈ reservedWords then none else some a
   | [] => none
 
+/-- The value of digits, if there are any and nothing else. -/
+def digitsValue (cs : List Char) : Option Nat :=
+  if cs ≠ [] ∧ cs.all Char.isDigit then
+    some (cs.foldl (fun n d => 10 * n + (d.toNat - '0'.toNat)) 0)
+  else none
+
 /-- The value of a numeral: `0`, or digits with no leading zero. -/
 def numeralValue (a : String) : Option Nat :=
   match a.toList with
   | ['0'] => some 0
-  | c :: cs =>
-    if c.isDigit ∧ c ≠ '0' ∧ cs.all Char.isDigit then
-      some ((c :: cs).foldl (fun n d => 10 * n + (d.toNat - '0'.toNat)) 0)
+  | '0' :: _ => none
+  | cs => digitsValue cs
+
+/-- `-x` read with `x`'s reader, negated. -/
+def signed (read : List Char → Option (Int × Nat)) : List Char → Option (Int × Nat)
+  | '-' :: cs => (fun (n, d) => (-n, d)) <$> read cs
+  | cs => read cs
+
+/-- The whole part of a decimal or rational, read as a numeral is. -/
+def wholePart (cs : List Char) : Option Nat := numeralValue (String.ofList cs)
+
+/-- A rational `n/d`, as a numerator and a denominator, not yet in lowest terms. -/
+def rationalParts (cs : List Char) : Option (Int × Nat) :=
+  match cs.span (· ≠ '/') with
+  | (n, '/' :: d) => do some ((← wholePart n : Nat), ← digitsValue d)
+  | _ => none
+
+/-- A decimal `w.f`, as a numerator and a denominator, not yet in lowest terms. -/
+def decimalParts (cs : List Char) : Option (Int × Nat) :=
+  match cs.span (· ≠ '.') with
+  | (w, '.' :: f) => do
+    let whole ← wholePart w
+    let frac ← digitsValue f
+    let den := 10 ^ f.length
+    some ((whole * den + frac : Nat), den)
+  | _ => none
+
+/-- The rational `num/den` in lowest terms. A zero denominator has no meaning. -/
+def mkRational (num : Int) (den : Nat) : Option Term :=
+  if den = 0 then none else
+  let g := Nat.gcd num.natAbs den
+  some (.rational (num / (g : Int)) (den / g))
+
+/-- The bits of one hexadecimal digit. -/
+def hexBits (c : Char) : Option (List Bool) :=
+  let v := if c.isDigit then some (c.toNat - '0'.toNat)
+    else if 'a' ≤ c ∧ c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+    else if 'A' ≤ c ∧ c ≤ 'F' then some (c.toNat - 'A'.toNat + 10)
     else none
-  | [] => none
+  v.map fun n => [n / 8 % 2 = 1, n / 4 % 2 = 1, n / 2 % 2 = 1, n % 2 = 1]
+
+/--
+The literal an atom writes, other than a string, with the category whose
+`declare-consts` it needs. `inProof` says whether decimals and hexadecimals are
+read as rationals and binaries, as ethos reads them in a proof.
+-/
+def literalOf (inProof : Bool) (a : String) : Option (String × Term) :=
+  let cs := a.toList
+  match signed (fun ds => (fun n => ((n : Int), 1)) <$> numeralValue (String.ofList ds)) cs with
+  | some (n, _) => some ("<numeral>", .numeral n)
+  | none =>
+  match signed rationalParts cs with
+  | some (n, d) => (fun t => ("<rational>", t)) <$> mkRational n d
+  | none =>
+  match signed decimalParts cs with
+  | some (n, d) => if inProof then (fun t => ("<rational>", t)) <$> mkRational n d else none
+  | none =>
+  match cs with
+  | '#' :: 'b' :: bits@(_ :: _) =>
+    if bits.all (fun c => c = '0' ∨ c = '1') then some ("<binary>", .binary (bits.map (· = '1')))
+    else none
+  | '#' :: 'x' :: digits@(_ :: _) =>
+    if inProof then do
+      let bits ← digits.mapM hexBits
+      some ("<binary>", .binary bits.flatten)
+    else none
+  | _ => none
 
 /-- `""` read as one quote. -/
 def unescapeQuotes : List Char → List Char
@@ -195,8 +281,8 @@ def stringValue (a : String) : Option String :=
 
 /-- The term an atom stands for. -/
 def readAtom (Γ : Scope) (a : String) : Option Term :=
-  match numeralValue a, stringValue a with
-  | some n, _ => if "<numeral>" ∈ Γ.literals then some (.numeral n) else none
+  match literalOf Γ.inProof a, stringValue a with
+  | some (cat, t), _ => if cat ∈ Γ.literals then some t else none
   | none, some s => if "<string>" ∈ Γ.literals then some (.string s) else none
   | none, none => do
     let x ← symbolName a
@@ -437,13 +523,26 @@ def allImplicit : List Sexp → Bool
   | _ => false
 
 /--
-What `(declare-const x T attr)` makes `x` stand for. If its type or attribute
-cannot be read here, `x` is outside the fragment.
+How many parameters of a `declare-parameterized-const` are written as
+arguments, if each is plain, `:implicit` or `:opaque`. Ethos groups the written
+ones with the constant, `(extract 1 0 v)` being `(_ (extract 1 0) v)`, and the
+un-curried term is the same.
 -/
-def constEntry (Γ : Scope) (ty : Sexp) (attrs : List Sexp) : Entry :=
-  match readTerm Γ ty, readAttr Γ attrs with
-  | some _, some attr => .const attr
-  | _, _ => .outside
+def writtenParams : List Sexp → Option Nat
+  | [] => some 0
+  | .expr [.atom _, _, .atom ":implicit"] :: rest => writtenParams rest
+  | .expr [.atom _, _, .atom ":opaque"] :: rest => (· + 1) <$> writtenParams rest
+  | .expr [.atom _, _] :: rest => (· + 1) <$> writtenParams rest
+  | _ => none
+
+/--
+What `(declare-const x T attr)` makes `x` stand for. If its attribute cannot be
+read here, `x` is outside the fragment. Its type does not matter.
+-/
+def constEntry (Γ : Scope) (attrs : List Sexp) : Entry :=
+  match readAttr Γ attrs with
+  | some attr => .const attr
+  | none => .outside
 
 /-- Commands of a signature that introduce no term. -/
 def termlessCommands : List String := ["declare-rule"]
@@ -451,15 +550,26 @@ def termlessCommands : List String := ["declare-rule"]
 /-- Commands of a signature whose name, the second element, this fragment does not read. -/
 def outsideCommands : List String := ["declare-type", "program", "declare-oracle-fun"]
 
+/-- Whether declaring the constant `x` overloads one already declared. -/
+def overloads (Γ : Scope) (x : String) : Bool :=
+  match Γ.find x with
+  | some (.const _) | some .outside => true
+  | _ => false
+
 /--
-The scope a signature leaves, read from `Γ`. A name is declared at most once.
+The scope a signature leaves, read from `Γ`.
 
 - `(declare-const x T attr)` declares the constant `x`.
+- A constant declared again is overloaded. Ethos chooses between its
+  declarations by type, so the name is outside the fragment. Any other name is
+  declared at most once.
 - `(declare-parameterized-const x (params) T attr)` does the same when every
-  parameter is `:implicit`. The parameters are in scope for `T` only, so a nil
-  terminator that names one makes `x` outside the fragment.
-- `(declare-consts <numeral> T)` and `(declare-consts <string> T)` let numerals
-  and strings be written.
+  parameter is `:implicit`. A nil terminator that names a parameter is
+  parametric, and makes `x` outside the fragment. A parameter that is plain or
+  `:opaque` is written as an argument, so `x` is in the fragment with one only if
+  it has no attribute, or `:binder` and that one parameter is the list.
+- `(declare-consts <numeral> T)`, and the like for the other categories, let
+  literals of that category be written.
 - `(define f (params) body)` makes `f` a macro, or outside the fragment if its
   parameters or body cannot be read here.
 - `declare-rule` is skipped. `declare-type`, `program` and `declare-oracle-fun`
@@ -467,24 +577,20 @@ The scope a signature leaves, read from `Γ`. A name is declared at most once.
 -/
 def elabSignature (Γ : Scope) : List Sexp → Option Scope
   | [] => some Γ
-  | .expr (.atom "declare-const" :: .atom x :: ty :: attrs) :: rest => do
+  | .expr (.atom "declare-const" :: .atom x :: _ :: attrs) :: rest => do
     let name ← symbolName x
+    if overloads Γ name then elabSignature (Γ.bind name .outside) rest else
     if Γ.declared name then none else
-    elabSignature (Γ.bind name (constEntry Γ ty attrs)) rest
-  | .expr (.atom "declare-parameterized-const" :: .atom x :: .expr params :: ty :: attrs) :: rest => do
+    elabSignature (Γ.bind name (constEntry Γ attrs)) rest
+  | .expr (.atom "declare-parameterized-const" :: .atom x :: .expr params :: _ :: attrs) :: rest => do
     let name ← symbolName x
+    if overloads Γ name then elabSignature (Γ.bind name .outside) rest else
     if Γ.declared name then none else
-    let entry := if allImplicit params then
-      match defineParams Γ 0 (params.map fun
-          | .expr [y, t, _] => .expr [y, t]
-          | p => p) with
-      | some names =>
-        let Γ' := Γ.bindTerms (names.zipIdx.map fun (y, i) => (y, .param i))
-        match readTerm Γ' ty, readAttr Γ attrs with
-        | some _, some attr => .const attr
-        | _, _ => .outside
-      | none => .outside
-      else .outside
+    let entry := if allImplicit params then constEntry Γ attrs else
+      match writtenParams params, readAttr Γ attrs with
+      | some _, some none => .const none
+      | some 1, some (some (.binder c)) => .const (some (.binder c))
+      | _, _ => .outside
     elabSignature (Γ.bind name entry) rest
   | .expr [.atom "declare-consts", .atom cat, _] :: rest =>
     elabSignature { Γ with literals := cat :: Γ.literals } rest
