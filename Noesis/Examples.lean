@@ -77,10 +77,10 @@ syntax "meaning_simp" (" [" Lean.Parser.Tactic.simpLemma,* "]")? (Lean.Parser.Ta
 macro_rules
   | `(tactic| meaning_simp $[[$extra,*]]? $[$loc]?) => do
     let extra := extra.map (·.getElems) |>.getD #[]
-    `(tactic| simp [problemMeaning, denote, denoteList, denoteBindings, denoteAtom, applyName,
+    `(tactic| simp [problemMeaning, denote, denoteList, letBindings, denoteAtom, applyName,
       quantify, paramNames, symbolName, numeralValue, reservedWords, skippedCommands,
-      Env.bind, Env.bindAll, Env.empty, Toy, toySort, toyInSort, toyOp, Model.true,
-      Option.bind_some, $extra,*] $[$loc]?)
+      Env.bind, Env.bindAll, Env.bindEntries, Env.empty, Toy, toySort, toyInSort, toyOp,
+      Model.true, Option.bind_some, $extra,*] $[$loc]?)
 
 set_option linter.unusedSimpArgs false
 

@@ -20,12 +20,22 @@ fact for each operator, and how the two models' sorts correspond. Logos's model
 is the intended one. Nothing here is particular to CPC.
 
 **The reader is the Eunoia definition's, restricted.** An application of an
-operator is desugared by `Eunoia.desugar`, and a quantifier's variables are
-listed as the signature's `:binder` says. So where this reader accepts a
-problem, its terms are the ones a proof of it would write. It refuses what its
-theorem does not cover:
+operator is desugared by `Eunoia.desugar`, a quantifier's variables are listed
+as the signature's `:binder` says, and a function's sort is written with `->`,
+as cvc5 declares it in a proof. So where this reader accepts a problem, its terms
+are the ones a proof of it would write.
 
-- `let` and `define-fun`, which need substitution, and so a check for capture;
+**A `let` is substituted, unless that would capture.** A name a `let` binds
+stands for its expression's term, as ethos reads it. A variable is a name and a
+type, so the term `(eo::var "x" Int)` that `y` stands for in
+`(exists ((x Int)) (let ((y x)) (exists ((x Int)) (not (= y x)))))` would be the
+inner `x` once put in place of `y`. The reader refuses `y` there. It refuses a
+name whose term mentions a variable that a quantifier has bound again since the
+`let`, and only if the name is used.
+
+It refuses what its theorem does not cover:
+
+- `define-fun`, which needs substitution into a body;
 - operators the signature declares with `:pairwise`, `:arg-list` or `:binder`,
   or with a nil terminator that is not a constant or a literal, and operators a
   `define` stands for unless it stands for a constant;
@@ -33,8 +43,8 @@ theorem does not cover:
   fewer than two arguments, and one with a nil terminator applied to none. It
   reads `(and a)`, which SMT-LIB does not allow, as ethos does: as
   `(and a true)`;
-- `eo::` names, a function declared with arguments, and literals other than
-  numerals.
+- applying a name a `let` bound, which SMT-LIB does not allow either;
+- `eo::` names, and literals other than numerals.
 -/
 
 namespace Noesis.Problem
@@ -49,7 +59,21 @@ inductive Local where
   | const
   /-- A variable a quantifier bound: the variable of that name and this type. -/
   | var (type : Term)
+  /-- A name a `let` bound: the term of its expression. -/
+  | term (t : Term)
+  /--
+  A name a `let` bound to a term that mentions a variable a quantifier has
+  bound again since. Putting the term in its place would capture the variable,
+  so the name is refused.
+  -/
+  | captured
   deriving DecidableEq
+
+/-- Whether the variable `x` of type `ty` occurs in `t`. -/
+def mentions (x : String) (ty : Term) : Term → Bool
+  | .var y ty' => decide (y = x ∧ ty' = ty)
+  | .app f a => mentions x ty f || mentions x ty a
+  | _ => false
 
 /-- The names the problem has declared, and that quantifiers have bound. -/
 def Locals := String → Option Local
@@ -60,13 +84,46 @@ def Locals.empty : Locals := fun _ => none
 def Locals.bind (Δ : Locals) (x : String) (l : Local) : Locals :=
   fun y => if y = x then some l else Δ y
 
+/--
+`Δ` with `x` bound to the variable of that name and type `ty`. A name a `let`
+bound to a term that mentions that variable is now `captured`.
+-/
+def Locals.bindVar (Δ : Locals) (x : String) (ty : Term) : Locals :=
+  fun y => if y = x then some (.var ty) else
+    match Δ y with
+    | some (.term t) => if mentions x ty t then some .captured else some (.term t)
+    | l => l
+
 /-- `Δ` with each name bound to its variable, in order. -/
 def Locals.bindVars (Δ : Locals) : List (String × Term) → Locals
   | [] => Δ
-  | (x, ty) :: rest => (Δ.bind x (.var ty)).bindVars rest
+  | (x, ty) :: rest => (Δ.bindVar x ty).bindVars rest
+
+/-- `Δ` with each name bound to its term, in order. -/
+def Locals.bindTerms (Δ : Locals) : List (String × Term) → Locals
+  | [] => Δ
+  | (x, t) :: rest => (Δ.bind x (.term t)).bindTerms rest
 
 /-- The term of the signature that an SMT-LIB sort expression names, such as `Int`. -/
 def readSort (sig : Scope) (s : Sexp) : Option Term := readTerm { sig with inProof := true } s
+
+/-- The terms of a list of sort expressions. -/
+def readSorts (sig : Scope) : List Sexp → Option (List Term)
+  | [] => some []
+  | s :: ss => do
+    let t ← readSort sig s
+    let ts ← readSorts sig ss
+    some (t :: ts)
+
+/--
+The sort of `(declare-fun f (S1 … Sn) S)` as a term: `(-> S1 (-> … (-> Sn S)))`,
+which is how the Eunoia definition reads `(-> S1 … Sn S)`, as cvc5 writes the
+declaration in a proof. With no arguments it is `S`.
+-/
+def funSort (sig : Scope) (args : List Sexp) (s : Sexp) : Option Term := do
+  let tys ← readSorts sig args
+  let ty ← readSort sig s
+  some (rightNest "->" (tys ++ [ty]))
 
 /-- A nil terminator this reader accepts: a constant of the signature, or a literal. -/
 def atomNil (sig : Scope) : Term → Bool
@@ -149,7 +206,13 @@ def readExpr (sig : Scope) (Δ : Locals) : Sexp → Option Term
       match Δ x with
       | some .const => some (.const x)
       | some (.var ty) => some (.var x ty)
+      | some (.term t) => some t
+      | some .captured => none
       | none => sigApply sig x []
+  | .expr [.atom "let", .expr bindings, body] => do
+    -- Every expression is read with `Δ` in scope: SMT-LIB's `let` is parallel.
+    let bs ← readBindings sig Δ bindings
+    readExpr sig (Δ.bindTerms bs) body
   | .expr [.atom "forall", .expr vars, body] => do
     let vs ← sortedVars sig vars
     let t ← readExpr sig (Δ.bindVars vs) body
@@ -164,6 +227,7 @@ def readExpr (sig : Scope) (Δ : Locals) : Sexp → Option Term
     match Δ x with
     | some .const => some (applyAll (.const x) ts)
     | some (.var ty) => some (applyAll (.var x ty) ts)
+    | some (.term _) | some .captured => none
     | none => sigApply sig x ts
   | _ => none
 
@@ -174,6 +238,16 @@ def readExprs (sig : Scope) (Δ : Locals) : List Sexp → Option (List Term)
     let t ← readExpr sig Δ s
     let ts ← readExprs sig Δ ss
     some (t :: ts)
+
+/-- The bindings of a `let`, `((y e) …)`: each name with the term of its expression. -/
+def readBindings (sig : Scope) (Δ : Locals) : List Sexp → Option (List (String × Term))
+  | [] => some []
+  | .expr [.atom y, e] :: rest => do
+    let name ← SmtLib.symbolName y
+    let t ← readExpr sig Δ e
+    let bs ← readBindings sig Δ rest
+    some ((name, t) :: bs)
+  | _ => none
 
 end
 
@@ -186,14 +260,15 @@ structure Problem where
   deriving DecidableEq, Repr
 
 /--
-The name and sort of `(declare-const x S)`, or `(declare-fun x () S)`. A name the
+The name of a declared symbol `x`, with `sort`, the term of its sort. A name the
 signature has, or that the problem has declared, is refused, and so is an `eo::`
 name.
 -/
-def declared (sig : Scope) (Δ : Locals) (x : String) (s : Sexp) : Option (String × Term) := do
+def declared (sig : Scope) (Δ : Locals) (x : String) (sort : Option Term) :
+    Option (String × Term) := do
   let name ← SmtLib.symbolName x
   if (Δ name).isSome ∨ (sig.find name).isSome ∨ name.startsWith "eo::" then none else
-  let ty ← readSort sig s
+  let ty ← sort
   some (name, ty)
 
 /--
@@ -204,11 +279,11 @@ def readProblemIn (sig : Scope) (Δ : Locals) : List Sexp → Option Problem
   | [] => none
   | .expr [.atom "check-sat"] :: _ => some ⟨[], []⟩
   | .expr [.atom "declare-const", .atom x, s] :: rest => do
-    let (name, ty) ← declared sig Δ x s
+    let (name, ty) ← declared sig Δ x (readSort sig s)
     let p ← readProblemIn sig (Δ.bind name .const) rest
     some { p with consts := (name, ty) :: p.consts }
-  | .expr [.atom "declare-fun", .atom x, .expr [], s] :: rest => do
-    let (name, ty) ← declared sig Δ x s
+  | .expr [.atom "declare-fun", .atom x, .expr args, s] :: rest => do
+    let (name, ty) ← declared sig Δ x (funSort sig args s)
     let p ← readProblemIn sig (Δ.bind name .const) rest
     some { p with consts := (name, ty) :: p.consts }
   | .expr [.atom "assert", F] :: rest => do
@@ -292,7 +367,8 @@ end Values
 /--
 An SMT-LIB model and a model of the signature `sig`, over the same values and
 sorts, with the facts that make the signature's terms mean what SMT-LIB's text
-means.
+means. `->` is Eunoia's builtin, so the facts about it hold of any signature's
+model that gives function sorts their usual meaning.
 -/
 structure Link (N : Cpc.Model) (sig : Scope) where
   /-- The sort an SMT-LIB sort expression denotes. -/
@@ -303,6 +379,19 @@ structure Link (N : Cpc.Model) (sig : Scope) where
   apply : N.Val → List N.Val → Option N.Val
   /-- A sort expression denotes the sort its term in the signature denotes. -/
   sort_eq : ∀ s ty, readSort sig s = some ty → sort s = N.sort ty
+  /-- Every sort has a value, as SMT-LIB requires of its sorts. -/
+  nonempty : ∀ ty S, N.sort ty = some S → ∃ v, N.inSort S v
+  /-- `(-> A B)` denotes a sort exactly when `A` and `B` do. -/
+  arrow_sort : ∀ a b, (N.sort (app2 "->" a b)).isSome ↔ (N.sort a).isSome ∧ (N.sort b).isSome
+  /--
+  A value of the sort `(-> A B)` is a function from `A` to `B`: applied to a
+  value of `A`, it gives a value of `B`. With `nonempty`, this makes a value of
+  `(-> S1 (-> … (-> Sn S)))` what SMT-LIB's `declare-fun` asks of a function
+  from `S1 … Sn` to `S`.
+  -/
+  arrow_inSort : ∀ a b sa sb S f, N.sort a = some sa → N.sort b = some sb →
+    N.sort (app2 "->" a b) = some S →
+    (N.inSort S f ↔ ∀ v, N.inSort sa v → ∃ w, N.apply f v = some w ∧ N.inSort sb w)
   /-- Applying a function to its arguments at once is applying it to each in turn. -/
   apply_eq : ∀ f vs, vs ≠ [] → apply f vs = applyAllV N f vs
   /-- If the signature's `forall` is a binder, it is the universal quantifier. -/

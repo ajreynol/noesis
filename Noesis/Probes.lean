@@ -388,14 +388,72 @@ theorem problem_terms :
   decide +kernel
 
 /--
-The problem reader refuses a `let`, `(= a)`, which SMT-LIB does not allow, and a
+The problem reader refuses `(= a)`, which SMT-LIB does not allow, and a
 declaration of a name the signature has.
 -/
 theorem problem_refused :
-    readOver [e [a "assert", e [a "let", e [e [a "y", a "a"]], a "y"]], e [a "check-sat"]] =
-      none ∧
     readOver [e [a "assert", e [a "=", a "a"]], e [a "check-sat"]] = none ∧
     readOver [e [a "declare-const", a "a", a "Bool"], e [a "check-sat"]] = none := by
+  decide +kernel
+
+/-- `(forall ((x Int)) (let ((y x)) (forall ((x T)) body)))`, asserted. -/
+def captureWith (ty : String) (body : Sexp) : List Sexp :=
+  [e [a "assert", e [a "forall", e [e [a "x", a "Int"]],
+    e [a "let", e [e [a "y", a "x"]],
+      e [a "forall", e [e [a "x", a ty]], body]]]],
+   e [a "check-sat"]]
+
+/--
+The capture witness of logos #552, with `forall` for `exists`: `y` stands for
+the outer `x`, and putting its term in place under the inner binder would make
+it the inner one. The reader refuses it. If `y` is not used, or the inner `x`
+has another type, and so is another variable, nothing is captured, and the
+reader substitutes.
+-/
+theorem problem_capture :
+    readOver (captureWith "Int" (e [a "not", e [a "=", a "y", a "x"]])) = none ∧
+    readOver (captureWith "Int" (e [a "P", a "x"])) =
+      some ⟨[], [forallT [.var "x" int] (forallT [.var "x" int] (.app (const "P") (.var "x" int)))]⟩ ∧
+    readOver (captureWith "Bool" (e [a "P", a "y"])) =
+      some ⟨[], [forallT [.var "x" int]
+        (forallT [.var "x" (const "Bool")] (.app (const "P") (.var "x" int)))]⟩ := by
+  decide +kernel
+
+/--
+The quoting witness of logos #552: `|x|` and `x` are one symbol, so the `x` of
+`(= x 6)` is the bound one, not the declared one.
+-/
+theorem problem_quoting :
+    readOver [e [a "declare-const", a "x", a "Int"],
+      e [a "assert", e [a "forall", e [e [a "|x|", a "Int"]], e [a "=", a "x", a "6"]]],
+      e [a "check-sat"]] =
+    some ⟨[("x", int)], [forallT [.var "x" int] (ap2 "=" (.var "x" int) (.numeral 6))]⟩ := by
+  decide +kernel
+
+/--
+A `let` is parallel: each expression is read where the `let` is written, so the
+`y` bound to `k` is not the `x` beside it.
+-/
+theorem problem_let :
+    readOver [e [a "declare-const", a "y", a "Int"],
+      e [a "assert", e [a "let", e [e [a "y", a "k"], e [a "z", a "y"]], e [a "=", a "y", a "z"]]],
+      e [a "check-sat"]] =
+    some ⟨[("y", int)], [ap2 "=" (const "k") (const "y")]⟩ := by
+  decide +kernel
+
+/--
+`(declare-fun f (Int Int) Bool)` gives `f` the type a proof gives it with
+`(declare-const f (-> Int Int Bool))`, as cvc5 writes it.
+-/
+theorem problem_function :
+    readOver [e [a "declare-fun", a "f", e [a "Int", a "Int"], a "Bool"],
+      e [a "assert", e [a "f", a "1", a "k"]], e [a "check-sat"]] =
+    some ⟨[("f", ap2 "->" int (ap2 "->" int (const "Bool")))],
+      [.app (.app (const "f") (.numeral 1)) (const "k")]⟩ ∧
+    (do
+      let Γ ← elabSignature Scope.builtin signature
+      let p ← elabProof Γ [e [a "declare-const", a "f", e [a "->", a "Int", a "Int", a "Bool"]]]
+      some p.consts) = some [("f", ap2 "->" int (ap2 "->" int (const "Bool")))] := by
   decide +kernel
 
 end Noesis.Probes

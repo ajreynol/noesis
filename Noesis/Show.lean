@@ -147,9 +147,12 @@ where
   go (Δ : Problem.Locals) : List Sexp → List ProblemLine
     | [] => []
     | .expr [.atom "check-sat"] :: _ => []
-    | cmd@(.expr [.atom "declare-const", .atom x, s]) :: rest
-    | cmd@(.expr [.atom "declare-fun", .atom x, .expr [], s]) :: rest =>
-      match Problem.declared sig Δ x s with
+    | cmd@(.expr [.atom "declare-const", .atom x, s]) :: rest =>
+      match Problem.declared sig Δ x (Problem.readSort sig s) with
+      | some (name, _) => go (Δ.bind name .const) rest
+      | none => .refused cmd :: go Δ rest
+    | cmd@(.expr [.atom "declare-fun", .atom x, .expr args, s]) :: rest =>
+      match Problem.declared sig Δ x (Problem.funSort sig args s) with
       | some (name, _) => go (Δ.bind name .const) rest
       | none => .refused cmd :: go Δ rest
     | cmd@(.expr [.atom "assert", F]) :: rest =>

@@ -115,6 +115,11 @@ def Env.bindAll (ρ : Env M) : List (String × M.Val) → Env M
   | [] => ρ
   | (x, v) :: rest => (ρ.bind x (.val v)).bindAll rest
 
+/-- `ρ` with each name bound to its entry, in order. -/
+def Env.bindEntries (ρ : Env M) : List (String × Entry M) → Env M
+  | [] => ρ
+  | (x, e) :: rest => (ρ.bind x e).bindEntries rest
+
 variable (M)
 
 /-- The truth of a proposition, as a value. -/
@@ -170,9 +175,9 @@ mutual
 def denote : Env M → Sexp → Option M.Val
   | ρ, .atom a => denoteAtom M ρ a
   | ρ, .expr [.atom "let", .expr bindings, body] => do
-    -- Every value is read in the outer environment, `ρ`: SMT-LIB's `let` is parallel.
-    let values ← denoteBindings ρ bindings
-    denote (ρ.bindAll values) body
+    -- Every expression is read in the outer environment, `ρ`: SMT-LIB's `let` is parallel.
+    let entries ← letBindings ρ bindings
+    denote (ρ.bindEntries entries) body
   | ρ, .expr [.atom "forall", .expr vars, body] =>
     quantify M true (fun ρ' => denote ρ' body) ρ vars
   | ρ, .expr [.atom "exists", .expr vars, body] =>
@@ -190,14 +195,24 @@ def denoteList : Env M → List Sexp → Option (List M.Val)
     let vs ← denoteList ρ ss
     some (v :: vs)
 
-/-- The bindings of a `let`, each value read in `ρ`. -/
-def denoteBindings : Env M → List Sexp → Option (List (String × M.Val))
+/--
+The bindings of a `let`. Each name stands for its expression, read in `ρ`, as a
+`define-fun` with no parameters stands for its body: the value is worked out
+where the name is used.
+
+In SMT-LIB every term has a value, so whether a binding that is never used must
+have one does not arise there. It arises here, where an operator may give no
+value to a term that is not well sorted. A binding is read as substitution reads
+it, so one that is not used does not matter. A quantifier's value does not
+depend on its body having one, so a strict `let` would differ from substitution
+even where the name is used: in `(let ((y e)) (forall ((x Int)) y))`.
+-/
+def letBindings : Env M → List Sexp → Option (List (String × Entry M))
   | _, [] => some []
   | ρ, .expr [.atom y, e] :: rest => do
     let name ← symbolName y
-    let v ← denote ρ e
-    let vs ← denoteBindings ρ rest
-    some ((name, v) :: vs)
+    let es ← letBindings ρ rest
+    some ((name, .fn 0 fun _ => denote ρ e) :: es)
   | _, _ => none
 
 end

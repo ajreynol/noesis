@@ -417,6 +417,82 @@ theorem applyAllO_strict (f : Option N.Val) (os : List (Option N.Val)) :
 
 end Strict
 
+/-! ## Variables a term does not mention -/
+
+/-- `σ` and `σ'` give the same value to every variable `t` mentions. -/
+def Agree (t : Term) (σ σ' : Cpc.Assignment N) : Prop :=
+  ∀ x ty, mentions x ty t = true → σ x ty = σ' x ty
+
+theorem Agree.bind {t : Term} {σ σ' : Cpc.Assignment N} (h : Agree t σ σ') (x : String)
+    (ty : Term) (v : N.Val) : Agree t (σ.bind x ty v) (σ'.bind x ty v) := by
+  intro y ty' hm
+  simp only [Cpc.Assignment.bind]
+  split
+  · rfl
+  · exact h y ty' hm
+
+theorem Agree.left {f a : Term} {σ σ' : Cpc.Assignment N} (h : Agree (.app f a) σ σ') :
+    Agree f σ σ' := fun x ty hm => h x ty (by simp [mentions, hm])
+
+theorem Agree.right {f a : Term} {σ σ' : Cpc.Assignment N} (h : Agree (.app f a) σ σ') :
+    Agree a σ σ' := fun x ty hm => h x ty (by simp [mentions, hm])
+
+/-- `σ` with `x` of type `ty` bound agrees with `σ` on a term that does not mention it. -/
+theorem agree_bind_of_not_mentions {t : Term} {x : String} {ty : Term}
+    (h : mentions x ty t = false) (σ : Cpc.Assignment N) (v : N.Val) :
+    Agree t σ (σ.bind x ty v) := by
+  intro y ty' hm
+  simp only [Cpc.Assignment.bind]
+  split
+  · rename_i hy
+    obtain ⟨rfl, rfl⟩ := hy
+    simp [hm] at h
+  · rfl
+
+theorem quantify_congr (u : Bool) {B : Cpc.Assignment N → Option N.Val} {t : Term}
+    (hB : ∀ σ σ', Agree t σ σ' → B σ = B σ') :
+    ∀ (xs : List (String × Term)) {σ σ' : Cpc.Assignment N}, Agree t σ σ' →
+      Cpc.quantify N u B σ xs = Cpc.quantify N u B σ' xs
+  | [], σ, σ', h => hB σ σ' h
+  | (x, ty) :: rest, σ, σ', h => by
+    have hq : ∀ v, Cpc.quantify N u B (σ.bind x ty v) rest =
+        Cpc.quantify N u B (σ'.bind x ty v) rest :=
+      fun v => quantify_congr u hB rest (h.bind x ty v)
+    simp only [Cpc.quantify, hq]
+
+/-- A term has the same value under two assignments that agree on the variables it mentions. -/
+theorem value_congr {I : String → Option N.Val} (σ : Cpc.Assignment N) (t : Term) :
+    ∀ σ', Agree t σ σ' → Cpc.value N sig I σ t = Cpc.value N sig I σ' t := by
+  refine Cpc.value.induct N sig
+    (fun σ t => ∀ σ', Agree t σ σ' → Cpc.value N sig I σ t = Cpc.value N sig I σ' t)
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ σ t
+  · intro σ x ty σ' h
+    simpa [Cpc.value] using h x ty (by simp [mentions])
+  all_goals try (intros; simp [Cpc.value]; done)
+  · intro σ q vars body u cons nil hshape hq ih σ' h
+    rw [Cpc.value.eq_8, Cpc.value.eq_8, hq, hshape]
+    simp only [Option.bind_eq_bind]
+    cases Cpc.binderList cons nil vars with
+    | none => rfl
+    | some xs =>
+      simp only [Option.bind_some]
+      exact quantify_congr u (fun σ1 σ2 h' => ih σ1 σ2 h') xs h.right
+  · intro σ q vars body hnot ihv ihb σ' h
+    have hcase : ∀ σ'', Cpc.value N sig I σ'' (.app (.app (.const q) vars) body) = (do
+        let f ← Cpc.constValue N I q
+        let g ← N.apply f (← Cpc.value N sig I σ'' vars)
+        N.apply g (← Cpc.value N sig I σ'' body)) := by
+      intro σ''
+      rw [Cpc.value.eq_8]
+      split
+      · rename_i hq hshape
+        exact (hnot _ _ _ hq hshape).elim
+      · rfl
+    rw [hcase, hcase, ihv σ' h.left.right, ihb σ' h.right]
+  · intro σ f a hnot ihf iha σ' h
+    rw [Cpc.value.eq_9 _ _ _ _ _ _ hnot, Cpc.value.eq_9 _ _ _ _ _ _ hnot, ihf σ' h.left,
+      iha σ' h.right]
+
 /-! ## The two environments -/
 
 /--
@@ -432,12 +508,62 @@ structure Rel (L : Link N sig) (Δ : Locals) (ρ : SmtLib.Env L.smt)
     (∃ v, ρ x = some (.val v) ∧ I x = some v) ∧ sig.find x = none ∧ x ≠ "eo::var"
   /-- A bound name has the value its variable has. -/
   bound : ∀ x ty, Δ x = some (.var ty) → ∃ v, ρ x = some (.val v) ∧ σ x ty = some v
+  /-- A name a `let` bound stands for the value its term has. -/
+  letBound : ∀ x t, Δ x = some (.term t) →
+    ∃ g, ρ x = some (.fn 0 g) ∧ g [] = Cpc.value N sig I σ t
   sigFree : SigFree sig I
+
+/-- What another name stands for once a quantifier binds `x`. -/
+theorem bindVar_cases {Δ : Locals} {x y : String} {ty : Term} (hyx : y ≠ x)
+    {l : Option Local} (h : Δ.bindVar x ty y = l) :
+    (l = none → Δ y = none) ∧ (l = some .const → Δ y = some .const) ∧
+    (∀ ty', l = some (.var ty') → Δ y = some (.var ty')) ∧
+    (∀ t, l = some (.term t) → Δ y = some (.term t) ∧ mentions x ty t = false) := by
+  simp only [Locals.bindVar, hyx, ite_false] at h
+  subst h
+  cases hΔ : Δ y with
+  | none => simp
+  | some l =>
+    cases l with
+    | term t => cases hm : mentions x ty t <;> simp [hm]
+    | _ => simp
 
 theorem Rel.bindVar {L : Link N sig} {Δ : Locals} {ρ : SmtLib.Env L.smt}
     {I : String → Option N.Val} {σ : Cpc.Assignment N} (h : Rel L Δ ρ I σ)
     (x : String) (ty : Term) (v : N.Val) :
-    Rel L (Δ.bind x (.var ty)) (ρ.bind x (.val v)) I (σ.bind x ty v) where
+    Rel L (Δ.bindVar x ty) (ρ.bind x (.val v)) I (σ.bind x ty v) where
+  unbound y hy := by
+    by_cases hyx : y = x
+    · simp [Locals.bindVar, hyx] at hy
+    · simp [SmtLib.Env.bind, hyx, h.unbound y ((bindVar_cases hyx hy).1 rfl)]
+  declared y hy := by
+    by_cases hyx : y = x
+    · simp [Locals.bindVar, hyx] at hy
+    · simpa [SmtLib.Env.bind, hyx] using h.declared y ((bindVar_cases hyx hy).2.1 rfl)
+  bound y ty' hy := by
+    by_cases hyx : y = x
+    · subst hyx
+      simp only [Locals.bindVar, ite_true, Option.some.injEq, Local.var.injEq] at hy
+      subst hy
+      exact ⟨v, by simp [SmtLib.Env.bind], by simp [Cpc.Assignment.bind]⟩
+    · obtain ⟨w, hρ, hσ⟩ := h.bound y ty' ((bindVar_cases hyx hy).2.2.1 ty' rfl)
+      exact ⟨w, by simp [SmtLib.Env.bind, hyx, hρ], by simp [Cpc.Assignment.bind, hyx, hσ]⟩
+  letBound y t hy := by
+    by_cases hyx : y = x
+    · simp [Locals.bindVar, hyx] at hy
+    · obtain ⟨hΔ, hm⟩ := (bindVar_cases hyx hy).2.2.2 t rfl
+      obtain ⟨g, hρ, hg⟩ := h.letBound y t hΔ
+      refine ⟨g, by simp [SmtLib.Env.bind, hyx, hρ], ?_⟩
+      rw [hg]
+      exact value_congr σ t _ (agree_bind_of_not_mentions hm σ v)
+  sigFree := h.sigFree
+
+/-- A name a `let` binds stands for the value of its term in both. -/
+theorem Rel.bindTerm {L : Link N sig} {Δ : Locals} {ρ : SmtLib.Env L.smt}
+    {I : String → Option N.Val} {σ : Cpc.Assignment N} (h : Rel L Δ ρ I σ)
+    (x : String) (t : Term) (g : List N.Val → Option N.Val)
+    (hg : g [] = Cpc.value N sig I σ t) :
+    Rel L (Δ.bind x (.term t)) (ρ.bind x (.fn 0 g)) I σ where
   unbound y hy := by
     by_cases hyx : y = x
     · simp [Locals.bind, hyx] at hy
@@ -448,15 +574,19 @@ theorem Rel.bindVar {L : Link N sig} {Δ : Locals} {ρ : SmtLib.Env L.smt}
     · simp [Locals.bind, hyx] at hy
     · simp only [Locals.bind, hyx, ite_false] at hy
       simpa [SmtLib.Env.bind, hyx] using h.declared y hy
-  bound y ty' hy := by
+  bound y ty hy := by
+    by_cases hyx : y = x
+    · simp [Locals.bind, hyx] at hy
+    · simp only [Locals.bind, hyx, ite_false] at hy
+      simpa [SmtLib.Env.bind, hyx] using h.bound y ty hy
+  letBound y t' hy := by
     by_cases hyx : y = x
     · subst hyx
-      simp only [Locals.bind, ite_true, Option.some.injEq, Local.var.injEq] at hy
+      simp only [Locals.bind, ite_true, Option.some.injEq, Local.term.injEq] at hy
       subst hy
-      exact ⟨v, by simp [SmtLib.Env.bind], by simp [Cpc.Assignment.bind]⟩
+      exact ⟨g, by simp [SmtLib.Env.bind], hg⟩
     · simp only [Locals.bind, hyx, ite_false] at hy
-      obtain ⟨w, hρ, hσ⟩ := h.bound y ty' hy
-      exact ⟨w, by simp [SmtLib.Env.bind, hyx, hρ], by simp [Cpc.Assignment.bind, hyx, hσ]⟩
+      simpa [SmtLib.Env.bind, hyx] using h.letBound y t' hy
   sigFree := h.sigFree
 
 /-! ## Expressions -/
@@ -622,7 +752,25 @@ theorem readExpr_agrees (L : Link N sig) : ∀ (s : Sexp) {Δ : Locals}
           subst h
           obtain ⟨v, hρ, hσ⟩ := hr.bound x ty hΔ
           simp [hρ, Cpc.value, hσ]
+        | term t' =>
+          simp only [hΔ, Option.some.injEq] at h
+          subst h
+          obtain ⟨g, hρ, hg⟩ := hr.letBound x t' hΔ
+          simp [hρ, hg]
+        | captured => simp [hΔ] at h
   | .expr (.atom f :: arg :: args), Δ, ρ, I, σ, t, h, hr => by
+    by_cases hl : f = "let"
+    · subst hl
+      match arg, args with
+      | .expr bindings, [body] =>
+        simp only [readExpr, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+        obtain ⟨tbs, hbs, hbody⟩ := h
+        obtain ⟨es, hes, hrel⟩ := readBindings_agrees L bindings hbs hr
+        simp only [SmtLib.denote, hes, Option.bind_eq_bind, Option.bind_some]
+        exact readExpr_agrees L body hbody (hrel hr)
+      | .atom _, _ => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
+      | .expr _, [] => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
+      | .expr _, _ :: _ :: _ => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
     by_cases hq : f = "forall" ∨ f = "exists"
     · rcases hq with rfl | rfl
       all_goals
@@ -636,7 +784,8 @@ theorem readExpr_agrees (L : Link N sig) : ∀ (s : Sexp) {Δ : Locals}
         | .atom _, _ => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
         | .expr _, [] => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
         | .expr _, _ :: _ :: _ => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
-    · rw [readExpr.eq_4 _ _ _ _ _ (by intros; simp_all) (by intros; simp_all)] at h
+    · rw [readExpr.eq_5 _ _ _ _ _ (by intros; simp_all) (by intros; simp_all)
+        (by intros; simp_all)] at h
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨x, hx, ts, hts, h⟩ := h
       rw [denote_app hx, readExprs_agrees L (arg :: args) hts hr]
@@ -687,9 +836,38 @@ theorem readExpr_agrees (L : Link N sig) : ∀ (s : Sexp) {Δ : Locals}
             simp [SmtLib.applyName, hx, hρ]
           rw [happ]
           exact spine_apply _ v trivial (by simp [Cpc.value, hσ])
+        | term _ => simp [hΔ] at h
+        | captured => simp [hΔ] at h
   | .expr [], _, _, _, _, _, h, _ => by simp [readExpr] at h
   | .expr [.atom _], _, _, _, _, _, h, _ => by simp [readExpr] at h
   | .expr (.expr _ :: _), _, _, _, _, _, h, _ => by simp [readExpr] at h
+
+/-- A `let`'s bindings: each name stands, in both, for the value of its term. -/
+theorem readBindings_agrees (L : Link N sig) : ∀ (bs : List Sexp) {Δ : Locals}
+    {ρ : SmtLib.Env L.smt} {I : String → Option N.Val} {σ : Cpc.Assignment N}
+    {tbs : List (String × Term)},
+    readBindings sig Δ bs = some tbs → Rel L Δ ρ I σ →
+    ∃ es, SmtLib.letBindings L.smt ρ bs = some es ∧
+      ∀ {Δ' : Locals} {ρ' : SmtLib.Env L.smt}, Rel L Δ' ρ' I σ →
+        Rel L (Δ'.bindTerms tbs) (ρ'.bindEntries es) I σ
+  | [], _, _, _, _, tbs, h, _ => by
+    simp only [readBindings, Option.some.injEq] at h
+    subst h
+    exact ⟨[], rfl, fun hr' => hr'⟩
+  | .expr [.atom y, e] :: rest, Δ, ρ, I, σ, tbs, h, hr => by
+    simp only [readBindings, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq] at h
+    obtain ⟨name, hy, t, ht, tbs', hrest, rfl⟩ := h
+    obtain ⟨es, hes, hrel⟩ := readBindings_agrees L rest hrest hr
+    refine ⟨(name, .fn 0 fun _ => SmtLib.denote L.smt ρ e) :: es, ?_, ?_⟩
+    · simp [SmtLib.letBindings, hy, hes]
+    · intro Δ' ρ' hr'
+      exact hrel (hr'.bindTerm name t _ (readExpr_agrees L e ht hr))
+  | .atom _ :: _, _, _, _, _, _, h, _ => by simp [readBindings] at h
+  | .expr [] :: _, _, _, _, _, _, h, _ => by simp [readBindings] at h
+  | .expr [_] :: _, _, _, _, _, _, h, _ => by simp [readBindings] at h
+  | .expr [.expr _, _] :: _, _, _, _, _, _, h, _ => by simp [readBindings] at h
+  | .expr (_ :: _ :: _ :: _) :: _, _, _, _, _, _, h, _ => by simp [readBindings] at h
 
 end
 
@@ -715,12 +893,17 @@ theorem Rel.bindConst {L : Link N sig} {Δ : Locals} {ρ : SmtLib.Env L.smt}
     · simp [Locals.bind, hyx] at hy
     · simp only [Locals.bind, hyx, ite_false] at hy
       simpa [SmtLib.Env.bind, hyx] using h.bound y ty hy
+  letBound y t hy := by
+    by_cases hyx : y = x
+    · simp [Locals.bind, hyx] at hy
+    · simp only [Locals.bind, hyx, ite_false] at hy
+      simpa [SmtLib.Env.bind, hyx] using h.letBound y t hy
   sigFree := h.sigFree
 
-theorem declared_some {Δ : Locals} {x : String} {s : Sexp} {name : String} {ty : Term}
-    (h : declared sig Δ x s = some (name, ty)) :
+theorem declared_some {Δ : Locals} {x : String} {sort : Option Term} {name : String}
+    {ty : Term} (h : declared sig Δ x sort = some (name, ty)) :
     SmtLib.symbolName x = some name ∧ Δ name = none ∧ sig.find name = none ∧
-      name ≠ "eo::var" ∧ readSort sig s = some ty := by
+      name ≠ "eo::var" ∧ sort = some ty := by
   simp only [declared, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨n, hn, h⟩ := h
   split at h
@@ -738,10 +921,180 @@ theorem sorted_cons (J : String → N.Val) (c : String × Term) (cs : List (Stri
       (∃ s, N.sort c.2 = some s ∧ N.inSort s (J c.1)) ∧ Cpc.Sorted N cs J := by
   simp [Cpc.Sorted]
 
-/-- A declaration, as both definitions read it. -/
+/-! ## Function sorts -/
+
+theorem rightNest_arrow (t : Term) (ts : List Term) (ty : Term) :
+    rightNest "->" (t :: ts ++ [ty]) = app2 "->" t (rightNest "->" (ts ++ [ty])) := by
+  cases ts <;> rfl
+
+theorem allSome_cons_isSome {α : Type} (o : Option α) (os : List (Option α)) :
+    (allSome (o :: os)).isSome ↔ o.isSome ∧ (allSome os).isSome := by
+  cases o with
+  | none => simp [allSome]
+  | some v => cases h : allSome os <;> simp [allSome, h]
+
+/-- Each sort of a `declare-fun`'s arguments is the sort its term denotes. -/
+theorem sorts_eq (L : Link N sig) : ∀ {args : List Sexp} {tys : List Term},
+    readSorts sig args = some tys → SmtLib.sorts L.smt args = allSome (tys.map N.sort)
+  | [], tys, h => by
+    simp only [readSorts, Option.some.injEq] at h
+    subst h
+    rfl
+  | a :: as, tys, h => by
+    simp only [readSorts, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq] at h
+    obtain ⟨t, ht, ts, hts, rfl⟩ := h
+    simp only [SmtLib.sorts, Link.smt, L.sort_eq a t ht, sorts_eq L hts, List.map_cons, allSome]
+
+/-- `(-> S1 (-> … S))` denotes a sort exactly when each of its sorts does. -/
+theorem arrow_isSome (L : Link N sig) (ty : Term) : ∀ tys : List Term,
+    (N.sort (rightNest "->" (tys ++ [ty]))).isSome ↔
+      (allSome (tys.map N.sort)).isSome ∧ (N.sort ty).isSome
+  | [] => by simp [rightNest, allSome]
+  | t :: ts => by
+    rw [rightNest_arrow, L.arrow_sort, arrow_isSome L ty ts, List.map_cons, allSome_cons_isSome,
+      and_assoc]
+
+/-- `f`, applied one at a time to values of the sorts `ss`, gives a value of sort `s`. -/
+def Curried (f : N.Val) (ss : List N.Ty) (s : N.Ty) : Prop :=
+  ∀ vs : List N.Val, vs.length = ss.length → (∀ p ∈ ss.zip vs, N.inSort p.1 p.2) →
+    ∃ w, applyAllV N f vs = some w ∧ N.inSort s w
+
+theorem applyAllV_cons (f v : N.Val) (vs : List N.Val) :
+    applyAllV N f (v :: vs) = (N.apply f v).bind fun g => applyAllV N g vs := by
+  have h : applyAllV N f (v :: vs) = applyAllO N (N.apply f v) (vs.map some) := rfl
+  rw [h]
+  cases N.apply f v with
+  | none => exact applyAllO_none N _
+  | some g => rfl
+
+theorem curried_nil (f : N.Val) (s : N.Ty) : Curried f [] s ↔ N.inSort s f := by
+  constructor
+  · intro h
+    obtain ⟨w, hw, hs⟩ := h [] rfl (by simp)
+    simp only [applyAllV, List.map_nil, applyAllO, List.foldl_nil, Option.some.injEq] at hw
+    subst hw
+    exact hs
+  · intro h vs hl _
+    have : vs = [] := List.eq_nil_of_length_eq_zero (by simpa using hl)
+    subst this
+    exact ⟨f, rfl, h⟩
+
+theorem allSome_sorts {ts : List Term} {ss : List N.Ty} (h : allSome (ts.map N.sort) = some ss) :
+    ∀ s ∈ ss, ∃ t, N.sort t = some s := by
+  intro s hs
+  have hmem : some s ∈ ts.map N.sort := by
+    rw [allSome_some h]
+    exact List.mem_map_of_mem hs
+  obtain ⟨t, -, ht⟩ := List.mem_map.mp hmem
+  exact ⟨t, ht⟩
+
+/-- A value of each sort, which `nonempty` gives. -/
+theorem witnesses (L : Link N sig) : ∀ ss : List N.Ty, (∀ s ∈ ss, ∃ t, N.sort t = some s) →
+    ∃ vs : List N.Val, vs.length = ss.length ∧ ∀ p ∈ ss.zip vs, N.inSort p.1 p.2
+  | [], _ => ⟨[], rfl, by simp⟩
+  | s :: ss, h => by
+    obtain ⟨t, ht⟩ := h s (by simp)
+    obtain ⟨v, hv⟩ := L.nonempty t s ht
+    obtain ⟨vs, hl, hvs⟩ := witnesses L ss fun s' hs' => h s' (by simp [hs'])
+    refine ⟨v :: vs, by simp [hl], ?_⟩
+    intro p hp
+    simp only [List.zip_cons_cons, List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · exact hv
+    · exact hvs p hp
+
+theorem zip_cons_sorted {st : N.Ty} {ss : List N.Ty} {v : N.Val} {vs : List N.Val}
+    (hv : N.inSort st v) (hvs : ∀ p ∈ ss.zip vs, N.inSort p.1 p.2) :
+    ∀ p ∈ (st :: ss).zip (v :: vs), N.inSort p.1 p.2 := by
+  intro p hp
+  simp only [List.zip_cons_cons, List.mem_cons] at hp
+  rcases hp with rfl | hp
+  · exact hv
+  · exact hvs p hp
+
+/--
+A function of several arguments is a function of the first whose values are
+functions of the rest. This needs a value of each later sort.
+-/
+theorem curried_cons (L : Link N sig) (f : N.Val) (st : N.Ty) (ss : List N.Ty) (s : N.Ty)
+    (hss : ∀ s' ∈ ss, ∃ t, N.sort t = some s') :
+    Curried f (st :: ss) s ↔ ∀ v, N.inSort st v → ∃ g, N.apply f v = some g ∧ Curried g ss s := by
+  constructor
+  · intro h v hv
+    obtain ⟨vs, hl, hvs⟩ := witnesses L ss hss
+    obtain ⟨w, hw, -⟩ := h (v :: vs) (by simp [hl]) (zip_cons_sorted hv hvs)
+    rw [applyAllV_cons] at hw
+    cases hg : N.apply f v with
+    | none => simp [hg] at hw
+    | some g =>
+      refine ⟨g, rfl, fun vs' hl' hvs' => ?_⟩
+      obtain ⟨w', hw', hs'⟩ := h (v :: vs') (by simp [hl']) (zip_cons_sorted hv hvs')
+      rw [applyAllV_cons, hg, Option.bind_some] at hw'
+      exact ⟨w', hw', hs'⟩
+  · intro h vs hl hvs
+    match vs, hl with
+    | [], hl => simp at hl
+    | v :: vs, hl =>
+      have hv : N.inSort st v := hvs (st, v) (by simp)
+      obtain ⟨g, hg, hc⟩ := h v hv
+      obtain ⟨w, hw, hs⟩ := hc vs (by simpa using hl) (fun p hp => hvs p (by simp [hp]))
+      exact ⟨w, by rw [applyAllV_cons, hg, Option.bind_some]; exact hw, hs⟩
+
+/-- A value of `(-> S1 (-> … (-> Sn S)))` is a function from `S1 … Sn` to `S`. -/
+theorem arrow_curried (L : Link N sig) {ty : Term} {sty : N.Ty} (hty : N.sort ty = some sty) :
+    ∀ (tys : List Term) {ss : List N.Ty} {S : N.Ty} (f : N.Val),
+      allSome (tys.map N.sort) = some ss → N.sort (rightNest "->" (tys ++ [ty])) = some S →
+      (N.inSort S f ↔ Curried f ss sty)
+  | [], ss, S, f, hss, hS => by
+    simp only [List.map_nil, allSome, Option.some.injEq] at hss
+    subst hss
+    simp only [List.nil_append, rightNest, hty, Option.some.injEq] at hS
+    subst hS
+    exact (curried_nil f sty).symm
+  | t :: ts, ss, S, f, hss, hS => by
+    cases ht : N.sort t with
+    | none => simp [allSome, ht] at hss
+    | some st =>
+      cases hts : allSome (ts.map N.sort) with
+      | none => simp [allSome, ht, hts] at hss
+      | some ss' =>
+        simp only [List.map_cons, allSome, ht, hts, Option.bind_eq_bind, Option.bind_some,
+          Option.some.injEq] at hss
+        subst hss
+        rw [rightNest_arrow] at hS
+        obtain ⟨S', hS'⟩ : ∃ S', N.sort (rightNest "->" (ts ++ [ty])) = some S' :=
+          Option.isSome_iff_exists.mp ((arrow_isSome L ty ts).mpr ⟨by simp [hts], by simp [hty]⟩)
+        have ih : ∀ g, N.inSort S' g ↔ Curried g ss' sty := fun g =>
+          arrow_curried L hty ts g hts hS'
+        rw [L.arrow_inSort t _ st S' S f ht hS' hS, curried_cons L f st ss' sty (allSome_sorts hts)]
+        simp only [ih]
+
+/-- SMT-LIB's function of several arguments, applied at once, is the curried one. -/
+theorem hasFunctionSort_iff (L : Link N sig) {f : N.Val} {ss : List N.Ty} {s : N.Ty}
+    (hne : ss ≠ []) : SmtLib.hasFunctionSort L.smt f ss s ↔ Curried f ss s := by
+  have hvne : ∀ vs : List N.Val, vs.length = ss.length → vs ≠ [] := by
+    rintro vs hl rfl
+    exact hne (List.eq_nil_of_length_eq_zero (by simpa using hl.symm))
+  constructor
+  · intro h vs hl hvs
+    obtain ⟨w, hw, hs⟩ := h vs hl hvs
+    exact ⟨w, by rw [← L.apply_eq f vs (hvne vs hl)]; exact hw, hs⟩
+  · intro h vs hl hvs
+    obtain ⟨w, hw, hs⟩ := h vs hl hvs
+    exact ⟨w, (L.apply_eq f vs (hvne vs hl)).trans hw, hs⟩
+
+/-! ## Declarations -/
+
+/--
+A declaration, as both definitions read it. `K` is what SMT-LIB reads of its
+sorts, and `P k` says that the symbol has them.
+-/
 theorem declare_agrees (L : Link N sig) (J : String → N.Val) {I : String → Option N.Val}
-    {ρ : SmtLib.Env L.smt} {name : String} {ty : Term} {s : Sexp} {p : Problem}
-    {rest : List Sexp} (hs : readSort sig s = some ty)
+    {ρ : SmtLib.Env L.smt} {name : String} {ty : Term} {p : Problem} {rest : List Sexp}
+    {α : Type} (K : Option α) (P : α → Prop)
+    (hK : K.isSome ↔ (N.sort ty).isSome)
+    (hP : ∀ k S, K = some k → N.sort ty = some S → (P k ↔ N.inSort S (J name)))
     (ih : ((SmtLib.problemMeaning L.smt J (ρ.bind name (.val (J name))) rest).isSome ↔
         ∀ c ∈ p.consts, (N.sort c.2).isSome) ∧
       ∀ r, SmtLib.problemMeaning L.smt J (ρ.bind name (.val (J name))) rest = some r →
@@ -749,36 +1102,36 @@ theorem declare_agrees (L : Link N sig) (J : String → N.Val) {I : String → O
         r.assertions = p.assertions.map (Cpc.value N sig I .empty))
     (m : Option (SmtLib.Reading L.smt))
     (hm : m = (do
-      let ty ← L.sort s
+      let k ← K
       let r ← SmtLib.problemMeaning L.smt J (ρ.bind name (.val (J name))) rest
-      some { r with sorted := N.inSort ty (J name) ∧ r.sorted })) :
+      some { r with sorted := P k ∧ r.sorted })) :
     (m.isSome ↔ ∀ c ∈ (name, ty) :: p.consts, (N.sort c.2).isSome) ∧
       ∀ r, m = some r →
         (r.sorted ↔ Cpc.Sorted N ((name, ty) :: p.consts) J) ∧
         r.assertions = p.assertions.map (Cpc.value N sig I .empty) := by
-  rw [L.sort_eq s ty hs] at hm
   subst hm
   have hiff : (∀ c ∈ (name, ty) :: p.consts, (N.sort c.2).isSome) ↔
       (N.sort ty).isSome ∧ ∀ c ∈ p.consts, (N.sort c.2).isSome := by
     simp
   refine ⟨?_, ?_⟩
-  · rw [hiff, ← ih.1]
-    cases N.sort ty <;>
+  · rw [hiff, ← ih.1, ← hK]
+    cases K <;>
       cases SmtLib.problemMeaning L.smt J (ρ.bind name (.val (J name))) rest <;> simp
   · intro r hr
-    cases hsort : N.sort ty with
-    | none => simp [hsort] at hr
-    | some S =>
+    cases hk : K with
+    | none => simp [hk] at hr
+    | some k =>
       cases hrest : SmtLib.problemMeaning L.smt J (ρ.bind name (.val (J name))) rest with
-      | none => simp [hsort, hrest] at hr
+      | none => simp [hk, hrest] at hr
       | some r' =>
-        simp only [hsort, hrest, Option.bind_eq_bind, Option.bind_some,
-          Option.some.injEq] at hr
+        simp only [hk, hrest, Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at hr
         subst hr
         obtain ⟨hsorted, hass⟩ := ih.2 r' hrest
+        obtain ⟨S, hS⟩ : ∃ S, N.sort ty = some S :=
+          Option.isSome_iff_exists.mp (hK.mp (by simp [hk]))
         refine ⟨?_, hass⟩
-        rw [sorted_cons, ← hsorted, hsort]
-        simp
+        rw [sorted_cons, ← hsorted, hP k S hk hS]
+        simp [hS]
 
 /--
 Under environments that agree, a problem the reader reads has a meaning exactly
@@ -816,10 +1169,15 @@ theorem readProblemIn_agrees (L : Link N sig) (J : String → N.Val) {I : String
       subst h
       obtain ⟨hx, hΔ, hfind, hvar, hs⟩ := declared_some hd
       have hI : I name = some (J name) := hJ (name, ty) (by simp)
-      exact declare_agrees L J hs
+      exact declare_agrees L J (L.sort s) (fun k => N.inSort k (J name))
+        (by rw [L.sort_eq s ty hs])
+        (fun k S hk hS => by
+          rw [L.sort_eq s ty hs, hS, Option.some.injEq] at hk
+          subst hk
+          rfl)
         (ih hp' (hr.bindConst hfind hvar hI) fun c hc => hJ c (by simp [hc])) _
         (by simp [SmtLib.problemMeaning, hx, hr.unbound name hΔ])
-    · rename_i x s rest' heq
+    · rename_i x args s rest' heq
       simp only [List.cons.injEq] at heq
       obtain ⟨rfl, rfl⟩ := heq
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -828,9 +1186,38 @@ theorem readProblemIn_agrees (L : Link N sig) (J : String → N.Val) {I : String
       subst h
       obtain ⟨hx, hΔ, hfind, hvar, hs⟩ := declared_some hd
       have hI : I name = some (J name) := hJ (name, ty) (by simp)
-      exact declare_agrees L J hs
-        (ih hp' (hr.bindConst hfind hvar hI) fun c hc => hJ c (by simp [hc])) _
-        (by simp [SmtLib.problemMeaning, SmtLib.sorts, hx, hr.unbound name hΔ])
+      simp only [funSort, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.some.injEq] at hs
+      obtain ⟨tys, htys, ty0, hty0, rfl⟩ := hs
+      refine declare_agrees L J
+        (do let ss ← SmtLib.sorts L.smt args; let st ← L.sort s; some (ss, st))
+        (fun k => if k.1 = [] then N.inSort k.2 (J name)
+          else SmtLib.hasFunctionSort L.smt (J name) k.1 k.2)
+        ?_ ?_ (ih hp' (hr.bindConst hfind hvar hI) fun c hc => hJ c (by simp [hc])) _ ?_
+      · rw [sorts_eq L htys, L.sort_eq s ty0 hty0, arrow_isSome L ty0 tys]
+        cases allSome (tys.map N.sort) <;> cases N.sort ty0 <;> simp
+      · rintro ⟨ss, st⟩ S hk hS
+        rw [sorts_eq L htys, L.sort_eq s ty0 hty0] at hk
+        cases hss : allSome (tys.map N.sort) with
+        | none => simp [hss] at hk
+        | some ss' =>
+          cases hst : N.sort ty0 with
+          | none => simp [hss, hst] at hk
+          | some st' =>
+            simp only [hss, hst, Option.bind_eq_bind, Option.bind_some, Option.some.injEq,
+              Prod.mk.injEq] at hk
+            obtain ⟨h1, h2⟩ := hk
+            subst h1 h2
+            show (if ss' = [] then _ else _) ↔ _
+            rw [arrow_curried L hst tys (J name) hss hS]
+            by_cases hnil : ss' = []
+            · subst hnil
+              simp [curried_nil]
+            · simp only [hnil, ite_false]
+              exact hasFunctionSort_iff L hnil
+      · simp only [SmtLib.problemMeaning, hx, hr.unbound name hΔ, Option.bind_eq_bind,
+          Option.bind_some, Option.isSome_none, Bool.false_eq_true, ite_false]
+        cases SmtLib.sorts L.smt args <;> cases L.sort s <;> rfl
     · rename_i F rest' heq
       simp only [List.cons.injEq] at heq
       obtain ⟨rfl, rfl⟩ := heq
@@ -915,10 +1302,12 @@ theorem readProblem_agrees (L : Link N sig) {problem : List Sexp} {p : Problem}
         (r.sorted ↔ Cpc.Sorted N p.consts J) ∧
         r.assertions = p.assertions.map (Cpc.value N sig (Cpc.interp N p.consts J) .empty) := by
   have hfresh := readProblemIn_fresh problem hp
-  refine readProblemIn_agrees L J problem hp ⟨?_, ?_, ?_, ?_⟩ ?_
+  refine readProblemIn_agrees L J problem hp ⟨?_, ?_, ?_, ?_, ?_⟩ ?_
   · intro _ _
     rfl
   · intro _ h
+    simp [Locals.empty] at h
+  · intro _ _ h
     simp [Locals.empty] at h
   · intro _ _ h
     simp [Locals.empty] at h
