@@ -1,11 +1,12 @@
 # Noesis
 
 Noesis is building **verified readers in Lean for the SMT-LIB problems and CPC
-proofs of cvc5's safe mode**. It defines what the problem's assertions and the proof's
-assumptions mean as written. It reads the Eunoia declarations needed to give
-those terms their meaning over `Cpc.eo`. The library is intended for checkers
-such as Kairos and Logos. [`docs/spec.md`](docs/spec.md) states the definitions,
-the parser guarantees, and what a checker's `correct` verdict can establish.
+proofs of cvc5's safe mode**. It defines what assertions and proof assumptions
+mean as written. The problem reader will model how a pinned cvc5 elaborates
+SMT-LIB into typed terms and prove that lowering those terms to CPC preserves
+their meaning. The proof reader uses the Eunoia declarations in `Cpc.eo`.
+The library is intended for checkers such as Kairos and Logos.
+[Specification](docs/spec.md)
 
 A **child project** of the Eudaimonia build framework, started on 2026-09-01 and
 given this charter in place of its first one, which was a verified Eunoia
@@ -63,11 +64,12 @@ value the text has.* Three points about this statement:
 - **A parser may refuse.** Ethos and logos refuse a `let` that would capture,
   and so may this one. A parser that refuses everything would satisfy the theorem,
   so each fragment also says what must be accepted, and that is proved or tested.
-- **Expanding an n-ary operator needs a fact about the operator.** SMT-LIB's
-  `(+ a b c)` and Eunoia's `(+ a (+ b (+ c 0)))` have the same value only if `+` is
-  associative and `0` is its identity. Eunoia does not require that of a nil
-  terminator, so the theorem assumes it and each project proves it for its
-  operators.
+- **Variadic applications keep their full argument list through operator
+  resolution.** The cvc5 model determines which typed applications stay n-ary
+  and which elaborate to folds or chains. CPC lowering then proves the
+  equivalences it needs. For integer `+`, associativity and the identity `0`
+  justify lowering `(+ a b c)` to `(+ a (+ b (+ c 0)))`.
+  [cvc5 parser model](docs/spec.md#cvc5-parser-model)
 - **It names no calculus.** The signature and the type of terms are
   parameters, as they are in logos's shared parser.
 
@@ -85,12 +87,16 @@ on that capture. An SMT-LIB `let` preserves lexical scope.
    and a probe feeds its translated assumptions to Kairos. The remaining
    step is to relate the values of those terms in the two models and compose
    that with Kairos's `correct` theorem for a proof supplied on its own.
-2. **Verify the reference-file path on the same fragment.** Use the existing
-   SMT-LIB reader, extend it for the integer operators the examples need, and
-   compose its theorem with the checker model and the assumption membership
-   check. Kairos `--reference` is the intended first integration. A `correct`
-   result should establish unsatisfiability of the original SMT-LIB file.
-3. **Expand from measured safe-mode gaps.** Cover `declare-sort` and inductive
+2. **Model the cvc5 problem parser on the same fragment.** Specify in Lean
+   which Boolean and integer inputs a pinned safe-mode cvc5 accepts and how
+   it elaborates them into typed terms. Compare acceptance and term structure
+   against cvc5 before solving, then prove that lowering those terms into CPC
+   preserves their meaning.
+3. **Verify the reference-file path.** Compose the problem reader's theorem
+   with the checker model and the assumption membership check. Kairos
+   `--reference` is the intended first integration. A `correct` result should
+   establish unsatisfiability of the original SMT-LIB file.
+4. **Expand from measured safe-mode gaps.** Cover `declare-sort` and inductive
    datatype declarations on both paths, then prioritize `define-fun`, indexed
    identifiers, and the remaining operators and sugar by the safe-mode corpus.
    Each extension should have a concrete input or proof that needs it.
@@ -129,10 +135,11 @@ project that imports the definition is choosing to state its theorem against it.
 
 ## What remains trusted
 
-The three definitions and the lexical grammar beneath them, the decoding of the
-file's bytes into characters, Lean, and each project's link between noesis's
-terms and its own. The first is the one to keep small. The grammar is compared
-with ethos's lexer by test, and the lexer is proved to follow it.
+The language definitions and lexical grammar, the decoding of the file's bytes
+into characters, Lean, and each project's link between Noesis's terms and its
+own. Tests compare the grammar with Ethos and will compare the problem parser
+model with a pinned cvc5. A proof that cvc5's C++ implementation follows the
+model is a separate milestone.
 
 ## What could sink it
 

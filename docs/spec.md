@@ -22,6 +22,53 @@ semantics for the fragment they support. The first profile defers
 safe mode. Measure coverage against recorded cvc5 and signature revisions.
 [The safe-mode baseline](#safe-mode-baseline)
 
+## cvc5 parser model
+
+Specify in Lean which scripts a pinned cvc5 accepts in the first profile and
+how it elaborates their assertions into typed terms. The specification tracks
+the logic, declarations, symbol scope, and parsing options that affect
+acceptance or elaboration. The first revision to compare against is
+`a307c0f79e`, with `--safe-mode=safe`, the default parsing mode, and the CPC
+proof options used in the baseline. For example, this configuration accepts
+unary `(and a)` as `a`. That behavior belongs to the cvc5 model. The SMT-LIB
+meaning theorem applies to well-sorted standard inputs.
+[cvc5 parser source](https://github.com/cvc5/cvc5/blob/a307c0f79e8ffaade9c7d518fc092209e99ab178/src/parser/smt2/smt2_state.cpp#L1539-L1635),
+[SMT-LIB standard](https://smt-lib.org/papers/smt-lib-reference-v2.7-r2025-07-07.pdf#page=44)
+
+Resolve the operator, its arity, and the argument and result sorts while the
+application still has its full argument list. Model the term cvc5 constructs
+for each operator. These are representative cases for the Boolean and integer
+fragment.
+
+| written application | cvc5 term |
+| --- | --- |
+| `(+ a b c)` | a single `ADD` with three children |
+| `(distinct a b c)` | a single `DISTINCT` with three children |
+| `(= a b c)` | a conjunction of `(= a b)` and `(= b c)` |
+| `(- a b c)` | `(- (- a b) c)` |
+| `(=> p q r)` | `(=> p (=> q r))` |
+
+[cvc5 term construction](https://github.com/cvc5/cvc5/blob/a307c0f79e8ffaade9c7d518fc092209e99ab178/src/api/cpp/cvc5.cpp#L5609-L5673),
+[chain construction](https://github.com/cvc5/cvc5/blob/a307c0f79e8ffaade9c7d518fc092209e99ab178/src/expr/node_manager_template.cpp#L1255-L1269)
+
+Prove that the typed elaboration agrees with the SMT-LIB definition on
+supported standard inputs and that lowering its typed terms to CPC preserves
+their values under corresponding interpretations. The latter proof must cover
+the operator-specific rules. For instance, lowering `distinct` must express
+pairwise disequality across the whole list. `Problem.Link.op_eq` is the
+existing interface for facts about n-ary applications. The current reader
+builds CPC terms directly. The intermediate typed elaboration and its proofs
+are work for this milestone.
+[SMT-LIB model](../Noesis/SmtLib.lean), [problem reader and model link](../Noesis/Problem.lean)
+
+Test acceptance, rejection, and the resulting term kinds, sorts, and ordered
+children against the pinned cvc5 before preprocessing. Include binary and
+longer applications, unary cases, arity errors, and ill-sorted operands. Use
+the parser API to inspect terms so that pretty-printing cannot hide a
+structural difference. These tests establish agreement on the tested cases.
+A refinement proof for the C++ implementation is a separate milestone.
+[cvc5 parser API example](https://cvc5.github.io/docs/cvc5-1.4.2/examples/parser.html)
+
 ## The theorems they are for
 
 A checker's `correct` should mean one of two things, depending on whether the
@@ -259,7 +306,7 @@ As of 2026-12-12, `lake build` checks the Lean definitions and theorems below.
 | part | exists | missing |
 | --- | --- | --- |
 | characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs, a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
-| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `Satisfiable` and `Unsatisfiable`. [`Problem.lean`](../Noesis/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`, with agreement proved in [`ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | common safe-mode inputs with operators whose nil terminators need types, overloaded or indexed operators, additional declarations, `define-fun`, and literals other than numerals |
+| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `Satisfiable` and `Unsatisfiable`. [`Problem.lean`](../Noesis/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`, with agreement proved in [`ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | a typed cvc5 parser model and its CPC lowering theorem, then coverage of further safe-mode inputs |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
 | CPC | [`Cpc.lean`](../Noesis/Cpc.lean) defines the value of each assumption and proves that the standalone text reader returns exactly the declarations and assumptions specified by the grammar and elaborator | a proved link to the checker model, and semantics for `declare-sort` and datatypes |
 | the two theorems | `unsatisfiable_of_refuted_assumptions` for reference checking given a `Link` between models, and `refutedText_iff` for the standalone proof reader | establishing the hypotheses from the checker's model and verdict |
@@ -504,18 +551,22 @@ LEAN_PATH="$noesis_lib:$kairos_libs" lean --run tools/noesis/probes/kairos/Assum
    that the terms passed to the checker have the values in `Cpc.RefutedTerms`,
    including the types of fresh constants and the values of bound variables.
    Compose the text theorem with Kairos's `correct___kairos_check`.
-2. **Prove the reference path on the same fragment.** Start with pairs the
-   problem reader already reads, instantiate `Problem.Link` in the checker
-   model, and use the proved assumption-subset theorem with the checker's
-   membership and Boolean translation checks. Read the
-   integer arithmetic cases that need `+`, `*` and overloaded `-` using the
-   existing Eunoia typing and nil evaluation, and prove agreement for them.
-   The integration must establish that the input has one query, since the
-   current reader stops at the first `check-sat`. Close this milestone with
-   the theorem behind Kairos `--reference` on real safe-mode pairs. Generate
-   those proofs with cvc5's `--proof-print-reference` so the proofs use the
-   declarations in the SMT-LIB file. [Upstream requests](upstream-requests.md)
-3. **Expand and measure both paths.** Make the safe-mode corpus run repeatable,
+2. **Model the cvc5 problem parser on the same fragment.** Start with
+   single-query Boolean and integer scripts. Check the model against the
+   pinned parser and prove meaning preservation through typed elaboration and
+   CPC lowering. Include n-ary `+`, `*`, `and`, `or` and `distinct`, equality
+   chains, the unary and left-associative cases of `-`, and right-associative
+   implication. Reuse the Eunoia typing and nil evaluation where CPC needs
+   them. [cvc5 parser model](#cvc5-parser-model)
+3. **Prove the reference path.** Instantiate `Problem.Link` in the checker
+   model and use the assumption-subset theorem with the checker's membership
+   and Boolean translation checks. The integration must establish that the
+   input has one query, since the current reader stops at the first
+   `check-sat`. Close the milestone with the theorem behind Kairos
+   `--reference` on real safe-mode pairs. Generate the proofs with cvc5's
+   `--proof-print-reference` so they use the SMT-LIB file's declarations.
+   [Upstream requests](upstream-requests.md)
+4. **Expand and measure both paths.** Make the safe-mode corpus run repeatable,
    recording generation failures, whole reads, timeouts and assumption matches.
    Add `declare-sort` and inductive datatype declarations, including their
    model semantics. Prioritize later work on `define-fun`, indexed operators,

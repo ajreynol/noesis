@@ -5,7 +5,8 @@ with one non-incremental `check-sat`. Eunoia support covers the declarations
 and expansion needed to read CPC terms. [Charter](../README.md#scope)
 
 The specification records the current coverage and the work needed to connect
-the readers to a verified checker. [Safe-mode baseline](spec.md#safe-mode-baseline),
+the readers to a verified checker. [cvc5 parser model](spec.md#cvc5-parser-model),
+[safe-mode baseline](spec.md#safe-mode-baseline),
 [next milestones](spec.md#what-comes-next)
 
 | file | what it is |
