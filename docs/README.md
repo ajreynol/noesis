@@ -13,6 +13,8 @@ replaced on 2026-12-10, and noesis no longer aims at a verified Eunoia compiler.
 | [`../Noesis/SmtLib.lean`](../Noesis/SmtLib.lean) | the SMT-LIB definition: what a problem file's assertions mean, given a model. It builds no term |
 | [`../Noesis/Eunoia.lean`](../Noesis/Eunoia.lean) | the Eunoia definition: the term an expression of a signature or a proof stands for |
 | [`../Noesis/Cpc.lean`](../Noesis/Cpc.lean) | the CPC definition: those terms valued in a model of the signature's operators, and `Refuted`. It is written for any signature in the fragment |
+| [`../Noesis/Problem.lean`](../Noesis/Problem.lean) | the problem reader: SMT-LIB text into terms of a signature, with the `Link` between an SMT-LIB model and a model of the signature that its theorem assumes |
+| [`../Noesis/ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | the reader's proof: each expression has the value its term has, and a problem is unsatisfiable exactly when its terms are refuted |
 | [`../Noesis/Probes.lean`](../Noesis/Probes.lean) | the Eunoia definition against ethos: the binding probes and cases of sugar, each proved to give the term ethos builds |
 | [`../Noesis/Show.lean`](../Noesis/Show.lean) | tooling, not a definition: prints terms, and reads a file one command at a time so that a command with no meaning can be reported and stepped over |
 | [`../Noesis/Capture.lean`](../Noesis/Capture.lean) | one text that is a refuted CPC proof and a satisfiable SMT-LIB problem, because only Eunoia captures |
@@ -20,12 +22,14 @@ replaced on 2026-12-10, and noesis no longer aims at a verified Eunoia compiler.
 | [`../probes/binding/`](../probes/binding/) | eight small proofs that show how ethos binds names, each with its expected verdict. `run.sh path/to/ethos` checks them |
 | [`../probes/lexer/`](../probes/lexer/) | compares the grammar with ethos's own lexer, on files and on random text. `run.sh path/to/ethos-checkout [FILE...]` builds ethos's lexer and runs it |
 | [`../probes/terms/`](../probes/terms/) | compares the terms the Eunoia definition gives a proof's assumptions with the ones ethos builds. `run.sh path/to/ethos SIGNATURE PROOF...` runs it; `cvc5-proofs.sh` makes proofs to run it on |
-| [`../Main.lean`](../Main.lean) | the `noesis` command: `tokens` prints a file's tokens, `signature` what the definition makes of each command of a signature, and `proof` the term of each assumption of a proof |
+| [`../probes/problems/`](../probes/problems/) | checks that each assumption of a proof is one of its problem's assertions, as the two readers give them. `compare.py path/to/noesis SIGNATURE PROOF...` runs it on proofs `cvc5-proofs.sh` made |
+| [`../Main.lean`](../Main.lean) | the `noesis` command: `tokens` prints a file's tokens, `signature` what the definition makes of each command of a signature, `proof` the term of each assumption of a proof, and `problem` the term of each assertion of a problem |
 
 `lake build` in `tools/noesis` checks the Lean, on logos's Lean (4.36.0), and
-`lake build noesis` builds the command. The lexer is proved. No reader of
-meaning, from s-expressions to a checker's terms, exists yet. Logos's cannot be
-proved as it is written, because its term reader is `partial`.
+`lake build noesis` builds the command. The lexer is proved, and so is a
+reader of SMT-LIB problems into terms, for a first fragment. No reader of
+proofs into a checker's terms exists yet. Logos's cannot be proved as it is
+written, because its term reader is `partial`.
 
 **`define` is hygienic for symbols and captures variables.** The Eunoia manual
 says both, at lines 170 and 635 of ethos `e13c7a42`, and ethos does both: a

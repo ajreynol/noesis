@@ -8,6 +8,7 @@ import Noesis.Show
 noesis tokens (--signature | --proof) FILE
 noesis signature FILE
 noesis proof [--signature SIG] FILE
+noesis problem [--signature SIG] FILE
 ```
 
 `tokens` prints the tokens of a file, one per line, with `\`, newline, return
@@ -21,6 +22,10 @@ term, or `none`, no meaning. Then it counts them.
 `proof` prints the term the definition gives each assumption of a proof, escaped
 as `tokens` escapes a token, and each command it gives no meaning. The signature is `SIG` and the files the proof
 includes. `probes/terms/` compares the terms with the ones ethos builds.
+
+`problem` prints the term the problem reader (`Noesis.Problem`) gives each
+assertion of an SMT-LIB problem, escaped in the same way, and each command it
+refuses. `probes/problems/` checks that a proof's assumptions are among them.
 
 `include` is resolved from the directory of the file that has it, and a file
 already included is not read again. The definitions do not read `include`:
@@ -40,7 +45,8 @@ def escape (tok : List Char) : String :=
 def usage : String :=
   "usage: noesis tokens (--signature | --proof) FILE\n" ++
   "       noesis signature FILE\n" ++
-  "       noesis proof [--signature SIG] FILE"
+  "       noesis proof [--signature SIG] FILE\n" ++
+  "       noesis problem [--signature SIG] FILE"
 
 def lexicon? : String → Option Lexicon
   | "--signature" => some .signature
@@ -123,6 +129,29 @@ def runProof (sig : Option String) (file : String) : IO UInt32 := do
     and {sigNone} of the signature with no meaning."
   return 0
 
+def runProblem (sig : Option String) (file : String) : IO UInt32 := do
+  let sigCmds ← match sig with
+    | some s => load .signature s (← IO.mkRef [])
+    | none => pure []
+  let (Γ, _) := readSignature Scope.builtin sigCmds
+  let some cmds := Lexer.readText .proof (← readText file)
+    | throw (IO.userError s!"{file}: the lexical grammar does not read it")
+  let lines := Show.readProblem Γ cmds
+  let mut read := 0
+  let mut refused := 0
+  for l in lines do
+    match l with
+    | .assert t =>
+      read := read + 1
+      IO.println s!"assert\t{escape (showTerm t).toList}"
+    | .refused cmd =>
+      refused := refused + 1
+      IO.println s!"none\t{commandHead cmd}\t{commandName cmd}"
+  let whole := (Problem.readProblem Γ cmds).isSome
+  IO.println s!"# {read} assertions read; {refused} commands refused. \
+    The reader reads the whole problem: {if whole then "yes" else "no"}."
+  return 0
+
 def main (args : List String) : IO UInt32 := do
   try
     match args with
@@ -137,6 +166,8 @@ def main (args : List String) : IO UInt32 := do
     | ["signature", file] => runSignature file
     | ["proof", "--signature", sig, file] => runProof (some sig) file
     | ["proof", file] => runProof none file
+    | ["problem", "--signature", sig, file] => runProblem (some sig) file
+    | ["problem", file] => runProblem none file
     | _ => IO.eprintln usage; return 2
   catch e =>
     IO.eprintln e

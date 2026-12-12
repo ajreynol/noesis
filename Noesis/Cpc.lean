@@ -149,33 +149,46 @@ def value (sig : Scope) (I : String → Option M.Val) : Assignment M → Term �
     let av ← value sig I σ a
     M.apply fv av
 
-/-! ## Proofs -/
+/-! ## Verdicts -/
 
-/-- `J`, restricted to the constants the proof declares. -/
-def interp (p : Proof) (J : String → M.Val) : String → Option M.Val :=
-  fun c => if c ∈ p.consts.map (·.1) then some (J c) else none
+/-- `J`, restricted to the constants of `consts`. -/
+def interp (consts : List (String × Term)) (J : String → M.Val) : String → Option M.Val :=
+  fun c => if c ∈ consts.map (·.1) then some (J c) else none
 
-/-- Every constant the proof declares has, under `J`, a value of its declared type. -/
-def Sorted (p : Proof) (J : String → M.Val) : Prop :=
-  ∀ c ∈ p.consts, ∃ s, M.sort c.2 = some s ∧ M.inSort s (J c.1)
+/-- Every constant of `consts` has, under `J`, a value of its declared type. -/
+def Sorted (consts : List (String × Term)) (J : String → M.Val) : Prop :=
+  ∀ c ∈ consts, ∃ s, M.sort c.2 = some s ∧ M.inSort s (J c.1)
+
+/--
+Some interpretation of the constants `consts` declares, each of its declared
+type, makes every term true. `sig` is the scope the signature leaves.
+-/
+def SatisfiableTerms (sig : Scope) (consts : List (String × Term)) (terms : List Term) : Prop :=
+  ∃ J, Sorted M consts J ∧ ∀ t ∈ terms, value M sig (interp M consts J) .empty t = some M.true
+
+/--
+The terms mean something and cannot all be true: each declared type denotes a
+sort, each term has a value under every interpretation that gives each
+constant a value of its type, and no such interpretation makes them all true.
+The first two conjuncts stop terms that mean nothing from counting as refuted.
+-/
+def RefutedTerms (sig : Scope) (consts : List (String × Term)) (terms : List Term) : Prop :=
+  (∀ c ∈ consts, (M.sort c.2).isSome) ∧
+  (∀ J, Sorted M consts J → ∀ t ∈ terms, (value M sig (interp M consts J) .empty t).isSome) ∧
+  ¬ SatisfiableTerms M sig consts terms
 
 /--
 Some interpretation of the proof's constants, each of its declared type, makes
-every assumption true. `sig` is the scope the proof's signature leaves.
+every assumption true.
 -/
 def Satisfiable (sig : Scope) (proof : List Sexp) : Prop :=
-  ∃ p J, elabProof sig proof = some p ∧ Sorted M p J ∧
-    ∀ t ∈ p.assumptions, value M sig (interp M p J) .empty t = some M.true
+  ∃ p, elabProof sig proof = some p ∧ SatisfiableTerms M sig p.consts p.assumptions
 
 /--
 What a checker's `correct` should mean when it is not given the problem: the
-proof's assumptions have a value under every interpretation of its constants,
-and they cannot all be true. The first conjunct stops a file that means nothing
-from counting as refuted.
+proof has a meaning, and its assumptions are refuted.
 -/
 def Refuted (sig : Scope) (proof : List Sexp) : Prop :=
-  (∃ p, elabProof sig proof = some p ∧ ∀ J, Sorted M p J →
-    ∀ t ∈ p.assumptions, (value M sig (interp M p J) .empty t).isSome) ∧
-  ¬ Satisfiable M sig proof
+  ∃ p, elabProof sig proof = some p ∧ RefutedTerms M sig p.consts p.assumptions
 
 end Noesis.Cpc

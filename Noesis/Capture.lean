@@ -127,15 +127,13 @@ theorem exists_shape :
 
 /-- No integer differs from itself, so the proof is refuted. -/
 theorem proof_refuted : Refuted Toy signature proof := by
-  refine ⟨⟨_, proof_reads, ?_⟩, ?_⟩
+  refine ⟨_, proof_reads, by simp, ?_, ?_⟩
   · intro J _ t ht
     simp only [List.mem_singleton] at ht
     subst ht
     simp [existsX, vx, value, exists_shape, binderList, quantify, Probes.list, Probes.ap2, Probes.const,
       toySort, toyQuantifier, constValue, interp, toyConst, apply, arity, evalOp]
-  · rintro ⟨p, J, hp, -, hall⟩
-    rw [proof_reads] at hp
-    cases hp
+  · rintro ⟨J, -, hall⟩
     have h := hall _ (List.mem_singleton_self _)
     simp [existsX, vx, value, exists_shape, binderList, quantify, Probes.list, Probes.ap2, Probes.const,
       toySort, toyQuantifier, Assignment.bind, constValue, interp, toyConst, apply, arity,

@@ -1,4 +1,5 @@
 import Noesis.Eunoia
+import Noesis.Problem
 
 /-!
 # The Eunoia definition against ethos
@@ -360,5 +361,41 @@ theorem literals :
     literalOf true "#xA" = some ("<binary>", .binary [true, false, true, false]) ∧
     literalOf true "#b0011" = some ("<binary>", .binary [false, false, true, true]) ∧
     literalOf false "0.5" = none ∧ literalOf false "#xA" = none := by decide +kernel
+
+/-! ## Problems -/
+
+/-- What the problem reader makes of an SMT-LIB problem over `signature`. -/
+def readOver (problem : List Sexp) : Option Problem.Problem := do
+  let Γ ← elabSignature Scope.builtin signature
+  Problem.readProblem Γ problem
+
+/--
+The problem reader builds the terms a proof writes: `(or a b a)` nested and
+closed with `false`, `(= x 1 2)` chained with `and`, and a quantifier's
+variables listed as `forall`'s `:binder` says.
+-/
+theorem problem_terms :
+    readOver [e [a "declare-const", a "x", a "Int"],
+      e [a "assert", e [a "or", a "a", a "b", a "a"]],
+      e [a "assert", e [a "=", a "x", a "1", a "2"]],
+      e [a "assert", e [a "forall", e [e [a "y", a "Int"]], e [a "P", a "y"]]],
+      e [a "check-sat"]] =
+    some ⟨[("x", int)],
+      [ap2 "or" (const "a") (ap2 "or" (const "b") (ap2 "or" (const "a") (const "false"))),
+       ap2 "and" (ap2 "=" (const "x") (.numeral 1))
+         (ap2 "and" (ap2 "=" (.numeral 1) (.numeral 2)) (const "true")),
+       forallT [.var "y" int] (.app (const "P") (.var "y" int))]⟩ := by
+  decide +kernel
+
+/--
+The problem reader refuses a `let`, `(= a)`, which SMT-LIB does not allow, and a
+declaration of a name the signature has.
+-/
+theorem problem_refused :
+    readOver [e [a "assert", e [a "let", e [e [a "y", a "a"]], a "y"]], e [a "check-sat"]] =
+      none ∧
+    readOver [e [a "assert", e [a "=", a "a"]], e [a "check-sat"]] = none ∧
+    readOver [e [a "declare-const", a "a", a "Bool"], e [a "check-sat"]] = none := by
+  decide +kernel
 
 end Noesis.Probes

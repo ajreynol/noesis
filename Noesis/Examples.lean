@@ -132,7 +132,10 @@ theorem quotingMisread_unsatisfiable : ¬ Satisfiable Toy quotingMisread := by
   meaning_simp [quotingMisread, declX, xIs5, checkSat] at h
   generalize I "x" = x at h
   cases x with
-  | prop => simp at h
+  | prop =>
+    -- `x` is not an integer, so neither assertion has a value.
+    subst h
+    simp at hall
   | int n =>
     simp at h
     subst h

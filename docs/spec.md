@@ -39,7 +39,9 @@ the parser to verify is the SMT-LIB one.
 CPC's signature, where `(or a b c)` is `(or a (or b (or c false)))`. That has
 the SMT-LIB value only because `or` is associative and `false` is its identity.
 Eunoia does not require that of a nil terminator, so the theorem assumes it, and
-each calculus proves it for its operators.
+each calculus proves it for its operators. `Link` in
+[`Problem.lean`](../Noesis/Problem.lean) states it, with the other facts that
+relate an SMT-LIB model to a model of the signature.
 
 **Without the problem:**
 
@@ -120,6 +122,10 @@ value of its declared sort, makes every assertion true.
 - **The caller supplies** the sorts and the theory operators. An operator is
   applied to all of its arguments at once, as SMT-LIB writes it. Logos's model
   is the intended one.
+- **An assertion may have no value** under an interpretation that gives a
+  symbol a value outside its sort, and the file keeps its meaning.
+  `Unsatisfiable` asks for values only under interpretations that give every
+  symbol a value of its sort.
 - **A `define-fun` is a definition here.** Ethos's `reference` reader turns it
   into an assertion instead: `(= c t)`, or a quantified equation. The two have
   the same models once the symbol has its defined value. That is a theorem
@@ -173,6 +179,10 @@ declared constants, and under none of them are all of its assumptions true.
   variables.
 - **A proof has no `let` and no `eo::` operators.** Ethos refuses both, and the
   definition need not give them a meaning.
+- **`Refuted` asks that each declared type denote a sort.** Otherwise no
+  interpretation sorts the constants, and any assumptions would count as refuted.
+  `RefutedTerms` says the same of any constants and terms, so that a problem's
+  terms can be judged as a proof's are.
 
 ## Verified parsers
 
@@ -205,10 +215,10 @@ As of 2026-12-11, `lake build` proves everything below. Nothing uses `sorry`.
 | part | exists | missing |
 | --- | --- | --- |
 | characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs, a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
-| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean): atoms, application, `let`, `forall`, `exists`; declarations, `define-fun`, `assert`, `check-sat`; `Satisfiable` and `Unsatisfiable` | the rest of goal 2, a parser |
+| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean): atoms, application, `let`, `forall`, `exists`; declarations, `define-fun`, `assert`, `check-sat`; `Satisfiable` and `Unsatisfiable`. [`Problem.lean`](../Noesis/Problem.lean): a reader into terms of a signature, proved in [`ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) to agree with the definition. `noesis problem` prints what it reads | the rest of goal 2; in the reader, `let`, `define-fun`, functions declared with arguments, and literals other than numerals |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean): the term an expression stands for, with variables as a name and a type, `define` as a capturing macro, `:binder`, the associativity attributes, `:chainable`, `:pairwise`, `:arg-list`, `eo::var`, every literal category, and parameters written as arguments. `noesis signature` and `noesis proof` print what it gives a file | types, so overloading and parametric nil terminators; `:list`; decimals and hexadecimals in a signature; `eo::` operators other than `eo::var` |
 | CPC | [`Cpc.lean`](../Noesis/Cpc.lean): a term's value in a model of a signature's operators, with each binder's list as the signature declares it; `Satisfiable` and `Refuted` for a proof | `declare-sort` and datatypes in a proof, a parser |
-| the two theorems | nothing | all of them |
+| the two theorems | fact 3 of the first, for the reader's fragment: `unsatisfiable_iff` | joining facts 1 and 2 to it; the proof parser, for the second |
 
 **The lexical grammar is ethos's, as far as testing can show.** The theorem
 says the reader is the grammar. Whether the grammar is ethos's is checked by
@@ -271,6 +281,34 @@ proof for it. Other projects here already pass the option. Ethos prints a string
 doubling its quotes, so the string `"` comes out as three quotes, which ethos
 cannot read back; the harness reads ethos's output allowing for that.
 
+**The problem reader is proved for its fragment.** It reads declarations of
+constants, `assert`, `check-sat`, `forall` and `exists`, and applications of
+the signature's operators, desugared by the Eunoia definition, so its terms are
+the ones a proof writes. Given a `Link` between an SMT-LIB model and a model of
+the signature, `readExpr_agrees` proves that each expression it reads has the
+value `SmtLib.denote` gives it, or none when the definition gives none, and
+`unsatisfiable_iff` that a problem it reads is `Unsatisfiable` exactly when its
+terms are refuted, as `Noesis.Cpc` says of a proof's assumptions. The link
+states, for each operator, that applying it to values at once is applying the
+term the signature's sugar builds: for `or`, that it is associative with
+`false` as its identity. The reader refuses `let` and `define-fun`, which need
+a check for capture, and operators declared `:pairwise` or `:arg-list`, or with
+a nil terminator that is neither a constant nor a literal. It accepts
+`(and a)`, which SMT-LIB does not allow, as ethos does: as `(and a true)`.
+[`Probes.lean`](../Noesis/Probes.lean) checks two cases in Lean's kernel.
+
+**On cvc5's proofs, the reader's terms are the assumptions.**
+[`probes/problems/`](../probes/problems/) runs `noesis problem` on each problem
+and `noesis proof` on its proof, and asks whether each assumption is one of the
+assertions. On the same 581 proofs and the same `Cpc.eo`, it reads 68 problems
+whole, and 110 of the 113 assumptions of their proofs are among the assertions.
+Two of the other three use `and` or `or` with one argument, which cvc5 prints
+as the argument alone; ethos's own reference check refuses those proofs too.
+The third compares a real with the integer `0`, which cvc5 prints as `0/1`;
+ethos cannot type that problem. Across all 581, 534 of the 1,299 assumptions
+read are among the assertions read. What keeps a problem out is what keeps
+its proof out, `+` and `*` most, and `let` and `define-fun` besides.
+
 **Capture decides a verdict.** [`Capture.lean`](../Noesis/Capture.lean) reads
 one text both ways. As a CPC proof, `(define f ((y Int)) (exists ((x Int)) (not
 (= y x))))` and `(assume @p (exists ((x Int)) (f x)))` assume `∃x. ∃x. x ≠ x`,
@@ -294,13 +332,18 @@ evaluated. `=` and `<` are in, because `:chainable` needs no nil.
 
 **What comes next**, in this order:
 
-1. The problem parser of the first theorem: SMT-LIB text to terms of CPC's
-   signature, proved to agree with `SmtLib.denote` given a link between the two
-   models and the n-ary facts for the operators it nests.
+1. The rest of goal 1's problem files in the reader: `let`, refusing one that
+   would capture, and functions declared with arguments, which need a fact
+   relating a function sort to the signature's `->`.
 2. Types, as far as overloading and parametric nil terminators need them, so
    that `+`, `*`, `-` and `str.++` can be read. On cvc5's proofs this is the
    largest gain there is: about 188 more proofs read whole.
 3. `declare-sort` and datatypes in a proof, with their meaning in `Cpc.lean`.
-4. The proof parser, for the theorem without the problem.
+4. Joining the three facts of the first theorem. One more fact is needed:
+   `Unsatisfiable` asks that every assertion have a value, and a checker's
+   verdict speaks only of the assumptions its proof uses. Ethos types every
+   assertion of the problem, and nothing in noesis says what that gives.
+5. The proof parser, for the theorem without the problem.
 
-The command that prints terms, and the comparison with ethos, are done.
+The command that prints terms, the comparison with ethos, and the problem
+reader with its proof are done.

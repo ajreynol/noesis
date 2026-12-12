@@ -7,3 +7,5 @@ import Noesis.Probes
 import Noesis.Cpc
 import Noesis.Capture
 import Noesis.Show
+import Noesis.Problem
+import Noesis.ProblemAgrees

@@ -146,7 +146,8 @@ logos, kairos or Mathlib, and a command, `noesis`, which prints a file's tokens
 and terms today and is to write the explicit form. It has
 no users today. The first is meant to be kairos, if kairos's maintainer agrees.
 
-**Publishing stance:** not yet. The lexer is proved, and no reader of meaning is.
+**Publishing stance:** not yet. The lexer is proved, and so is a first problem
+reader; no proof reader is.
 
 **Eudaimonia is its home** because every checker eudaimonia generates carries an
 unverified parser, so the parent gains from the result directly.

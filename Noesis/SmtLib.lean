@@ -233,8 +233,12 @@ def hasFunctionSort (f : M.Val) (args : List M.Ty) (result : M.Ty) : Prop :=
 structure Reading where
   /-- Every declared symbol has a value of its declared sort. -/
   sorted : Prop
-  /-- The value of each assertion, in order. -/
-  assertions : List M.Val
+  /--
+  The value of each assertion, in order, if it has one. Under an interpretation
+  that gives a symbol a value outside its sort, an operator may have no value,
+  and that does not take the file's meaning away.
+  -/
+  assertions : List (Option M.Val)
 
 /-- Commands that do not bear on what the problem asks. -/
 def skippedCommands : List String := ["set-logic", "set-info", "set-option"]
@@ -250,12 +254,12 @@ The meaning of a problem file. `I` gives each declared symbol its value.
   function of its arguments. The function reads `body` in the scope where the
   `define-fun` is written, with the parameters bound. Its sorts are not checked
   here: that is the parser's job.
-- `(assert F)` contributes the value of `F`.
+- `(assert F)` contributes the value of `F`, if it has one.
 - `(check-sat)` ends the problem.
 - `set-logic`, `set-info` and `set-option` are skipped.
 
-A file with no `check-sat` has no meaning. A name is declared or defined at most
-once.
+A file with no `check-sat` has no meaning, nor has one that declares a symbol of a
+sort expression that denotes no sort. A name is declared or defined at most once.
 -/
 def problemMeaning (I : String → M.Val) : Env M → List Sexp → Option (Reading M)
   | _, [] => none
@@ -282,9 +286,8 @@ def problemMeaning (I : String → M.Val) : Env M → List Sexp → Option (Read
       if args.length = names.length then denote M (ρ.bindAll (names.zip args)) body else none
     problemMeaning I (ρ.bind name (.fn names.length g)) rest
   | ρ, .expr [.atom "assert", F] :: rest => do
-    let v ← denote M ρ F
     let r ← problemMeaning I ρ rest
-    some { r with assertions := v :: r.assertions }
+    some { r with assertions := denote M ρ F :: r.assertions }
   | ρ, .expr (.atom c :: _) :: rest =>
     if c ∈ skippedCommands then problemMeaning I ρ rest else none
   | _, _ => none
@@ -295,14 +298,17 @@ every assertion true.
 -/
 def Satisfiable (problem : List Sexp) : Prop :=
   ∃ I r, problemMeaning M I .empty problem = some r ∧ r.sorted ∧
-    ∀ v ∈ r.assertions, v = M.true
+    ∀ v ∈ r.assertions, v = some M.true
 
 /--
 What a checker's `correct`, given this problem, should mean: the file has a
-meaning, and its assertions cannot all hold. The first conjunct stops a file
-that means nothing from counting as unsatisfiable.
+meaning, each assertion has a value under every interpretation that gives each
+symbol a value of its sort, and the assertions cannot all hold. The first
+conjunct stops a file that means nothing from counting as unsatisfiable.
 -/
 def Unsatisfiable (problem : List Sexp) : Prop :=
-  (∀ I, (problemMeaning M I .empty problem).isSome) ∧ ¬ Satisfiable M problem
+  (∀ I, ∃ r, problemMeaning M I .empty problem = some r ∧
+    (r.sorted → ∀ v ∈ r.assertions, v.isSome)) ∧
+  ¬ Satisfiable M problem
 
 end Noesis.SmtLib
