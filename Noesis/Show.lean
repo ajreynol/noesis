@@ -18,18 +18,23 @@ open Noesis.Eunoia
 def quoteString (s : String) : String :=
   "\"" ++ String.join (s.toList.map fun c => if c = '"' then "\"\"" else c.toString) ++ "\""
 
+/-- The name a constant is written with: an overload `f|k` is written `f`, as ethos writes it. -/
+def constName (c : String) : String := (c.splitOn "|").headD c
+
 mutual
 
 /--
 A term as text, with each application written out flat: `((f a) b)` is
-`(f a b)`. A variable is written as ethos prints one, `(eo::var "x" T)`.
+`(f a b)`. A variable is written as ethos prints one, `(eo::var "x" T)`, and so
+is the binary of width 0, which `#b` cannot write: `(eo::to_bin 0 0)`.
 -/
 def showTerm : Term → String
-  | .const c => c
+  | .const c => constName c
   | .var x ty => "(eo::var " ++ quoteString x ++ " " ++ showTerm ty ++ ")"
   | .param i => s!"$param{i}"
   | .numeral n => toString n
   | .rational n d => s!"{n}/{d}"
+  | .binary [] => "(eo::to_bin 0 0)"
   | .binary bits => "#b" ++ String.join (bits.map fun b => if b then "1" else "0")
   | .string s => quoteString s
   | .app f a => showApp f [showTerm a]
@@ -55,6 +60,11 @@ def commandName : Sexp → String
 inductive Status where
   /-- It declares a name the fragment reads, or literals. -/
   | inFragment
+  /--
+  It declares a constant the fragment reads, but not the constant's type: a term
+  is outside wherever that type would decide it.
+  -/
+  | untyped
   /-- It declares a name, but the fragment does not read its declaration. -/
   | outside
   /-- It bears on no term, such as `declare-rule`. -/
@@ -65,6 +75,7 @@ inductive Status where
 
 def Status.label : Status → String
   | .inFragment => "in"
+  | .untyped => "untyped"
   | .outside => "outside"
   | .skipped => "skipped"
   | .noMeaning => "none"
@@ -77,14 +88,22 @@ still be measured.
 def stepSignature (Γ : Scope) (cmd : Sexp) : Scope × Status :=
   match elabSignature Γ [cmd] with
   | some Γ' =>
-    let status := match symbolName (commandName cmd) with
+    -- A constant's declaration is in if its type, under the name `y`, is read.
+    let typed (y : String) : Status :=
+      if commandHead cmd ∈ ["declare-const", "declare-parameterized-const"] ∧
+        (Γ'.types y).isNone then .untyped else .inFragment
+    let status :=
+      if commandHead cmd = "declare-consts" then
+        if (Γ'.literalTypes (commandName cmd)).isNone then .untyped else .inFragment
+      else match symbolName (commandName cmd) with
       | some x =>
-        if commandHead cmd = "declare-consts" then .inFragment
-        else match Γ'.find x, Γ.find x with
+        match Γ'.find x, Γ.find x with
           | some .outside, _ => .outside
-          | some _, none => .inFragment
+          | some (.overloaded ((_, .outside) :: _)), _ => .outside
+          | some (.overloaded ((y, _) :: _)), _ => typed y
+          | some _, none => typed x
           | _, _ => .skipped
-      | none => if commandHead cmd = "declare-consts" then .inFragment else .skipped
+      | none => .skipped
     (Γ', status)
   | none =>
     match symbolName (commandName cmd) with
@@ -107,27 +126,23 @@ inductive ProofLine where
   | noMeaning (cmd : Sexp)
 
 /--
-A proof's commands, read in turn over the signature `sig`. Each command that
-bears on assumptions is read after the ones kept so far, by `elabProof` itself.
-If the definition gives it no meaning, it is reported and not kept.
+A proof's commands, read in turn over the signature `sig` by `proofStep`, the
+step `elabProof` takes for each command, in the scope the commands kept so far
+left. If the definition gives a command no meaning, it is reported and not kept.
 -/
 def readProof (sig : Scope) (cmds : List Sexp) : List ProofLine :=
-  go [] cmds
+  go { sig with inProof := true } cmds
 where
-  go (kept : List Sexp) : List Sexp → List ProofLine
+  go (Γ : Scope) : List Sexp → List ProofLine
     | [] => []
     | cmd :: rest =>
-      if commandHead cmd ∈ skippedProofCommands then go kept rest
-      else
-        match elabProof sig (kept ++ [cmd]) with
-        | some p =>
-          let line := if commandHead cmd = "assume" then
-              match p.assumptions.getLast? with
-              | some t => [ProofLine.assume (commandName cmd) t]
-              | none => []
-            else []
-          line ++ go (kept ++ [cmd]) rest
-        | none => .noMeaning cmd :: go kept rest
+      match proofStep Γ cmd with
+      | some (Γ', step) =>
+        let line := match step with
+          | .assumes t => [ProofLine.assume (commandName cmd) t]
+          | _ => []
+        line ++ go Γ' rest
+      | none => .noMeaning cmd :: go Γ rest
 
 /-- What the command reports for one command of an SMT-LIB problem. -/
 inductive ProblemLine where

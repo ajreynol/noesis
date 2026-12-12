@@ -11,11 +11,11 @@ replaced on 2026-12-10, and noesis no longer aims at a verified Eunoia compiler.
 | [`../Noesis/Sexp.lean`](../Noesis/Sexp.lean) | s-expressions, in logos's shape |
 | [`../Noesis/Lexer.lean`](../Noesis/Lexer.lean) | ethos's lexical grammar, from characters to s-expressions, and a reader proved to return exactly what it allows |
 | [`../Noesis/SmtLib.lean`](../Noesis/SmtLib.lean) | the SMT-LIB definition: what a problem file's assertions mean, given a model. It builds no term |
-| [`../Noesis/Eunoia.lean`](../Noesis/Eunoia.lean) | the Eunoia definition: the term an expression of a signature or a proof stands for |
+| [`../Noesis/Eunoia.lean`](../Noesis/Eunoia.lean) | the Eunoia definition: the term an expression of a signature or a proof stands for, with the typing and evaluation that choose an overload and infer a nil terminator with parameters |
 | [`../Noesis/Cpc.lean`](../Noesis/Cpc.lean) | the CPC definition: those terms valued in a model of the signature's operators, and `Refuted`. It is written for any signature in the fragment |
 | [`../Noesis/Problem.lean`](../Noesis/Problem.lean) | the problem reader: SMT-LIB text into terms of a signature, substituting a `let` unless that would capture, with the `Link` between an SMT-LIB model and a model of the signature that its theorem assumes |
 | [`../Noesis/ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | the reader's proof: each expression has the value its term has, and a problem is unsatisfiable exactly when its terms are refuted |
-| [`../Noesis/Probes.lean`](../Noesis/Probes.lean) | the Eunoia definition against ethos: the binding probes and cases of sugar, each proved to give the term ethos builds; and the problem reader on the capture and quoting witnesses, `let` and functions |
+| [`../Noesis/Probes.lean`](../Noesis/Probes.lean) | the Eunoia definition against ethos: the binding probes, cases of sugar, overloads and nil terminators with parameters, each proved to give the term ethos builds; and the problem reader on the capture and quoting witnesses, `let` and functions |
 | [`../Noesis/Show.lean`](../Noesis/Show.lean) | tooling, not a definition: prints terms, and reads a file one command at a time so that a command with no meaning can be reported and stepped over |
 | [`../Noesis/Capture.lean`](../Noesis/Capture.lean) | one text that is a refuted CPC proof and a satisfiable SMT-LIB problem, because only Eunoia captures |
 | [`../Noesis/Examples.lean`](../Noesis/Examples.lean) | the three parser bugs of logos #552, written as problem files, each proved to change a satisfiable assertion into an unsatisfiable one |

@@ -45,8 +45,8 @@ value the text has.* Three points about this statement:
   associative and `0` is its identity. Eunoia does not require that of a nil
   terminator, so the theorem assumes it and each project proves it for its
   operators.
-- **It names no calculus.** The signature, the type of terms and the choice
-  between overloads are parameters, as they are in logos's shared parser.
+- **It names no calculus.** The signature and the type of terms are
+  parameters, as they are in logos's shared parser.
 
 **Eunoia's files follow Eunoia's rules, and a CPC proof is a Eunoia file.** The
 [user manual](https://github.com/cvc5/ethos/blob/e13c7a42/user_manual.md?plain=1#L635)
@@ -74,14 +74,16 @@ has the cases, measured against ethos.
    [sapheneia's account](https://github.com/ajreynol/eunoia/blob/main/tools/sapheneia/docs/manual.md#45-the-desugaring-algorithm)
    and are compared with ethos on
    [anoieu's cases](https://github.com/ajreynol/anoieu/blob/main/tests/desugar/cases.txt).
-   With goal 1's binding rules, this completes the definition of Eunoia's terms,
-   short of typing and evaluation.
+   With goal 1's binding rules, and the typing and evaluation that overloads and
+   nil terminators with parameters need, this completes the definition of
+   Eunoia's terms.
 4. **The explicit form.** Write a signature back out with every application spelled
    out, so that other tools can read it without knowing the sugar.
 
-**Wishue:** the `eo::` operators defined in Lean as well, and the programs that
-`ethos-eoc` generates for them proved equal to the definitions. Most of the recent
-disagreements between ethos and logos were there.
+**Wishue:** all of the `eo::` operators defined in Lean, not only the few that
+types and nil terminators use, and the programs that `ethos-eoc` generates for
+them proved equal to the definitions. Most of the recent disagreements between
+ethos and logos were there.
 
 ## How other projects use it
 
@@ -111,8 +113,11 @@ one of them is wrong, and finding out which is part of the work.
 - **The meaning of SMT-LIB's operators.** Logos's model gives that. Noesis is about
   which term the text denotes.
 - **The meaning of `.eos` files.** That is `ethos-eoc`'s.
-- **Whether a proof rule is sound**, and Eunoia's typing and evaluation. Choosing
-  between overloads needs types, and the caller supplies them.
+- **Whether a proof rule is sound**, and whether a proof's terms are well typed.
+  Eunoia's typing and evaluation are in scope only as far as they decide which
+  term a file stands for: which overload a name stands for, and what a nil
+  terminator with parameters is. On 2026-12-12 the maintainer chose that noesis
+  define these, rather than have the caller supply types.
 - **Reading large proofs quickly.** Problem files come first. Where a checker tests
   each assumption against the problem's assertions, a mistake in reading the proof
   cannot make it accept a wrong one.

@@ -109,6 +109,18 @@ theorem find_of_declHead {x c : String} {attr : Option Attr}
   · simp at h
   · simp at h
 
+/-- A nil terminator this reader accepts mentions no parameter, so nothing is inferred for it. -/
+theorem inferNil_of_assocOk {attr : Option Attr} {n : Nat} (h : assocOk sig attr n)
+    (c : String) (ts : List Term) : sig.inferNil c ts attr = some attr := by
+  match attr with
+  | none | some .rightAssoc | some .leftAssoc => rfl
+  | some (.rightAssocNil nil) | some (.leftAssocNil nil) =>
+    simp only [assocOk, Bool.and_eq_true] at h
+    have hg : nil.isGround = true := by cases nil <;> simp_all [atomNil, Term.isGround]
+    simp [Scope.inferNil, Scope.nilFor, hg]
+  | some (.chainable _) | some (.pairwise _) | some (.argList _) | some (.binder _) =>
+    simp [assocOk] at h
+
 theorem notBinder_of_assocOk {attr : Option Attr} {n : Nat} (h : assocOk sig attr n) :
     ∀ cons, attr ≠ some (.binder cons) := by
   rintro cons rfl
@@ -235,11 +247,13 @@ theorem value_desugar {I : String → Option N.Val} {σ : Cpc.Assignment N} (hI 
       · rename_i c' a' hhead
         simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq,
           bne_iff_ne, ne_eq] at hok
-        rw [hhead] at h
         have hc' : SigConst sig c' a' :=
           ⟨find_of_declHead hhead, hok.resolve_left (by omega) |>.2.1,
             notBinder_of_assocOk (hok.resolve_left (by omega)).2.2⟩
         have hlen := (hok.resolve_left (by omega)).2.2
+        rw [hhead] at h
+        dsimp only at h
+        rw [inferNil_of_assocOk hlen] at h
         rw [value_assoc hI hc' h (by simpa using hlen)]
         simp only [show ¬(rest.length + 1 + 1 + 1 = 2) by omega, ↓reduceIte]
         rw [map_zip_tail, List.map_map]

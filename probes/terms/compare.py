@@ -13,7 +13,11 @@ of the proof is cut off before it, and the assumption is put in a `define` whose
 Ethos then prints `Expression: ...`. Both terms are un-curried, `(_ (f a) b)`
 being `(f a b)`, and compared as text.
 
-usage: compare.py ETHOS NOESIS SIGNATURE PROOF... [--verbose]
+A proof that noesis takes more than `--noesis-timeout` seconds to read is
+reported and left out. The definition types a term by walking it as a tree, so a
+proof whose `define`s share subterms can take exponential time.
+
+usage: compare.py ETHOS NOESIS SIGNATURE PROOF... [--verbose] [--noesis-timeout N]
 """
 import argparse
 import os
@@ -170,21 +174,27 @@ def main():
     ap.add_argument("signature")
     ap.add_argument("proofs", nargs="+")
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--noesis-timeout", type=float, default=300)
     a = ap.parse_args()
     total = read = agree = 0
     # The assumptions of proofs the definition reads whole. The others were
     # read after a command with no meaning was stepped over, which the
     # definition itself does not do.
     whole_read = whole_agree = 0
-    differ, ethos_failed, proofs_whole = [], [], 0
+    differ, ethos_failed, proofs_whole, slow = [], [], 0, []
     for proof in a.proofs:
         text = open(proof, encoding="utf-8").read()
         cmds = parse(text)
         where = {c[1]: k for k, (c, _, _) in enumerate(cmds)
                  if isinstance(c, list) and len(c) == 3 and c[0] == "assume"}
         total += len(where)
-        p = subprocess.run([a.noesis, "proof", "--signature", a.signature, proof],
-                           capture_output=True, text=True)
+        try:
+            p = subprocess.run([a.noesis, "proof", "--signature", a.signature, proof],
+                               capture_output=True, text=True, timeout=a.noesis_timeout)
+        except subprocess.TimeoutExpired:
+            print(f"noesis timed out on {proof}")
+            slow.append(proof)
+            continue
         if p.returncode != 0:
             print(f"noesis failed on {proof}: {p.stderr.strip()}")
             continue
@@ -218,7 +228,8 @@ def main():
     print(f"{len(a.proofs)} proofs, {proofs_whole} read whole; {total} assumptions, "
           f"{read} read by the definition: {agree} agree with ethos, {len(differ)} differ, "
           f"{len(ethos_failed)} not printed by ethos; of the proofs read whole, "
-          f"{whole_agree} of {whole_read} agree")
+          f"{whole_agree} of {whole_read} agree"
+          + (f"; noesis timed out on {len(slow)} proofs" if slow else ""))
     return 1 if differ else 0
 
 

@@ -309,10 +309,12 @@ def assumedOver (extra : List Sexp) (proof : List Sexp) : Option (List Term) := 
   some p.assumptions
 
 /--
-A declared type does not matter. CPC's `<` has a type that only typing could
-read, and `(< k k k)` is still chained with `and`.
+A type this fragment cannot read leaves the constant in the fragment: only an
+overload or a nil terminator with parameters needs it. CPC's `<` has a type
+that calls a program, here undeclared, and `(< k k k)` is still chained with
+`and`.
 -/
-theorem type_does_not_matter :
+theorem unread_type :
     assumedOver
       [e [a "declare-parameterized-const", a "<", e [e [a "T", a "Type", a ":implicit"]],
         e [a "->", a "T", a "T", e [a "eo::requires", e [a "$is_arith_type", a "T"], a "true",
@@ -331,16 +333,219 @@ theorem written_parameters :
     some [.app (.app (.app (const "extract") (.numeral 1)) (.numeral 0)) (const "k")] := by
   decide +kernel
 
-/--
-A constant declared twice is overloaded, and ethos chooses by type. The
-definition has no types, so it does not choose: the name is outside the
-fragment, and a proof that uses it has no meaning here.
+/-! ## Types
+
+These follow `probes/terms/typing.cpc`, whose terms ethos `e13c7a42` built over
+CPC's signature on 2026-12-12: the declarations below are CPC's, cut down.
 -/
-theorem overload_is_outside :
-    assumedOver
-      [e [a "declare-const", a "neg", e [a "->", a "Int", a "Int", a "Int"]],
-       e [a "declare-const", a "neg", e [a "->", a "Int", a "Int"]]]
-      (assuming [] [e [a "=", e [a "neg", a "k"], a "k"]]) = none := by decide +kernel
+
+/--
+```
+(declare-const Real Type)
+(declare-consts <rational> Real)
+(program $is_arith_type () :signature (Type) Bool
+  ((($is_arith_type Int) true) (($is_arith_type Real) true)))
+(program $arith_mk_zero ((T Type)) :signature (Type) T
+  ((($arith_mk_zero Int) 0) (($arith_mk_zero Real) 0/1)))
+(declare-parameterized-const + ((T Type :implicit))
+  (-> T T (eo::requires ($is_arith_type T) true T)) :right-assoc-nil ($arith_mk_zero T))
+(declare-parameterized-const - ((T Type :implicit))
+  (-> T T (eo::requires ($is_arith_type T) true T)) :left-assoc)
+(declare-parameterized-const - ((T Type :implicit))
+  (-> T (eo::requires ($is_arith_type T) true T)))
+(declare-parameterized-const @purify ((A Type :implicit) (t A)) A)
+(declare-const q Real)
+```
+-/
+def arith : List Sexp :=
+  let arithT (args : List Sexp) : Sexp :=
+    e ([a "->"] ++ args ++ [e [a "eo::requires", e [a "$is_arith_type", a "T"], a "true", a "T"]])
+  let implicitT : Sexp := e [e [a "T", a "Type", a ":implicit"]]
+  [e [a "declare-const", a "Real", a "Type"],
+   e [a "declare-consts", a "<rational>", a "Real"],
+   e [a "program", a "$is_arith_type", e [], a ":signature", e [a "Type"], a "Bool",
+     e [e [e [a "$is_arith_type", a "Int"], a "true"],
+        e [e [a "$is_arith_type", a "Real"], a "true"]]],
+   e [a "program", a "$arith_mk_zero", e [e [a "T", a "Type"]], a ":signature", e [a "Type"],
+     a "T",
+     e [e [e [a "$arith_mk_zero", a "Int"], a "0"], e [e [a "$arith_mk_zero", a "Real"], a "0/1"]]],
+   e [a "declare-parameterized-const", a "+", implicitT, arithT [a "T", a "T"],
+     a ":right-assoc-nil", e [a "$arith_mk_zero", a "T"]],
+   e [a "declare-parameterized-const", a "-", implicitT, arithT [a "T", a "T"], a ":left-assoc"],
+   e [a "declare-parameterized-const", a "-", implicitT, arithT [a "T"]],
+   e [a "declare-parameterized-const", a "@purify",
+     e [e [a "A", a "Type", a ":implicit"], e [a "t", a "A"]], a "A"],
+   e [a "declare-const", a "q", a "Real"]]
+
+/--
+A nil terminator with a parameter is inferred from the first argument's type:
+`+` applied to integers ends in `0`, and applied to reals in `0/1`.
+-/
+theorem parametric_nil :
+    assumedOver arith (assuming [] [e [a "=", e [a "+", a "k", a "k"], e [a "+", a "q"]]]) =
+    some [ap2 "=" (ap2 "+" (const "k") (ap2 "+" (const "k") (.numeral 0)))
+      (ap2 "+" (const "q") (.rational 0 1))] := by decide +kernel
+
+/--
+An overloaded name stands for its most recent declaration whose application has
+a type. `-` was declared twice, so its second declaration is the constant
+`-|2`, which ethos prints as `-`. `(- k)` is that one, and `(- k k k)` the first,
+whose `:left-assoc` nests it. If neither has a type, as for `(- true)`, the
+definition gives nothing.
+-/
+theorem overload_by_type :
+    assumedOver arith
+      (assuming [] [e [a "=", e [a "-", a "k"], e [a "-", a "k", a "k", a "k"]]]) =
+    some [ap2 "=" (.app (const "-|2") (const "k"))
+      (ap2 "-" (ap2 "-" (const "k") (const "k")) (const "k"))] ∧
+    assumedOver arith (assuming [] [e [a "-", a "true"]]) = none := by decide +kernel
+
+/--
+A parameter written as an argument is an argument of the constant's type:
+`@purify`'s type is `(-> A A)`. So `(- k (@purify k))` has a type with the first
+`-` and not the second.
+-/
+theorem written_parameter_type :
+    assumedOver arith (assuming [] [e [a "-", a "k", e [a "@purify", a "k"]]]) =
+    some [ap2 "-" (const "k") (.app (const "@purify") (const "k"))] := by decide +kernel
+
+/--
+```
+(declare-const BitVec (-> Int Type))
+(declare-consts <binary> (BitVec (eo::len eo::self)))
+(declare-parameterized-const bvand ((m Int :implicit))
+  (-> (BitVec m) (BitVec m) (BitVec m)) :right-assoc-nil (eo::not (eo::to_bin m 0)))
+(declare-parameterized-const concat ((n Int :implicit) (m Int :implicit))
+  (-> (BitVec n) (BitVec m) (BitVec (eo::add n m))) :right-assoc-nil (eo::to_bin 0 0))
+(declare-parameterized-const zero_extend ((m Int :implicit) (i Int :opaque))
+  (-> (BitVec m) (BitVec (eo::add m i))))
+(declare-parameterized-const extract ((n Int :implicit) (h Int :opaque) (l Int :opaque))
+  (-> (BitVec n) (BitVec (eo::define ((r (eo::add h (eo::neg l) 1)))
+    (eo::requires (eo::gt r 0) true r)))))
+(declare-const v (BitVec 4))
+```
+-/
+def bitvectors : List Sexp :=
+  let bv (w : Sexp) : Sexp := e [a "BitVec", w]
+  [e [a "declare-const", a "BitVec", e [a "->", a "Int", a "Type"]],
+   e [a "declare-consts", a "<binary>", bv (e [a "eo::len", a "eo::self"])],
+   e [a "declare-parameterized-const", a "bvand", e [e [a "m", a "Int", a ":implicit"]],
+     e [a "->", bv (a "m"), bv (a "m"), bv (a "m")],
+     a ":right-assoc-nil", e [a "eo::not", e [a "eo::to_bin", a "m", a "0"]]],
+   e [a "declare-parameterized-const", a "concat",
+     e [e [a "n", a "Int", a ":implicit"], e [a "m", a "Int", a ":implicit"]],
+     e [a "->", bv (a "n"), bv (a "m"), bv (e [a "eo::add", a "n", a "m"])],
+     a ":right-assoc-nil", e [a "eo::to_bin", a "0", a "0"]],
+   e [a "declare-parameterized-const", a "zero_extend",
+     e [e [a "m", a "Int", a ":implicit"], e [a "i", a "Int", a ":opaque"]],
+     e [a "->", bv (a "m"), bv (e [a "eo::add", a "m", a "i"])]],
+   e [a "declare-parameterized-const", a "extract",
+     e [e [a "n", a "Int", a ":implicit"], e [a "h", a "Int", a ":opaque"],
+       e [a "l", a "Int", a ":opaque"]],
+     e [a "->", bv (a "n"), bv (e [a "eo::define",
+       e [e [a "r", e [a "eo::add", a "h", e [a "eo::neg", a "l"], a "1"]]],
+       e [a "eo::requires", e [a "eo::gt", a "r", a "0"], a "true", a "r"]])]],
+   e [a "declare-const", a "v", bv (a "4")]]
+
+/--
+Evaluation: `#b0101` has the type `(BitVec 4)`, because `(eo::len #b0101)` is
+`4`, so `bvand` applied to it ends in `(eo::not (eo::to_bin 4 0))`, which is
+`#b1111`. `concat`'s nil terminator is the binary of width 0, evaluated where
+the signature declares it.
+-/
+theorem evaluated_nil :
+    assumedOver bitvectors
+      (assuming [] [e [a "=", e [a "bvand", a "#b0101", a "v"], e [a "concat", a "v"]]]) =
+    some [ap2 "=" (ap2 "bvand" (.binary [false, true, false, true]) (ap2 "bvand" (const "v")
+        (.binary [true, true, true, true])))
+      (ap2 "concat" (const "v") (.binary []))] := by decide +kernel
+
+/--
+```
+(declare-const Seq (-> Type Type))
+(declare-const Char Type)
+(program $seq_empty ((T Type)) :signature (Type) T
+  ((($seq_empty (Seq Char)) "") (($seq_empty T) (as seq.empty T))))
+(declare-parameterized-const str.++ ((T Type :implicit))
+  (-> (Seq T) (Seq T) (Seq T)) :right-assoc-nil ($seq_empty (Seq T)))
+(declare-parameterized-const @@TypedList ((T Type)) Type)
+(declare-parameterized-const @@TypedList.nil ((T Type)) (@@TypedList T))
+(declare-parameterized-const @@TypedList.cons ((T Type :implicit))
+  (-> T (@@TypedList T) (@@TypedList T)) :right-assoc-nil (@@TypedList.nil T))
+(define @tlist () @@TypedList.cons)
+(declare-parameterized-const distinct ((T Type :implicit)) (-> (@@TypedList T) Bool)
+  :arg-list @tlist)
+(declare-const s (Seq Char))
+(declare-const u (Seq Int))
+```
+-/
+def lists : List Sexp :=
+  let seq (t : Sexp) : Sexp := e [a "Seq", t]
+  let tl (t : Sexp) : Sexp := e [a "@@TypedList", t]
+  [e [a "declare-const", a "Seq", e [a "->", a "Type", a "Type"]],
+   e [a "declare-const", a "Char", a "Type"],
+   e [a "program", a "$seq_empty", e [e [a "T", a "Type"]], a ":signature", e [a "Type"], a "T",
+     e [e [e [a "$seq_empty", seq (a "Char")], a "\"\""],
+        e [e [a "$seq_empty", a "T"], e [a "as", a "seq.empty", a "T"]]]],
+   e [a "declare-parameterized-const", a "str.++", e [e [a "T", a "Type", a ":implicit"]],
+     e [a "->", seq (a "T"), seq (a "T"), seq (a "T")],
+     a ":right-assoc-nil", e [a "$seq_empty", seq (a "T")]],
+   e [a "declare-parameterized-const", a "@@TypedList", e [e [a "T", a "Type"]], a "Type"],
+   e [a "declare-parameterized-const", a "@@TypedList.nil", e [e [a "T", a "Type"]], tl (a "T")],
+   e [a "declare-parameterized-const", a "@@TypedList.cons", e [e [a "T", a "Type", a ":implicit"]],
+     e [a "->", a "T", tl (a "T"), tl (a "T")],
+     a ":right-assoc-nil", e [a "@@TypedList.nil", a "T"]],
+   e [a "define", a "@tlist", e [], a "@@TypedList.cons"],
+   e [a "declare-parameterized-const", a "distinct", e [e [a "T", a "Type", a ":implicit"]],
+     e [a "->", tl (a "T"), a "Bool"], a ":arg-list", a "@tlist"],
+   e [a "declare-const", a "s", seq (a "Char")],
+   e [a "declare-const", a "u", seq (a "Int")]]
+
+/--
+A program's cases are tried in order. `str.++` on characters ends in `""`,
+from `$seq_empty`'s first case. On integers that case does not match, and the
+next uses `as`, which this fragment does not read, so the definition gives
+nothing where ethos would build `(as seq.empty (Seq Int))`.
+-/
+theorem unread_case :
+    assumedOver lists (assuming [] [e [a "str.++", a "s", a "s"]]) =
+      some [ap2 "str.++" (const "s") (ap2 "str.++" (const "s") (.string ""))] ∧
+    assumedOver lists (assuming [] [e [a "str.++", a "u", a "u"]]) = none := by decide +kernel
+
+/--
+`:arg-list` builds its list with the list constructor's own nil terminator,
+inferred here from the first element: `(distinct k k)` is CPC's typed list of
+integers.
+-/
+theorem arg_list_nil :
+    assumedOver lists (assuming [] [e [a "distinct", a "k", a "k"]]) =
+    some [.app (const "distinct") (ap2 "@@TypedList.cons" (const "k")
+      (ap2 "@@TypedList.cons" (const "k") (.app (const "@@TypedList.nil") int)))] := by
+  decide +kernel
+
+/--
+A written parameter that the type mentions is quoted: the argument itself is put
+in its place. `(zero_extend 2 v)` has the type `(BitVec (eo::add 4 2))`, which
+is `(BitVec 6)`, so `bvand` applied to it ends in `#b111111`.
+-/
+theorem quoted_parameter :
+    assumedOver bitvectors
+      (assuming [] [e [a "bvand", e [a "zero_extend", a "2", a "v"], e [a "zero_extend", a "2", a "v"]]]) =
+    some [ap2 "bvand" (ap2 "zero_extend" (.numeral 2) (const "v"))
+      (ap2 "bvand" (ap2 "zero_extend" (.numeral 2) (const "v"))
+        (.binary (List.replicate 6 true)))] := by decide +kernel
+
+/--
+`eo::define` in a type: `(extract 2 1 v)` has the type `(BitVec 2)`, so `bvand`
+applied to it ends in `#b11`.
+-/
+theorem defined_in_type :
+    assumedOver bitvectors
+      (assuming [] [e [a "bvand", e [a "extract", a "2", a "1", a "v"],
+        e [a "extract", a "2", a "1", a "v"]]]) =
+    some [ap2 "bvand" (.app (ap2 "extract" (.numeral 2) (.numeral 1)) (const "v"))
+      (ap2 "bvand" (.app (ap2 "extract" (.numeral 2) (.numeral 1)) (const "v"))
+        (.binary [true, true]))] := by decide +kernel
 
 /-! ## Literals -/
 

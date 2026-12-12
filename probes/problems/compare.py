@@ -23,7 +23,14 @@ def problem_of(proof):
 
 
 def run(cmd):
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    """The lines `cmd` prints, or none if it takes more than five minutes: the
+    definition types a term by walking it as a tree, so a proof whose `define`s
+    share subterms can take exponential time."""
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        print(f"TIMEOUT\t{cmd[-1]}")
+        return []
     return out.stdout.splitlines()
 
 

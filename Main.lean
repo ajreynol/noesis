@@ -94,6 +94,7 @@ def runSignature (file : String) : IO UInt32 := do
     IO.println s!"{s.label}\t{commandHead cmd}\t{commandName cmd}"
   let whole := (elabSignature Scope.builtin cmds).isSome
   IO.println s!"# {lines.length} commands: {countStatus lines .inFragment} in, \
+    {countStatus lines .untyped} in without the type of what they declare, \
     {countStatus lines .outside} outside, {countStatus lines .skipped} skipped, \
     {countStatus lines .noMeaning} with no meaning. \
     The definition reads the whole signature: {if whole then "yes" else "no"}."
