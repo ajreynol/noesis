@@ -1,0 +1,6 @@
+; expect: correct
+(include "sig.eo")
+(declare-const x Int)
+(declare-const c Int)
+; |x| and x are one symbol, so the binder binds the x in its body.
+(step s1 true :rule same :args ((forall ((|x| Int)) (P x)) (forall ((x Int)) (P x))))

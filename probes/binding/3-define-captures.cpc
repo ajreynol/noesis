@@ -1,0 +1,7 @@
+; expect: correct
+(include "sig.eo")
+(declare-const x Int)
+(declare-const c Int)
+; f's argument x is put under f's own binder of x, which binds it.
+(define f ((y Int)) (forall ((x Int)) (P y)))
+(step s1 true :rule same :args ((forall ((x Int)) (f x)) (forall ((x Int)) (forall ((x Int)) (P x)))))

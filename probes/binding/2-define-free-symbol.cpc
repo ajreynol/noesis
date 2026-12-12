@@ -1,0 +1,9 @@
+; expect: correct
+(include "sig.eo")
+(declare-const x Int)
+(declare-const c Int)
+; f's free x is the declared constant, read where f is written, not the
+; variable x of the binder f is used under.
+(define f ((y Int)) (P x))
+(define g () (P x))
+(step s1 true :rule same :args ((forall ((x Int)) (f c)) (forall ((x Int)) g)))

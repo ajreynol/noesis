@@ -1,0 +1,224 @@
+# The target
+
+Noesis is building towards **three definitions in Lean, and a parser verified
+against each**:
+
+| language | its files | the definition gives | governed by |
+| --- | --- | --- | --- |
+| **SMT-LIB 2** | problem files (`.smt2`), including the one a proof's `reference` names | the value of each assertion, under an interpretation of the declared symbols | the SMT-LIB standard |
+| **Eunoia** | signatures (`.eo`) | the term each expression stands for, given the declarations before it | the Eunoia user manual, and ethos |
+| **CPC** | the proofs `cvc5 --proof-format=cpc` prints | the value of each assumption: the term Eunoia gives it, valued in a model of CPC's operators | Eunoia's rules, over cvc5's `Cpc.eo` |
+
+A definition is meant to be read by a person. A parser is a Lean function from
+a file's characters to a checker's terms, with a theorem that it agrees with the
+definition. [The charter](../README.md) says why and in which order. This page
+says what will be stated, and how far the code is from it.
+
+## The theorems they are for
+
+A checker's `correct` should mean one of two things, depending on whether the
+checker was given the problem.
+
+**With the problem**, as ethos's `reference` and kairos's `--reference` give it:
+
+> **The problem file, as SMT-LIB defines it, is unsatisfiable.**
+
+This follows from three facts:
+
+1. **The checker's theorem, as today:** the assumption terms cannot all hold.
+2. **Each assumption term is one of the problem's assertion terms.** This is
+   the check `reference` makes. It compares terms, so it needs no definition.
+3. **The problem parser agrees with the SMT-LIB definition.** Each assertion
+   term it returns has the value its text has.
+
+The proof parser is not among them. If it misreads an assumption, the term it
+produces still has to be one of the problem's assertions. So, with the problem,
+the parser to verify is the SMT-LIB one.
+
+**Fact 3 needs a fact about operators.** The problem parser builds terms in
+CPC's signature, where `(or a b c)` is `(or a (or b (or c false)))`. That has
+the SMT-LIB value only because `or` is associative and `false` is its identity.
+Eunoia does not require that of a nil terminator, so the theorem assumes it, and
+each calculus proves it for its operators.
+
+**Without the problem:**
+
+> **`Refuted proof`: the proof's assumptions, as written, cannot all hold.**
+
+`Refuted` is stated with the CPC definition and names no parser. It follows from
+the checker's theorem and one fact: the proof parser agrees with the CPC
+definition. The three bugs of logos #552 were of this kind: logos printed
+`correct` for proofs whose assumptions were satisfiable.
+
+## Three layers in every parser
+
+| layer | the definition | the parser |
+| --- | --- | --- |
+| bytes to characters | none: UTF-8 decoding is trusted | Lean's |
+| characters to s-expressions | a grammar, as a relation between a string and a list of `Sexp` | a lexer and bracket matcher, proved to return the derivation the grammar allows |
+| s-expressions to meaning | one per language, below | a reader into the checker's terms, proved to agree with it |
+
+The grammars are close and not equal. A CPC proof writes the rational `49/100`,
+which is not an SMT-LIB token, where its problem file writes the decimal `0.49`.
+
+## Binding: where the languages differ
+
+**SMT-LIB scopes names lexically. Eunoia does not scope variables at all.** A
+Eunoia variable is its name and its type. A binder binds every occurrence of
+that variable in its body, and substituting a term does not rename anything. The
+manual says so at [ethos `e13c7a42`, line 635](https://github.com/cvc5/ethos/blob/e13c7a42/user_manual.md?plain=1#L635):
+*"The macros `eo::define` and `define` rely on this: their substitution captures
+variables."* At line 170 it calls `define` a "(hygienic)" macro. Sapheneia
+records the two sentences as
+[EOM-16](https://github.com/ajreynol/eunoia/blob/75fd0d0f/tools/sapheneia/docs/feedback.md#eom-16).
+
+**Ethos does both, in different senses.** A `define`'s free symbols are read
+where it is written, and its parameters capture the variables of its arguments.
+These are the probes in [`../probes/binding/`](../probes/binding/), run on
+2026-12-11 against ethos `e13c7a42`:
+
+| probe | in a proof | ethos reads it as | lexical scope reads it as |
+| --- | --- | --- | --- |
+| 1 | `(forall ((\|x\| Int)) (P x))` | `(forall ((x Int)) (P x))` | the same |
+| 2 | `(define f ((y Int)) (P x))`, with `x` declared, then `(forall ((x Int)) (f c))` | `(f c)` is `P` of the declared `x`, not of the bound one | the same |
+| 3 | `(define f ((y Int)) (forall ((x Int)) (P y)))`, then `(forall ((x Int)) (f x))` | `(forall ((x Int)) (forall ((x Int)) (P x)))`: the argument is captured | ∀x. ∀x′. P x |
+| 5 | `(define t () (P (@var "x" Int)))`, then `(forall ((x Int)) t)` | `(forall ((x Int)) (P x))`: the binder binds `t`'s variable | no value for the variable |
+| 6 | `(let ((y c)) (P y))` | refused: a proof has no `let` | `(P c)` |
+
+Probe 4 is the control for probe 3: ethos rejects the reading without capture.
+
+**cvc5's proofs rely on probe 5.** cvc5 prints a shared subterm once, as a
+`define` with no parameters, and the subterm may mention a bound variable:
+
+```
+(define @t6 () (@var "l_s324" U))
+```
+
+`@t6` is then used inside a binder of that variable. So the CPC definition has
+to follow Eunoia here, and a definition that scopes names lexically does not
+describe the proofs cvc5 writes. The SMT-LIB definition must not follow Eunoia:
+a problem file's `let` does not capture, and ethos refuses one that would.
+
+## What each definition says
+
+### SMT-LIB problem files
+
+**`Satisfiable problem`**: some interpretation of the declared symbols, each a
+value of its declared sort, makes every assertion true.
+
+- **The meaning is defined on the text, without building a term.** A `let`
+  binds a name to a value, a quantifier binds a name to each value of its sort,
+  and a `define-fun` names a function. Nothing is substituted, so nothing can
+  capture.
+- **The commands**, in the charter's order: declarations, `assert` and one
+  `check-sat`. Then `define-fun`, `define-sort`, datatypes, indexed identifiers,
+  strings and `check-sat-assuming`.
+- **The caller supplies** the sorts and the theory operators. An operator is
+  applied to all of its arguments at once, as SMT-LIB writes it. Logos's model
+  is the intended one.
+- **A `define-fun` is a definition here.** Ethos's `reference` reader turns it
+  into an assertion instead: `(= c t)`, or a quantified equation. The two have
+  the same models once the symbol has its defined value. That is a theorem
+  about the reader, and the definition does not need it.
+
+### Eunoia signatures
+
+**The term an expression stands for**, given the declarations before it.
+
+- **This definition builds a term**, because the manual defines Eunoia's terms
+  by building them: sugar is expanded, a `define` is expanded, and what is left
+  is the term. A term is a curried application of declared constants, a literal,
+  or a variable, which is a name and a type.
+- **What it covers.** Declarations and their attributes. `define`, with its
+  free symbols read where it is written and its arguments captured as above.
+  Binders declared with `:binder`. Application sugar (charter goal 3):
+  `:list`, the associativity attributes and their nil terminators,
+  `:chainable`, `:pairwise` and `:arg-list`, following
+  [sapheneia's §4.5](https://github.com/ajreynol/eunoia/blob/75fd0d0f/tools/sapheneia/docs/manual.md#45-the-desugaring-algorithm).
+- **Overloads need types.** Choosing between them is a parameter, and the
+  caller supplies it.
+- **Printed, it is the explicit form** of charter goal 4: the signature with
+  every application spelled out.
+- **What it leaves out.** Typing, the evaluation of `eo::` operators and
+  programs (the charter's wishue), and what a proof rule means.
+
+### CPC proofs
+
+**`Refuted proof`**: the file has a meaning under every interpretation of its
+declared constants, and under none of them are all of its assumptions true.
+
+- **A CPC proof is a Eunoia file over `Cpc.eo`.** Its terms are read by the
+  Eunoia definition with CPC's declarations in scope. Then they are valued in a
+  model of CPC's operators. Logos's model is the intended one.
+- **Only the commands that bear on assumptions count:** declarations, `define`
+  and `assume`. `step`, `assume-push` and `step-pop` are skipped. If a step is
+  misread, the checker checks a different proof of the same assumptions, and
+  its verdict about them still holds.
+- **The first fragment is what cvc5 prints** for Booleans and integers:
+  declarations, `define` with no parameters, `assume`, and binders over `@var`
+  variables.
+- **A proof has no `let` and no `eo::` operators.** Ethos refuses both, and the
+  definition need not give them a meaning.
+
+## Verified parsers
+
+A parser is a total Lean function from a file's characters to a checker's
+terms. It is the lexer of the grammar followed by the reader of its language.
+Three things are stated about each one:
+
+1. **It agrees with the definition.** If it returns terms, then under every
+   interpretation each term has the value its text has. For a Eunoia
+   signature, it returns the term the definition gives.
+2. **It accepts what it must.** A parser that refuses everything satisfies 1. So
+   each fragment says what must be accepted, and that is proved or tested: for
+   CPC, at least what cvc5 prints; for SMT-LIB, at least what
+   `kairos --reference` accepts.
+3. **It may refuse.** Ethos and logos refuse a `let` that would capture, and a
+   noesis parser may too. Statement 2 says where it may not.
+
+**The terms are the checker's.** The signature, the type of terms, and how a
+noesis term maps to the checker's are parameters, as they are in logos's shared
+parser. The map is trusted (see the charter's *What remains trusted*).
+
+**The functions are total.** Logos's term reader is `partial`, so nothing can be
+proved about it as it is written. A noesis parser recurses on structure, or on a
+measure.
+
+## How far the code is from this
+
+As of 2026-12-11:
+
+| part | exists | missing |
+| --- | --- | --- |
+| characters to s-expressions | `Sexp`, in logos's shape | the grammar, the lexer, any theorem |
+| SMT-LIB | `denote` in `Meaning.lean`: atoms, application, `let`, `forall`, `exists` | a problem file's commands, `Satisfiable` for a problem, a parser |
+| Eunoia | nothing | all of it |
+| CPC | `fileMeaning` and `Refuted` in `Meaning.lean` | Eunoia's binding, below. A parser |
+| the two theorems | nothing | all of them |
+
+**`Meaning.lean` reads CPC with SMT-LIB's binding.** Its commands are a
+proof's, but it scopes names lexically. On the probes it agrees with ethos on 1
+and 2, and not on 3, 5 or 6. It does not capture, it has no `@var`, and it
+accepts a `let`. Its expression part is a start on the SMT-LIB definition. Its
+file part has to be rebuilt on the Eunoia definition.
+
+**Two of the three examples are SMT-LIB facts.**
+[`Examples.lean`](../Noesis/Examples.lean) proves, for each witness of logos
+#552, that the text means something satisfiable and that logos's old reading did
+not. Witness 1, `|x|` and `x` as one symbol, holds under both binding rules: that
+is probe 1. Witnesses 2 and 3 use `let`, which logos accepted in a proof and
+Eunoia does not, so they are not proofs under the CPC definition. Witness 2's
+point, that a `define` reads its free symbols where it is written, holds in
+Eunoia too: that is probe 2. Witness 3's point, that a `let` does not capture,
+is SMT-LIB's.
+
+**What comes next**, in this order:
+
+1. Split `Meaning.lean`. The expression part becomes the SMT-LIB definition,
+   with a problem file's commands around it.
+2. The Eunoia definition of terms, for what CPC's Boolean and integer fragment
+   needs: declarations, `define`, `:binder`, `@var` and `:right-assoc-nil`.
+   Rebuild `fileMeaning` on it.
+3. The probes as Lean examples, as `Examples.lean` did for #552: each proved to
+   have the meaning ethos gives it.
+4. The grammar and the lexer, and then the first parser.

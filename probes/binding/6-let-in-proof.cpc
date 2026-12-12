@@ -1,0 +1,6 @@
+; expect: error
+(include "sig.eo")
+(declare-const x Int)
+(declare-const c Int)
+; A proof has no let.
+(step s1 true :rule same :args ((let ((y c)) (P y)) (P c)))

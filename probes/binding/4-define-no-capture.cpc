@@ -1,0 +1,7 @@
+; expect: error
+(include "sig.eo")
+(declare-const x Int)
+(declare-const c Int)
+; The reading without capture, as a control: ethos does not give it.
+(define f ((y Int)) (forall ((x Int)) (P y)))
+(step s1 true :rule same :args ((forall ((x Int)) (f x)) (forall ((x Int)) (forall ((z Int)) (P x)))))

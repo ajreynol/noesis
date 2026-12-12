@@ -17,6 +17,14 @@ assumptions still holds.
 The first fragment covers atoms (symbols, quoted symbols and numerals),
 application, `let`, `forall` and `exists`. It leaves out overloading, indexed
 identifiers, `(_ f a)`, attributes, datatypes and string literals.
+
+**Names are scoped lexically here, as in SMT-LIB, and a CPC proof does not
+scope them that way.** A proof is a Eunoia file. In Eunoia, a variable is its
+name and its type, a `define` captures the variables of its arguments, a
+variable may be written `(@var "x" Int)`, and a proof has no `let`. Where the two
+differ, this file gives SMT-LIB's reading. `docs/spec.md` lists the cases,
+measured against ethos. Its expression part is a start on the SMT-LIB
+definition.
 -/
 
 namespace Noesis
@@ -222,8 +230,9 @@ The meaning of a proof file. `I` gives each declared constant its value.
 - `(declare-const x S)` brings `x` into scope, standing for `I x`.
 - `(define f ((y S) ...) body)` brings `f` into scope, standing for a function
   of its arguments. The function reads `body` in the scope where the `define` is
-  written, with the parameters bound. The Eunoia user manual calls `define` a
-  hygienic macro, and this is what hygiene means when nothing is substituted.
+  written, with the parameters bound. Eunoia agrees about the body's free
+  symbols. It does not agree about variables: a Eunoia `define` lets a binder
+  in `body` capture a variable of an argument, and this one does not.
 - `(assume @p F)` contributes the value of `F`.
 - `step`, `assume-push` and `step-pop` are skipped.
 

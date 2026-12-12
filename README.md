@@ -1,8 +1,12 @@
 # Noesis
 
-**A definition, in Lean, of how text becomes a term.** Noesis says what an
-SMT-LIB problem file and a Eunoia file mean as they are written, and provides a
-reader proved to respect that. It is a library for other projects to build on.
+**Formal definitions, in Lean, of SMT-LIB problem files, Eunoia signatures and
+CPC proofs, and parsers verified against them.** Noesis says what each kind of
+file means as it is written, and provides for each a parser proved to respect
+that. It is a library for other projects to build on.
+[`docs/spec.md`](docs/spec.md) states the target: the three definitions, what
+is proved about each parser, and the two theorems about a checker's `correct`
+that they make possible.
 
 A **child project** of the Eudaimonia build framework, started on 2026-09-01 and
 given this charter in place of its first one, which was a verified Eunoia
@@ -22,17 +26,19 @@ checkers with each other could not show it.
 
 ## What it proves
 
-**Meaning is defined on the text, without building a term.** A `let` binds a name
-to a value, a quantifier binds a variable, and a `define-fun` names a function.
-Nothing is substituted, so there is nothing to capture. The definition is short
-and is meant to be read.
+**Meaning is defined on the text, by each language's own rules.** In SMT-LIB, a
+`let` binds a name to a value, a quantifier binds a variable, and a `define-fun`
+names a function. Nothing is substituted, so there is nothing to capture. In
+Eunoia, and so in a CPC proof, a variable is its name and its type, and a
+`define` is a macro whose expansion can capture. The definitions are short and
+are meant to be read.
 
-**The reader agrees with it.** *If the reader turns an expression into a term,
-then under every interpretation of the symbols the term has the value the text
-has.* Three points about this statement:
+**Each parser agrees with its definition.** *If the parser turns an expression
+into a term, then under every interpretation of the symbols the term has the
+value the text has.* Three points about this statement:
 
-- **The reader may refuse.** Ethos and logos refuse a `let` that would capture,
-  and so may this one. A reader that refuses everything would satisfy the theorem,
+- **A parser may refuse.** Ethos and logos refuse a `let` that would capture,
+  and so may this one. A parser that refuses everything would satisfy the theorem,
   so each fragment also says what must be accepted, and that is proved or tested.
 - **Expanding an n-ary operator needs a fact about the operator.** SMT-LIB's
   `(+ a b c)` and Eunoia's `(+ a (+ b (+ c 0)))` have the same value only if `+` is
@@ -42,17 +48,24 @@ has.* Three points about this statement:
 - **It names no calculus.** The signature, the type of terms and the choice
   between overloads are parameters, as they are in logos's shared parser.
 
-**Eunoia's own files follow Eunoia's rules.** A `define` is a macro there, and the
-[user manual](https://github.com/cvc5/ethos/blob/main/user_manual.md) says that it
-captures. The definition says so too, and the theorem above is about problem files.
+**Eunoia's files follow Eunoia's rules, and a CPC proof is a Eunoia file.** The
+[user manual](https://github.com/cvc5/ethos/blob/e13c7a42/user_manual.md?plain=1#L635)
+says that a `define` captures, and ethos at that commit does. The manual also
+calls `define` hygienic, and ethos reads a `define`'s free symbols where it is
+written. cvc5's proofs rely on the capture, so the CPC definition captures too.
+A problem file's `let` does not. [`docs/spec.md`](docs/spec.md#binding-where-the-languages-differ)
+has the cases, measured against ethos.
 
 ## Goals, in order
 
-1. **A fragment of problem files, proved.** Characters to s-expressions, then
-   declarations, `let`, quantifiers, `assert` and one `check-sat`, over Booleans
-   and integers, with total functions throughout. It is done when kairos could use
-   it for `--reference` on that fragment, and when the known capture and quoting
-   witnesses are refused or read correctly.
+1. **A first fragment of proofs and problem files, proved.** Booleans and
+   integers, with total functions throughout. Characters to s-expressions for
+   both. For CPC proofs: declarations, `define`, `assume` and binders over
+   `@var` variables, as cvc5 prints them. For problem files: declarations, `let`,
+   quantifiers, `assert` and one `check-sat`. It is done when kairos could use it
+   for `--reference` on that fragment, and when the known capture and quoting
+   witnesses are refused or read correctly. On 2026-12-11 the maintainer chose
+   to start with the proofs.
 2. **The rest of what `kairos --reference` accepts**: `define-fun`, `define-sort`,
    datatypes, indexed identifiers, strings and `check-sat-assuming`.
 3. **Eunoia's application sugar**: `:list`, the associativity attributes and their
@@ -61,6 +74,8 @@ captures. The definition says so too, and the theorem above is about problem fil
    [sapheneia's account](https://github.com/ajreynol/eunoia/blob/main/tools/sapheneia/docs/manual.md#45-the-desugaring-algorithm)
    and are compared with ethos on
    [anoieu's cases](https://github.com/ajreynol/anoieu/blob/main/tests/desugar/cases.txt).
+   With goal 1's binding rules, this completes the definition of Eunoia's terms,
+   short of typing and evaluation.
 4. **The explicit form.** Write a signature back out with every application spelled
    out, so that other tools can read it without knowing the sugar.
 
@@ -75,9 +90,9 @@ trusted or verified, which is the problem its first charter had.
 
 | project | what it uses | what it then trusts |
 | --- | --- | --- |
-| kairos, logos and telos, in Lean | the library, with their own terms and model | the definition of meaning |
+| kairos, logos and telos, in Lean | the library, with their own terms and model | the definitions |
 | `ethos-eoc`, for its Lean, Rust and SMT-LIB output | the explicit form, as its input | the printer, and ethos's reading of a file without sugar |
-| ethos and pathos's front end | the definition, run beside them as a test | their own parsers, as now |
+| ethos and pathos's front end | the definitions, run beside them as a test | their own parsers, as now |
 
 **The explicit form needs no change to the compiler.** On 2026-12-10, at ethos
 `e13c7a42`, one small signature was written twice by hand, with sugar and without.
@@ -109,7 +124,7 @@ project that imports the definition is choosing to state its theorem against it.
 
 ## What remains trusted
 
-The definition of meaning, the decoding of the file's bytes into characters, Lean,
+The three definitions, the decoding of the file's bytes into characters, Lean,
 and each project's link between noesis's terms and its own. The first is the one to
 keep small.
 
@@ -129,7 +144,7 @@ keep small.
 logos, kairos or Mathlib, and later a command that writes the explicit form. It has
 no users today. The first is meant to be kairos, if kairos's maintainer agrees.
 
-**Publishing stance:** not yet. Nothing here is proved.
+**Publishing stance:** not yet. No parser is proved.
 
 **Eudaimonia is its home** because every checker eudaimonia generates carries an
 unverified parser, so the parent gains from the result directly.

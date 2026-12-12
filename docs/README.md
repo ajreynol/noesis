@@ -1,26 +1,27 @@
 # Documentation
 
-[The charter](../README.md) is the entry point. It was replaced on 2026-12-10:
-noesis now defines how text becomes a term, and no longer aims at a verified
-Eunoia compiler.
-
-**A first sketch exists, for CPC proofs rather than problem files.** On
-2026-12-11 the maintainer chose to start with the assumptions of CPC proofs. The
-charter's goal 1 still names problem files and has not been changed.
+[The charter](../README.md) is the entry point. [`spec.md`](spec.md) says what
+noesis is building towards: definitions of SMT-LIB problem files, Eunoia
+signatures and CPC proofs, and a parser verified against each. The charter was
+replaced on 2026-12-10, and noesis no longer aims at a verified Eunoia compiler.
 
 | file | what it is |
 | --- | --- |
-| [`../Noesis/Meaning.lean`](../Noesis/Meaning.lean) | the definition: what the assumptions of a proof file mean, given a model. It builds no term. `Refuted` is what a checker's `correct` should mean |
+| [`spec.md`](spec.md) | the target: the three definitions, what is proved about each parser, the two theorems about a checker's `correct` they serve, and how far the code is from it |
+| [`../Noesis/Sexp.lean`](../Noesis/Sexp.lean) | s-expressions, in logos's shape |
+| [`../Noesis/Meaning.lean`](../Noesis/Meaning.lean) | a first sketch: what the assumptions of a proof file mean, given a model. It builds no term. It scopes names lexically, as SMT-LIB does, and CPC does not ([spec.md](spec.md#how-far-the-code-is-from-this)) |
 | [`../Noesis/Examples.lean`](../Noesis/Examples.lean) | the three parser bugs of logos #552, each proved to change a satisfiable assumption into an unsatisfiable one |
+| [`../probes/binding/`](../probes/binding/) | six small proofs that show how ethos binds names, each with its expected verdict. `run.sh path/to/ethos` checks them |
 
-`lake build` in `tools/noesis` checks both, on logos's Lean (4.36.0). No reader
-is proved against the definition yet. Logos's parser cannot be, because its
+`lake build` in `tools/noesis` checks the Lean, on logos's Lean (4.36.0). No
+parser is proved yet. Logos's parser cannot be as it is written, because its
 term reader is `partial`.
 
-**The charter's description of `define` disagrees with the manual.** The charter
-says the Eunoia user manual makes `define` capture. The manual at ethos
-`15630b7a` (line 168) calls it a hygienic macro, and the definition follows the
-manual.
+**`define` is hygienic for symbols and captures variables.** The Eunoia manual
+says both, at lines 170 and 635 of ethos `e13c7a42`, and ethos does both: a
+`define`'s free symbols are read where it is written, and its arguments are
+captured by its binders. cvc5's proofs rely on the capture. The probes show it,
+and [spec.md](spec.md#binding-where-the-languages-differ) explains what follows.
 
 ## Parked: the compiler
 

@@ -1,0 +1,8 @@
+; expect: correct
+(include "sig.eo")
+(declare-const x Int)
+(declare-const c Int)
+; How cvc5 shares a subterm: t names a term with a variable in it, and a
+; binder of that variable binds it where t is used.
+(define t () (P (@var "x" Int)))
+(step s1 true :rule same :args ((forall ((x Int)) t) (forall ((x Int)) (P x))))
