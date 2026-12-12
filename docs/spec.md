@@ -186,39 +186,54 @@ measure.
 
 ## How far the code is from this
 
-As of 2026-12-11:
+As of 2026-12-11, `lake build` proves everything below. Nothing uses `sorry`.
 
 | part | exists | missing |
 | --- | --- | --- |
 | characters to s-expressions | `Sexp`, in logos's shape | the grammar, the lexer, any theorem |
-| SMT-LIB | `denote` in `Meaning.lean`: atoms, application, `let`, `forall`, `exists` | a problem file's commands, `Satisfiable` for a problem, a parser |
-| Eunoia | nothing | all of it |
-| CPC | `fileMeaning` and `Refuted` in `Meaning.lean` | Eunoia's binding, below. A parser |
+| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean): atoms, application, `let`, `forall`, `exists`; declarations, `define-fun`, `assert`, `check-sat`; `Satisfiable` and `Unsatisfiable` | the rest of goal 2, a parser |
+| Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean): the term an expression stands for, with variables as a name and a type, `define` as a capturing macro, `:binder`, the associativity attributes, `:chainable`, `:pairwise`, `:arg-list` and `eo::var` | types, so overloading and parametric nil terminators; `:list`; other literals; other `eo::` operators |
+| CPC | [`Cpc.lean`](../Noesis/Cpc.lean): a term's value in a model of CPC's operators; `Satisfiable` and `Refuted` for a proof | `declare-sort` and datatypes in a proof, a parser |
 | the two theorems | nothing | all of them |
 
-**`Meaning.lean` reads CPC with SMT-LIB's binding.** Its commands are a
-proof's, but it scopes names lexically. On the probes it agrees with ethos on 1
-and 2, and not on 3, 5 or 6. It does not capture, it has no `@var`, and it
-accepts a `let`. Its expression part is a start on the SMT-LIB definition. Its
-file part has to be rebuilt on the Eunoia definition.
+**The Eunoia definition gives ethos's terms on every probe.**
+[`Probes.lean`](../Noesis/Probes.lean) proves, for the six binding probes, three
+more cases of binding and nine of sugar, that the definition builds the term
+ethos `e13c7a42` builds, or refuses what ethos refuses. Each theorem is checked by evaluation in Lean's kernel. One case was
+learned from ethos and not from the manual: a `define`'s parameter is not a
+variable, so a binder of the same name in its body hides it.
+
+**Capture decides a verdict.** [`Capture.lean`](../Noesis/Capture.lean) reads
+one text both ways. As a CPC proof, `(define f ((y Int)) (exists ((x Int)) (not
+(= y x))))` and `(assume @p (exists ((x Int)) (f x)))` assume `∃x. ∃x. x ≠ x`,
+and the proof is refuted. As an SMT-LIB problem, with `define-fun` and `assert`,
+the assertion is `∃x. ∃x′. x ≠ x′`, and the problem is satisfiable.
 
 **Two of the three examples are SMT-LIB facts.**
 [`Examples.lean`](../Noesis/Examples.lean) proves, for each witness of logos
 #552, that the text means something satisfiable and that logos's old reading did
-not. Witness 1, `|x|` and `x` as one symbol, holds under both binding rules: that
-is probe 1. Witnesses 2 and 3 use `let`, which logos accepted in a proof and
-Eunoia does not, so they are not proofs under the CPC definition. Witness 2's
-point, that a `define` reads its free symbols where it is written, holds in
-Eunoia too: that is probe 2. Witness 3's point, that a `let` does not capture,
-is SMT-LIB's.
+not. The witnesses were proofs, and are written there as problem files. Witness
+1, `|x|` and `x` as one symbol, holds under both binding rules: that is probe 1.
+Witnesses 2 and 3 use `let`, which logos accepted in a proof and Eunoia does
+not, so they are not proofs under the CPC definition. Witness 2's point, that a
+`define` reads its free symbols where it is written, holds in Eunoia too: that
+is probe 2. Witness 3's point, that a `let` does not capture, is SMT-LIB's.
+
+**Integers are in the CPC fragment, and `+` and `*` are not.** CPC gives them
+the nil terminators `($arith_mk_zero T)` and `($arith_mk_one T)`, where `T` is
+the type of the arguments. Reading `(+ a b)` needs that type and one program
+evaluated. `=` and `<` are in, because `:chainable` needs no nil.
 
 **What comes next**, in this order:
 
-1. Split `Meaning.lean`. The expression part becomes the SMT-LIB definition,
-   with a problem file's commands around it.
-2. The Eunoia definition of terms, for what CPC's Boolean and integer fragment
-   needs: declarations, `define`, `:binder`, `@var` and `:right-assoc-nil`.
-   Rebuild `fileMeaning` on it.
-3. The probes as Lean examples, as `Examples.lean` did for #552: each proved to
-   have the meaning ethos gives it.
-4. The grammar and the lexer, and then the first parser.
+1. The grammar and the lexer, characters to `Sexp`, with its theorem. Then a
+   command that prints the terms the Eunoia definition gives a file, so that it
+   can be compared with ethos on anoieu's desugaring cases, on CPC's own
+   signature and on proofs cvc5 prints. How much of `Cpc.eo` is outside the
+   fragment is the first number to measure.
+2. The problem parser of the first theorem: SMT-LIB text to terms of CPC's
+   signature, proved to agree with `SmtLib.denote` given a link between the two
+   models and the n-ary facts for the operators it nests.
+3. Types, as far as parametric nil terminators need them, so that `+` and `*`
+   can be read.
+4. The proof parser, for the theorem without the problem.

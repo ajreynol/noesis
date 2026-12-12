@@ -9,12 +9,16 @@ replaced on 2026-12-10, and noesis no longer aims at a verified Eunoia compiler.
 | --- | --- |
 | [`spec.md`](spec.md) | the target: the three definitions, what is proved about each parser, the two theorems about a checker's `correct` they serve, and how far the code is from it |
 | [`../Noesis/Sexp.lean`](../Noesis/Sexp.lean) | s-expressions, in logos's shape |
-| [`../Noesis/Meaning.lean`](../Noesis/Meaning.lean) | a first sketch: what the assumptions of a proof file mean, given a model. It builds no term. It scopes names lexically, as SMT-LIB does, and CPC does not ([spec.md](spec.md#how-far-the-code-is-from-this)) |
-| [`../Noesis/Examples.lean`](../Noesis/Examples.lean) | the three parser bugs of logos #552, each proved to change a satisfiable assumption into an unsatisfiable one |
+| [`../Noesis/SmtLib.lean`](../Noesis/SmtLib.lean) | the SMT-LIB definition: what a problem file's assertions mean, given a model. It builds no term |
+| [`../Noesis/Eunoia.lean`](../Noesis/Eunoia.lean) | the Eunoia definition: the term an expression of a signature or a proof stands for |
+| [`../Noesis/Cpc.lean`](../Noesis/Cpc.lean) | the CPC definition: those terms valued in a model of CPC's operators, and `Refuted` |
+| [`../Noesis/Probes.lean`](../Noesis/Probes.lean) | the Eunoia definition against ethos: the binding probes and cases of sugar, each proved to give the term ethos builds |
+| [`../Noesis/Capture.lean`](../Noesis/Capture.lean) | one text that is a refuted CPC proof and a satisfiable SMT-LIB problem, because only Eunoia captures |
+| [`../Noesis/Examples.lean`](../Noesis/Examples.lean) | the three parser bugs of logos #552, written as problem files, each proved to change a satisfiable assertion into an unsatisfiable one |
 | [`../probes/binding/`](../probes/binding/) | six small proofs that show how ethos binds names, each with its expected verdict. `run.sh path/to/ethos` checks them |
 
 `lake build` in `tools/noesis` checks the Lean, on logos's Lean (4.36.0). No
-parser is proved yet. Logos's parser cannot be as it is written, because its
+parser exists yet. Logos's parser cannot be as it is written, because its
 term reader is `partial`.
 
 **`define` is hygienic for symbols and captures variables.** The Eunoia manual

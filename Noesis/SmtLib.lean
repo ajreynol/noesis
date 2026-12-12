@@ -1,33 +1,29 @@
 import Noesis.Sexp
 
 /-!
-# What the assumptions of a proof file mean
+# What an SMT-LIB problem file means
 
-This is a definition, not a reader. It says what value each expression of the
-text has, given a model and a value for each declared constant. It builds no
-term and substitutes nothing. A bound name is looked up in an environment, so a
+This is a definition, not a parser. It says what value each expression of the
+text has, given a model and a value for each declared symbol. It builds no term
+and substitutes nothing. A bound name is looked up in an environment, so a
 binder cannot capture anything.
 
-A checker's `correct` is about the proof's assumptions, so only the commands
-that bear on them are given a meaning here: `declare-const`, `define` and
-`assume`. Steps are skipped. If a reader misreads a step, the checker checks a
-different proof of the same assumptions, and its verdict about those
-assumptions still holds.
+A problem file asks whether its assertions can all hold. So the commands given a
+meaning here are the ones that bear on that: declarations, `define-fun`,
+`assert` and `check-sat`. Commands after the first `check-sat` are not part of
+the problem. SMT-LIB allows more than one `check-sat`, and ethos and kairos
+refuse a file that has more. A parser may refuse that too.
 
 The first fragment covers atoms (symbols, quoted symbols and numerals),
 application, `let`, `forall` and `exists`. It leaves out overloading, indexed
-identifiers, `(_ f a)`, attributes, datatypes and string literals.
+identifiers, `(_ f a)`, `!` and `as`, `define-sort`, datatypes and string
+literals.
 
-**Names are scoped lexically here, as in SMT-LIB, and a CPC proof does not
-scope them that way.** A proof is a Eunoia file. In Eunoia, a variable is its
-name and its type, a `define` captures the variables of its arguments, a
-variable may be written `(@var "x" Int)`, and a proof has no `let`. Where the two
-differ, this file gives SMT-LIB's reading. `docs/spec.md` lists the cases,
-measured against ethos. Its expression part is a start on the SMT-LIB
-definition.
+Names are scoped lexically, as SMT-LIB says. A CPC proof does not scope them that
+way, and `Noesis.Eunoia` and `Noesis.Cpc` give its meaning.
 -/
 
-namespace Noesis
+namespace Noesis.SmtLib
 
 /-! ## Atoms -/
 
@@ -65,7 +61,7 @@ def numeralValue (a : String) : Option Nat :=
 /-! ## What the caller supplies -/
 
 /--
-What the signature and its model supply. The definitions below decide only which
+What the logic and its model supply. The definitions below decide only which
 value each name in the text stands for. What the operators mean belongs to the
 model.
 -/
@@ -87,7 +83,7 @@ structure Model where
   /-- The value of a numeral. -/
   numeral : Nat → Option Val
   /--
-  The signature's operators, given the values of all their arguments at once.
+  The theory's operators, given the values of all their arguments at once.
   `(or a b c)` is one application of `or` to three values, as SMT-LIB writes it.
   How a calculus nests it, such as `(or a (or b (or c false)))`, is a fact the
   calculus proves about its operator. It is not part of this definition.
@@ -126,7 +122,7 @@ abbrev Model.true : M.Val := M.bool True
 
 /-! ## Expressions -/
 
-/-- The value of an atom: a numeral, a name in scope, or a constant of the signature. -/
+/-- The value of an atom: a numeral, a name in scope, or a constant of the logic. -/
 def denoteAtom (ρ : Env M) (a : String) : Option M.Val :=
   match numeralValue a with
   | some n => M.numeral n
@@ -140,7 +136,7 @@ def denoteAtom (ρ : Env M) (a : String) : Option M.Val :=
 
 /--
 Apply the name `f` to argument values. A name in scope hides an operator of the
-signature that has the same name.
+logic that has the same name.
 -/
 def applyName (ρ : Env M) (f : String) (args : List M.Val) : Option M.Val := do
   let x ← symbolName f
@@ -206,9 +202,9 @@ def denoteBindings : Env M → List Sexp → Option (List (String × M.Val))
 
 end
 
-/-! ## Proof files -/
+/-! ## Problem files -/
 
-/-- The names of a `define`'s parameters. Their sorts are not used. -/
+/-- The names of a `define-fun`'s parameters. Their sorts are not used. -/
 def paramNames : List Sexp → Option (List String)
   | [] => some []
   | .expr [.atom y, _] :: rest => do
@@ -217,64 +213,96 @@ def paramNames : List Sexp → Option (List String)
     some (name :: names)
   | _ => none
 
-/-- What a proof file says under one interpretation of its declared constants. -/
-structure Reading where
-  /-- Every declared constant has a value of its declared sort. -/
-  sorted : Prop
-  /-- The value of each assumption, in order. -/
-  assumptions : List M.Val
+/-- The sorts of a list of sort expressions. -/
+def sorts : List Sexp → Option (List M.Ty)
+  | [] => some []
+  | s :: rest => do
+    let ty ← M.sort s
+    let tys ← sorts rest
+    some (ty :: tys)
 
 /--
-The meaning of a proof file. `I` gives each declared constant its value.
-
-- `(declare-const x S)` brings `x` into scope, standing for `I x`.
-- `(define f ((y S) ...) body)` brings `f` into scope, standing for a function
-  of its arguments. The function reads `body` in the scope where the `define` is
-  written, with the parameters bound. Eunoia agrees about the body's free
-  symbols. It does not agree about variables: a Eunoia `define` lets a binder
-  in `body` capture a variable of an argument, and this one does not.
-- `(assume @p F)` contributes the value of `F`.
-- `step`, `assume-push` and `step-pop` are skipped.
-
-A name is declared or defined at most once. Overloading belongs to a later
-fragment.
+`f`, a value, is a function from arguments of sorts `args` to a value of sort
+`result`.
 -/
-def fileMeaning (I : String → M.Val) : Env M → List Sexp → Option (Reading M)
-  | _, [] => some ⟨True, []⟩
+def hasFunctionSort (f : M.Val) (args : List M.Ty) (result : M.Ty) : Prop :=
+  ∀ vs : List M.Val, vs.length = args.length → (∀ p ∈ args.zip vs, M.inSort p.1 p.2) →
+    ∃ v, M.apply f vs = some v ∧ M.inSort result v
+
+/-- What a problem file says under one interpretation of its declared symbols. -/
+structure Reading where
+  /-- Every declared symbol has a value of its declared sort. -/
+  sorted : Prop
+  /-- The value of each assertion, in order. -/
+  assertions : List M.Val
+
+/-- Commands that do not bear on what the problem asks. -/
+def skippedCommands : List String := ["set-logic", "set-info", "set-option"]
+
+/--
+The meaning of a problem file. `I` gives each declared symbol its value.
+
+- `(declare-const x S)` and `(declare-fun x () S)` bring `x` into scope,
+  standing for `I x`, a value of sort `S`.
+- `(declare-fun f (S1 ... Sn) S)` brings `f` into scope, standing for `I f`, a
+  function from those sorts to `S`.
+- `(define-fun f ((y S) ...) S body)` brings `f` into scope, standing for a
+  function of its arguments. The function reads `body` in the scope where the
+  `define-fun` is written, with the parameters bound. Its sorts are not checked
+  here: that is the parser's job.
+- `(assert F)` contributes the value of `F`.
+- `(check-sat)` ends the problem.
+- `set-logic`, `set-info` and `set-option` are skipped.
+
+A file with no `check-sat` has no meaning. A name is declared or defined at most
+once.
+-/
+def problemMeaning (I : String → M.Val) : Env M → List Sexp → Option (Reading M)
+  | _, [] => none
+  | _, .expr [.atom "check-sat"] :: _ => some ⟨True, []⟩
   | ρ, .expr [.atom "declare-const", .atom x, s] :: rest => do
     let name ← symbolName x
     if (ρ name).isSome then none else
     let ty ← M.sort s
-    let r ← fileMeaning I (ρ.bind name (.val (I name))) rest
+    let r ← problemMeaning I (ρ.bind name (.val (I name))) rest
     some { r with sorted := M.inSort ty (I name) ∧ r.sorted }
-  | ρ, .expr [.atom "define", .atom f, .expr params, body] :: rest => do
+  | ρ, .expr [.atom "declare-fun", .atom x, .expr args, s] :: rest => do
+    let name ← symbolName x
+    if (ρ name).isSome then none else
+    let tys ← sorts M args
+    let ty ← M.sort s
+    let r ← problemMeaning I (ρ.bind name (.val (I name))) rest
+    let ok := if tys = [] then M.inSort ty (I name) else hasFunctionSort M (I name) tys ty
+    some { r with sorted := ok ∧ r.sorted }
+  | ρ, .expr [.atom "define-fun", .atom f, .expr params, _, body] :: rest => do
     let name ← symbolName f
     if (ρ name).isSome then none else
     let names ← paramNames params
     let g := fun args =>
       if args.length = names.length then denote M (ρ.bindAll (names.zip args)) body else none
-    fileMeaning I (ρ.bind name (.fn names.length g)) rest
-  | ρ, .expr [.atom "assume", .atom _, F] :: rest => do
+    problemMeaning I (ρ.bind name (.fn names.length g)) rest
+  | ρ, .expr [.atom "assert", F] :: rest => do
     let v ← denote M ρ F
-    let r ← fileMeaning I ρ rest
-    some { r with assumptions := v :: r.assumptions }
+    let r ← problemMeaning I ρ rest
+    some { r with assertions := v :: r.assertions }
   | ρ, .expr (.atom c :: _) :: rest =>
-    if c ∈ ["step", "assume-push", "step-pop"] then fileMeaning I ρ rest else none
+    if c ∈ skippedCommands then problemMeaning I ρ rest else none
   | _, _ => none
 
 /--
-Some interpretation, with every constant of its declared sort, makes every
-assumption true.
+Some interpretation, with every declared symbol of its declared sort, makes
+every assertion true.
 -/
-def Satisfiable (file : List Sexp) : Prop :=
-  ∃ I r, fileMeaning M I .empty file = some r ∧ r.sorted ∧ ∀ v ∈ r.assumptions, v = M.true
+def Satisfiable (problem : List Sexp) : Prop :=
+  ∃ I r, problemMeaning M I .empty problem = some r ∧ r.sorted ∧
+    ∀ v ∈ r.assertions, v = M.true
 
 /--
-What a checker's `correct` on a proof should mean, with no parser in the
-statement: the file has a meaning, and its assumptions cannot all hold. The first
-conjunct stops a file that means nothing from counting as refuted.
+What a checker's `correct`, given this problem, should mean: the file has a
+meaning, and its assertions cannot all hold. The first conjunct stops a file
+that means nothing from counting as unsatisfiable.
 -/
-def Refuted (file : List Sexp) : Prop :=
-  (∀ I, (fileMeaning M I .empty file).isSome) ∧ ¬ Satisfiable M file
+def Unsatisfiable (problem : List Sexp) : Prop :=
+  (∀ I, (problemMeaning M I .empty problem).isSome) ∧ ¬ Satisfiable M problem
 
-end Noesis
+end Noesis.SmtLib
