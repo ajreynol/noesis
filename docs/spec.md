@@ -337,6 +337,14 @@ The probes compare the lexical grammar and Eunoia terms with Ethos and compare
 typed assertion trees with a pinned cvc5 parser.
 [Test probes](README.md)
 
+Run `lake build Noesis` and `lake env lean probes/trust/Measure.lean` from the
+repository root to measure the specification, reader and model-interface
+dependencies. The probe counts unique lines covered by Lean's source ranges for
+reachable Noesis declarations. It visits declaration types and definition
+bodies, then audits the selected theorems' proof bodies for axioms. The line
+counts measure the local code to review. Language fidelity, the concrete
+checker model, UTF-8 decoding and the Lean kernel also matter to the guarantee.
+
 ## How far the code is from this
 
 As of 2026-12-12, `lake build` checks the Noesis library. The standalone
