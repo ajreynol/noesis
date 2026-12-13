@@ -128,7 +128,7 @@ invisible while CPC was the only test, and none of them the kind of bug anybody
 predicted.
 
 So goal 1 is not answered until a calculus nobody designed this framework around
-has been through it. That is [`tools/apodeixis`](../../apodeixis/README.md), and
+has been through it. That is [Apodeixis](https://github.com/ajreynol/eudaimonia/blob/942210e8005b4393ddc5e81fc708819257be450b/tools/apodeixis/README.md), and
 the three questions above are what it is being watched for — not whether it
 succeeds, which is not the interesting outcome either way.
 

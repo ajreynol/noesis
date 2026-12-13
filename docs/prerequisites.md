@@ -79,7 +79,7 @@ the line is drawn hardcodes CPC's answer.
 
 The argument and the three answers this repository already holds are in
 [question-7.md](question-7.md). The part that is not yet done is the second
-calculus, which is [`tools/apodeixis`](../../apodeixis/README.md), and until it
+calculus, which is [Apodeixis](https://github.com/ajreynol/eudaimonia/blob/942210e8005b4393ddc5e81fc708819257be450b/tools/apodeixis/README.md), and until it
 has run, anything said about the line is a description of CPC.
 
 ## Row 3 — an account of `.eos` that is not a compiler

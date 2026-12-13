@@ -36,7 +36,7 @@ the readers to a verified checker. [cvc5 parser model](spec.md#cvc5-parser-model
 | [`../probes/kairos/Assumptions.lean`](../probes/kairos/Assumptions.lean) | translates Noesis's standalone assumptions, compares them with Logos's, and runs both Kairos checks on the translated terms |
 | [`../Main.lean`](../Main.lean) | the `noesis` command: `tokens` prints a file's tokens, `signature` what the definition makes of each command of a signature, `proof` the term of each assumption of a proof, `problem` the term of each assertion, and `cvc5` the typed trees or explicit CPC lowering |
 
-`lake build` in `tools/noesis` checks the Lean, on logos's Lean (4.36.0), and
+`lake build` from the repository root checks the Lean, on logos's Lean (4.36.0).
 `lake build noesis` builds the command. The lexer, SMT-LIB reader and standalone
 CPC reader have agreement theorems for their fragments. The `noesis proof`
 command shows assumptions for diagnosis. The standalone Kairos integration checks

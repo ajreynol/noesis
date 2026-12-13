@@ -65,19 +65,20 @@ reference-file milestone.
 
 The [differential probe](../probes/cvc5/) queries cvc5's public Term API for
 kinds, sorts, and ordered children, and checks that the accepted cases also
-lower against the shipped CPC signature. From the Eudaimonia root:
+lower against the [flattened CPC signature](#safe-mode-baseline). From the
+Noesis repository root:
 
 ```sh
-(cd tools/noesis && lake build Noesis noesis)
-cmake -S tools/noesis/probes/cvc5 -B /tmp/noesis-cvc5-probe \
+lake build Noesis noesis
+cmake -S probes/cvc5 -B /tmp/noesis-cvc5-probe \
   -DCMAKE_PREFIX_PATH=/path/to/pinned/cvc5/install
 cmake --build /tmp/noesis-cvc5-probe
-python3 tools/noesis/probes/cvc5/compare.py tools/noesis/.lake/build/bin/noesis \
-  /tmp/noesis-cvc5-probe/cvc5-terms
+python3 probes/cvc5/compare.py .lake/build/bin/noesis \
+  /tmp/noesis-cvc5-probe/cvc5-terms /path/to/Cpc.eo
 ```
 
 `noesis cvc5 FILE` prints typed assertion trees. With
-`--signature new_checker/examples/cpc/Cpc.eo`, it prints the lowered
+`--signature /path/to/Cpc.eo`, it prints the lowered
 assertions. The differential check measures agreement on its cases. A
 refinement proof for the C++ implementation remains a separate milestone.
 
@@ -489,9 +490,12 @@ keep problems out.
 
 ### Safe-mode baseline
 
-The 2026-12-12 run used cvc5 `a307c0f79e`, Noesis `b878be1`, and Eudaimonia's
-[flattened CPC snapshot](../../../new_checker/examples/cpc/README.md). It used
-the `regress0` and `regress1` cases marked with a single `EXPECT: unsat`, with
+The 2026-12-12 run used cvc5 `a307c0f79e` and Noesis at Eudaimonia commit
+[`b878be1`](https://github.com/ajreynol/eudaimonia/commit/b878be1e830294a8749fad4ed99d1f9a96e87de8).
+The [flattened CPC snapshot](https://github.com/ajreynol/eudaimonia/blob/b878be1e830294a8749fad4ed99d1f9a96e87de8/new_checker/examples/cpc/README.md)
+provides [`Cpc.eo`](https://github.com/ajreynol/eudaimonia/blob/b878be1e830294a8749fad4ed99d1f9a96e87de8/new_checker/examples/cpc/Cpc.eo).
+The run used the `regress0` and `regress1` cases marked with a single
+`EXPECT: unsat`, with
 no regression-specific command-line arguments, one `check-sat`, and no
 incremental or `get-` commands. Each CPC proof was taken from inside cvc5's
 parentheses after the `unsat` response.
@@ -563,16 +567,16 @@ They cover a quoted Boolean constant, contradictory integer bounds, and a
 quantified predicate contradicted at zero. The third proof shares an `@var`
 through `define`.
 
-Build Noesis with `lake build` in `tools/noesis`. Follow Kairos's instructions
-to build its verification project, which supplies `KairosVerification.Soundness`.
-From the Eudaimonia root, put Noesis and the verification project on
+Build Noesis with `lake build` from the repository root. Follow Kairos's
+instructions to build its verification project, which supplies
+`KairosVerification.Soundness`. From the Noesis root, put both projects on
 `LEAN_PATH` and pass standalone CPC proof files extracted from cvc5's output.
 
 ```sh
-noesis_lib="$PWD/tools/noesis/.lake/build/lib/lean"
+noesis_lib="$PWD/.lake/build/lib/lean"
 kairos_libs=$(cd /path/to/kairos/verification && lake env printenv LEAN_PATH)
 LEAN_PATH="$noesis_lib:$kairos_libs" lean +leanprover/lean4:v4.36.0 --run \
-  tools/noesis/probes/kairos/Standalone.lean new_checker/examples/cpc/Cpc.eo proof.cpc
+  probes/kairos/Standalone.lean /path/to/Cpc.eo proof.cpc
 ```
 
 ## What comes next

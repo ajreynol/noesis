@@ -69,10 +69,11 @@ def run(command, path):
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.exit("usage: compare.py NOESIS CVC5_TERMS")
-    noesis, cvc5 = sys.argv[1:]
-    signature = pathlib.Path(__file__).resolve().parents[4] / "new_checker/examples/cpc/Cpc.eo"
+    if len(sys.argv) != 4:
+        sys.exit("usage: compare.py NOESIS CVC5_TERMS SIGNATURE")
+    noesis, cvc5, signature = sys.argv[1:]
+    if not pathlib.Path(signature).is_file():
+        sys.exit(f"signature file not found: {signature}")
     version = subprocess.check_output([cvc5, "--version"], text=True).strip()
     if "a307c0f79e" not in version:
         sys.exit(f"expected cvc5 a307c0f79e, got {version}")
@@ -110,7 +111,7 @@ def main():
                 print(f"Noesis ({lean.returncode})\n{lean.stdout}{lean.stderr}")
                 continue
             if expected:
-                lowered = run([noesis, "cvc5", "--signature", str(signature)], path)
+                lowered = run([noesis, "cvc5", "--signature", signature], path)
                 if lowered.returncode != 0:
                     mismatches += 1
                     print(f"CPC lowering rejected a parsed case\n{text}\n{lowered.stderr}")

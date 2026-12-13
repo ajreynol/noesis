@@ -8,9 +8,9 @@ their meaning. The proof reader uses the Eunoia declarations in `Cpc.eo`.
 The library is intended for checkers such as Kairos and Logos.
 [Specification](docs/spec.md)
 
-A **child project** of the Eudaimonia build framework, started on 2026-09-01 and
-given this charter in place of its first one, which was a verified Eunoia
-compiler.
+A **child project** of the [Eudaimonia build framework](https://github.com/ajreynol/eudaimonia),
+started on 2026-09-01 and given this charter in place of its first one, which
+was a verified Eunoia compiler.
 
 ## The question
 
@@ -163,13 +163,8 @@ Kairos, subject to its maintainer's agreement.
 agreement theorems. The standalone Kairos theorem reaches the original
 CPC text on the first fragment.
 
-**Eudaimonia is its home** because every checker eudaimonia generates carries an
-unverified parser, so the parent gains from the result directly.
-
-**It ends in one of three ways, and a person picks.** It graduates to its own
-repository, which is expected once another project depends on it. It is folded into
-the project that uses it, if there is only ever one. Or it is retired here with a
-note saying what was learned.
+Noesis began in Eudaimonia because every checker it generates carries an
+unverified parser. Noesis now lives in its own repository.
 
 ## The name
 
