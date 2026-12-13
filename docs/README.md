@@ -16,6 +16,7 @@ The specification describes the [target scope](spec.md#scope),
 | [`../Noesis/Cvc5Lowering.lean`](../Noesis/Cvc5Lowering.lean) | CPC lowering and the theorem relating each lowered assertion's value to its typed tree |
 | [`../Noesis/Cvc5Agrees.lean`](../Noesis/Cvc5Agrees.lean) | agreement of supported expressions with the SMT-LIB definition, including parallel `let` |
 | [`../Noesis/Eunoia.lean`](../Noesis/Eunoia.lean) | the Eunoia definition: the term an expression of a signature or a proof stands for, with the typing and evaluation that choose an overload and infer a nil terminator with parameters |
+| [`../Noesis/Eunoia/Ethos.lean`](../Noesis/Eunoia/Ethos.lean) | the native operator reductions supplied to the Eunoia definition for the CPC reader |
 | [`../Noesis/Cpc.lean`](../Noesis/Cpc.lean) | the CPC model, the all-or-nothing `readProofText` reader, and the theorem relating `RefutedText` to refutation of the declarations and assumptions it returns |
 | [`../Noesis/Problem.lean`](../Noesis/Problem.lean) | the problem reader: SMT-LIB text into terms of a signature, substituting a `let` unless that would capture, with the `Link` between an SMT-LIB model and a model of the signature that its theorem assumes |
 | [`../Noesis/ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | reader agreement and the theorem carrying refutation of a subset of the assertions to the problem |

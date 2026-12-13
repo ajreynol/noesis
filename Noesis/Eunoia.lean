@@ -49,13 +49,14 @@ whose parameters are implicit, or are written as arguments when it has no
 attribute but `:binder`, `declare-consts`, `define` whose parameters carry no
 attribute, and `program` whose parameters carry none. Its attributes are
 `:right-assoc-nil`, `:left-assoc-nil`, `:right-assoc`, `:left-assoc`,
-`:chainable`, `:pairwise`, `:arg-list` and `:binder`. Of Eunoia's evaluation it
-has `eo::var`, because CPC's `@var` is a `define` over it, the operators that
-CPC's types and nil terminators use, and programs that do not call themselves.
+`:chainable`, `:pairwise`, `:arg-list` and `:binder`. Signatures supply their
+programs through `program` declarations. The initial scope supplies the native
+operators, including their arities and reduction rules. `eo::var` is a term
+form for constructing a variable.
 
 It leaves out `:list` parameters, `:let-binder`, decimals and hexadecimals in a
-signature, numerals with a leading zero, `as` and `!`, and the other `eo::`
-operators. A declaration it cannot read makes its name *outside*: an expression
+signature, numerals with a leading zero, `as` and `!`, and recursive programs.
+A declaration it cannot read makes its name *outside*: an expression
 that uses the name has no meaning here, and a parser may refuse it. Where typing
 or evaluation needs what this fragment leaves out, it gives no term, rather than
 another one.
@@ -149,6 +150,18 @@ structure Program where
   -/
   cases : List (Option (List Term × Term))
 
+/-- The outcome of applying a native operator to its evaluated arguments. -/
+inductive NativeReduction where
+  | reduced (term : Term)
+  | stuck
+  | unsupported
+
+/-- A primitive computation supplied by the initial scope. `ready` tests if a term is
+    ground and contains no stuck computation. -/
+structure NativeOperator where
+  arity : Nat
+  reduce : (Term → Bool) → List Term → NativeReduction
+
 /-- What every name in scope stands for. -/
 structure Scope where
   find : String → Option Entry
@@ -166,6 +179,8 @@ structure Scope where
   literalTypes : String → Option Term
   /-- The programs, by name. -/
   programs : String → Option Program
+  /-- Native operators, by the constant names that occur in elaborated terms. -/
+  nativeOperator : String → Option NativeOperator := fun _ => none
   /--
   How many programs are declared. A program in this fragment calls only
   programs declared before it, so evaluation needs one step more than this.
@@ -200,17 +215,13 @@ def Scope.declared (Γ : Scope) (x : String) : Bool := (Γ.find x).isSome
 def arrow (a b : Term) : Term := .app (.app (.const "->") a) b
 
 /--
-The builtins: `Type`, Booleans, `eo::List`, `eo::var`, `->`, and the `eo::`
-operators that this fragment evaluates. `Type`, Booleans and `eo::List` have
-ethos's types. `->` has none: an arrow is typed by its own rule. `eo::add` and
-`eo::mul` take any number of arguments, nested to the left, as ethos nests them.
+The initial scope for Eunoia's term forms and basic types. The caller can
+extend this with native operators before elaborating a signature.
 -/
-def Scope.builtin : Scope where
+def Scope.initial : Scope where
   find
-    | "Type" | "Bool" | "true" | "false" | "eo::List" | "eo::List::nil" | "eo::var"
-    | "eo::requires" | "eo::to_bin" | "eo::not" | "eo::len" | "eo::neg" | "eo::gt" =>
+    | "Type" | "Bool" | "true" | "false" | "eo::List" | "eo::List::nil" | "eo::var" =>
       some (.const none)
-    | "eo::add" | "eo::mul" => some (.const (some .leftAssoc))
     | "eo::List::cons" => some (.const (some (.rightAssocNil (.const "eo::List::nil"))))
     | "->" => some (.const (some .rightAssoc))
     | _ => none
@@ -356,18 +367,11 @@ def readAtom (Γ : Scope) (a : String) : Option Term :=
 
 /-! ## Evaluation
 
-Ethos evaluates a term as it builds it: an `eo::` operator applied to values,
-and a program applied to arguments that match one of its cases, are replaced by
-what they give. What cannot be evaluated stays, and is *stuck*. A type is
-evaluated too, once its parameters are known, and a term whose type is stuck has
-none. This section follows ethos's `TypeChecker::evaluate`.
-
-Of the `eo::` operators, this fragment has `eo::requires`, `eo::to_bin`,
-`eo::not`, `eo::len`, `eo::neg`, `eo::add`, `eo::mul` and `eo::gt`, which is
-what CPC's types and nil terminators mostly use, and `eo::define` in a
-signature. Where ethos would evaluate something this
-definition does not, such as `eo::len` of a string, it gives nothing, rather
-than a different answer.
+Evaluation uses the reduction rules in the scope for native operators and
+matches the cases from the signature for programs. A stuck application remains
+a term. If a computation is outside the supported fragment, evaluation fails.
+A type is evaluated too, once its parameters are known. This section follows
+ethos's `TypeChecker::evaluate`.
 -/
 
 /-- Whether `t` mentions no parameter. -/
@@ -404,14 +408,9 @@ file cannot write this term.
 -/
 def quoteType (i : Nat) (ty : Term) : Term := .app (.app (.const "eo::quote") (.param i)) ty
 
-/-- The `eo::` operators this fragment evaluates, each with how many arguments it takes. -/
-def evalOps : List (String × Nat) :=
-  [("eo::requires", 3), ("eo::to_bin", 2), ("eo::not", 1), ("eo::len", 1), ("eo::neg", 1),
-   ("eo::add", 2), ("eo::mul", 2), ("eo::gt", 2)]
-
 /-- Whether evaluation can replace an application of the constant `c`: an operator or a program. -/
 def Scope.evaluates (Γ : Scope) (c : String) : Bool :=
-  (evalOps.lookup c).isSome || (Γ.programs c).isSome
+  (Γ.nativeOperator c).isSome || (Γ.programs c).isSome
 
 /--
 Whether `t` mentions an operator or a program. Ethos calls such a term
@@ -422,76 +421,6 @@ def Scope.evaluable (Γ : Scope) : Term → Bool
   | .var _ ty => Γ.evaluable ty
   | .app f a => Γ.evaluable f || Γ.evaluable a
   | _ => false
-
-/-- The value of bits, the most significant first. -/
-def bitsValue (bits : List Bool) : Nat := bits.foldl (fun n b => 2 * n + if b then 1 else 0) 0
-
-/-- `n` modulo `2 ^ w` as `w` bits, the most significant first, as ethos makes a bit-vector. -/
-def toBits (w : Nat) (n : Int) : List Bool :=
-  let m := (n % ((2 ^ w : Nat) : Int)).toNat
-  (List.range w).reverse.map m.testBit
-
-/-- A value, to ethos's evaluation: a literal, or `true` or `false`. -/
-def isValue : Term → Bool
-  | .numeral _ | .rational _ _ | .binary _ | .string _ => true
-  | .const c => c = "true" || c = "false"
-  | _ => false
-
-/-- The Boolean `b`. -/
-def boolTerm (b : Bool) : Term := .const (if b then "true" else "false")
-
-/-- `x` and `y` combined bit-wise by `op`, if they have the same width. -/
-def sameWidth (x y : List Bool) (op : Nat → Nat → Int) : Option Term :=
-  if x.length = y.length then some (.binary (toBits x.length (op (bitsValue x) (bitsValue y))))
-  else none
-
-/--
-What the operator `op` gives the values `args`, as ethos's `Literal::evaluate`
-computes it. Nothing means the application is stuck.
--/
-def valueOp : String → List Term → Option Term
-  | "eo::not", [.const c] =>
-    if c = "true" then some (boolTerm false) else if c = "false" then some (boolTerm true) else none
-  | "eo::not", [.binary bs] => some (.binary (bs.map (!·)))
-  | "eo::neg", [.numeral n] => some (.numeral (-n))
-  | "eo::neg", [.rational n d] => some (.rational (-n) d)
-  | "eo::neg", [.binary bs] => some (.binary (toBits bs.length (-(bitsValue bs : Int))))
-  | "eo::add", [.numeral a, .numeral b] => some (.numeral (a + b))
-  | "eo::add", [.rational a b, .rational c d] => mkRational (a * d + c * b) (b * d)
-  | "eo::add", [.binary x, .binary y] => sameWidth x y fun a b => a + b
-  | "eo::mul", [.numeral a, .numeral b] => some (.numeral (a * b))
-  | "eo::mul", [.rational a b, .rational c d] => mkRational (a * c) (b * d)
-  | "eo::mul", [.binary x, .binary y] => sameWidth x y fun a b => a * b
-  | "eo::len", [.binary bs] => some (.numeral bs.length)
-  | "eo::gt", [.numeral a, .numeral b] => some (boolTerm (decide (a > b)))
-  | "eo::gt", [.rational a b, .rational c d] => some (boolTerm (decide (a * d > c * b)))
-  | "eo::gt", [.binary x, .binary y] =>
-    if x.length = y.length then some (boolTerm (decide (bitsValue x > bitsValue y))) else none
-  | "eo::to_bin", [.numeral w, .numeral n] =>
-    if 0 ≤ w ∧ w < 2 ^ 32 then some (.binary (toBits w.toNat n)) else none
-  | "eo::to_bin", [.numeral w, .binary bs] =>
-    if 0 ≤ w ∧ w < 2 ^ 32 then some (.binary (toBits w.toNat (bitsValue bs))) else none
-  | _, _ => none
-
-/--
-The operator `op` applied to evaluated arguments `args`, of the number it takes:
-what it gives, or the application itself if it is stuck. `(eo::requires t s r)`
-gives `r` if `t` and `s` are the same term, ground and not stuck. The others
-need values. `eo::len` of a string is outside this fragment, since its length
-depends on how ethos reads escapes.
--/
-def Scope.evalOp (Γ : Scope) (op : String) (args : List Term) : Option Term :=
-  let stuck := applyAll (.const op) args
-  if op = "eo::requires" then
-    match args with
-    | [t, s, r] =>
-      if t.isGround && !Γ.evaluable t && s.isGround && !Γ.evaluable s && t == s then some r
-      else some stuck
-    | _ => some stuck
-  else if !(args.all isValue) then some stuck
-  else match op, args with
-    | "eo::len", [.string _] => none
-    | _, _ => some ((valueOp op args).getD stuck)
 
 /-- Matching, as ethos does: bindings of `p`'s parameters that make it `t`, extending `σ`. -/
 def matchTerm (σ : List (Nat × Term)) (p t : Term) : Option (List (Nat × Term)) :=
@@ -539,10 +468,17 @@ def Scope.evalWith (Γ : Scope) (run : Term → Option Term) : Term → Option T
     let t := mkApp f' a'
     match t.spine with
     | (.const c, args) =>
-      match evalOps.lookup c, Γ.programs c with
-      | some k, _ => if args.length = k then Γ.evalOp c args else some t
+      let ready := fun a => a.isGround && !Γ.evaluable a
+      match Γ.nativeOperator c, Γ.programs c with
+      | some op, _ =>
+        if args.length = op.arity then
+          match op.reduce ready args with
+          | .reduced result => some result
+          | .stuck => some t
+          | .unsupported => none
+        else some t
       | none, some p =>
-        if args.length = p.arity ∧ args.all (fun a => a.isGround && !Γ.evaluable a) then
+        if args.length = p.arity ∧ args.all ready then
           match ← firstCase args p.cases with
           | some (body, σ) => run (body.subst σ)
           | none => some t

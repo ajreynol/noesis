@@ -248,17 +248,21 @@ value of its declared sort, makes every assertion true.
   `evaluateNil`. On 2026-12-12 the maintainer chose that noesis define this
   typing itself rather than take it from the caller.
 - **Typing and evaluation follow ethos's `TypeChecker`.** `(f a)` has a type if
-  `f`'s type is `(-> D R)` and `D` matches `a`'s type; the type is `R` with what
-  matching bound, evaluated. Every subterm needs a type, and none may be ground
-  and stuck. Evaluation runs a program's first matching case on ground
-  arguments, and the `eo::` operators on values. The fragment has the operators
-  CPC's types and nil terminators use most (`eo::requires`, `eo::to_bin`,
-  `eo::not`, `eo::len`, `eo::neg`, `eo::add`, `eo::mul`, `eo::gt`), `eo::define`
-  in a signature, and programs that call only programs declared before them. A
-  parameter written as an argument is an argument of the constant's type, quoted
-  if the type mentions it, as in CPC's `(extract 1 0 v)`. Where typing or
-  evaluation needs more, the definition gives no term: it never gives a
-  different one.
+  `f`'s type is `(-> D R)` and `D` matches `a`'s type. The type is `R` with the
+  matching parameters substituted, then evaluated. Every subterm needs a type,
+  and none may be ground and stuck. A parameter written as an argument is an
+  argument of the constant's type, quoted if the type mentions it, as in CPC's
+  `(extract 1 0 v)`.
+- **Evaluation is parameterized by the scope.** `elabSignature` reads declarations
+  into the supplied initial scope, and `readTerm` uses the resulting scope.
+  Ordinary `program` declarations contribute their ordered cases. Evaluation
+  runs the first matching case on ground, unstuck arguments. The fragment
+  supports calls to programs declared earlier. Native operators contribute an
+  arity and a reduction function from the initial scope. The CPC reader uses
+  [`Eunoia/Ethos.lean`](../Noesis/Eunoia/Ethos.lean) for the reductions of
+  `eo::requires`, `eo::to_bin`, `eo::not`, `eo::len`, `eo::neg`, `eo::add`,
+  `eo::mul` and `eo::gt`. Correspondence with Ethos for this instance depends
+  on those supplied reductions.
 - **Elsewhere a declared type does not matter to the term.** CPC's `<` is
   declared with a type, and `(< a b c)` is `(and (< a b) (and (< b c) true))`
   whatever its arguments' types. Whether a proof's terms are well typed is not
@@ -339,11 +343,12 @@ typed assertion trees with a pinned cvc5 parser.
 
 Run `lake build Noesis` and `lake env lean probes/trust/Measure.lean` from the
 repository root to measure the specification, reader and model-interface
-dependencies. The probe counts unique lines covered by Lean's source ranges for
-reachable Noesis declarations. It visits declaration types and definition
-bodies, then audits the selected theorems' proof bodies for axioms. The line
-counts measure the local code to review. Language fidelity, the concrete
-checker model, UTF-8 decoding and the Lean kernel also matter to the guarantee.
+dependencies, including the concrete Ethos scope. The probe counts unique lines
+covered by Lean's source ranges for reachable Noesis declarations. It visits
+declaration types and definition bodies, then audits the selected theorems'
+proof bodies for axioms. The line counts measure the local code to review.
+Language fidelity, the concrete checker model, UTF-8 decoding and the Lean
+kernel also matter to the guarantee.
 
 ## How far the code is from this
 

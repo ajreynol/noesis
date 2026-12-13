@@ -1,4 +1,5 @@
 import Noesis.Cpc
+import Noesis.Eunoia.Ethos
 import Kairos.Checker.Api
 import Kairos.Translate.Check
 import Cpc.Api

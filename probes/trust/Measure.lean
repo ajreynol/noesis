@@ -77,6 +77,8 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let smt := #[``SmtLib.Unsatisfiable]
   let signature := #[``Eunoia.elabSignature]
   let cpc := #[``Cpc.RefutedText]
+  let specification := grammar ++ smt ++ signature ++ cpc
+  let ethos := #[``Eunoia.Scope.builtin]
   IO.println "Specifications (overlapping source footprints)"
   report "Lexical grammar" grammar
   report "SMT-LIB unsatisfiability" smt
@@ -84,7 +86,9 @@ run_cmd Lean.Elab.Command.liftCoreM do
   report "Eunoia term elaboration" #[``Eunoia.readTerm]
   report "Eunoia signature elaboration" signature
   report "CPC refutation over an elaborated signature" cpc
-  report "Combined specification" (grammar ++ smt ++ signature ++ cpc)
+  report "Combined generic specification" specification
+  report "Ethos initial scope" ethos
+  report "Combined specification with Ethos" (specification ++ ethos)
 
   IO.println "\nReader and model dependencies (overlapping source footprints)"
   report "Executable lexer and bracket matcher" #[``Lexer.readChars]

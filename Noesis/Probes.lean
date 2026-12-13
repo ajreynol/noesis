@@ -1,4 +1,4 @@
-import Noesis.Eunoia
+import Noesis.Eunoia.Ethos
 import Noesis.Problem
 
 /-!
@@ -24,6 +24,20 @@ open Noesis.Eunoia
 
 abbrev a : String → Sexp := .atom
 abbrev e : List Sexp → Sexp := .expr
+
+/-- A signature program can call a native operator supplied by its initial scope. -/
+theorem program_with_native_operator :
+    (do
+      let op : NativeOperator := ⟨1, fun _ args => match args with
+        | [.const "true"] => .reduced (.const "false")
+        | _ => .stuck⟩
+      let base := { Scope.initial.declare "eo::flip" (.const none) none with
+        nativeOperator := fun name => if name = "eo::flip" then some op else none }
+      let scope ← elabSignature base
+        [e [a "program", a "flip", e [e [a "x", a "Bool"]], a ":signature",
+          e [a "Bool"], a "Bool", e [e [e [a "flip", a "x"], e [a "eo::flip", a "x"]]]]]
+      readTerm scope (e [a "flip", a "true"])) = some (.const "false") := by
+  decide +kernel
 
 /--
 ```

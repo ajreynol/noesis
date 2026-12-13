@@ -1,4 +1,5 @@
 import Noesis.Cpc
+import Noesis.Eunoia.Ethos
 import KairosVerification.Soundness
 
 /-! The model correspondence for standalone CPC proof assumptions. -/
