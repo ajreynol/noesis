@@ -7,6 +7,7 @@ The specification describes the [target scope](spec.md#scope),
 
 | file | what it is |
 | --- | --- |
+| [`frontend.md`](frontend.md) | frontend types, parser entry points, and the proposed proof command interface |
 | [`spec.md`](spec.md) | the target: the three definitions, what is proved about each parser, the two theorems about a checker's `correct` they serve, and how far the code is from it |
 | [`upstream-requests.md`](upstream-requests.md) | requests and proposed interfaces for upstream tools |
 | [`../Noesis/Sexp.lean`](../Noesis/Sexp.lean) | s-expressions, in logos's shape |
