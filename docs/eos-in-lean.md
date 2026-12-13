@@ -2,10 +2,12 @@
 
 > **Parked on 2026-12-10.** This page was written for noesis's first charter, a
 > verified Eunoia compiler. "The charter" and the goal numbers below mean
-> [that charter](https://github.com/ajreynol/eudaimonia/blob/98872c1/tools/noesis/README.md),
+> [that charter][compiler-charter],
 > not the current one. [What would restart it](README.md#parked-the-compiler).
 
-Goal 4 of [the charter](../README.md) asks for enough of `.eos` defined in Lean
+[compiler-charter]: https://github.com/ajreynol/eudaimonia/blob/98872c1/tools/noesis/README.md#the-charter
+
+Goal 4 of [the charter][compiler-charter] asks for enough of `.eos` defined in Lean
 to say what a compiler is obliged to preserve, and says its most useful output
 is *the statements that turn out not to be writable yet*. This is the first
 pass at that, over one file: `tools/eoc/semantics/smt.eos` in the compiler's

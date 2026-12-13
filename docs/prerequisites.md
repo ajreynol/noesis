@@ -2,8 +2,10 @@
 
 > **Parked on 2026-12-10.** This page was written for noesis's first charter, a
 > verified Eunoia compiler. "The charter" and the goal numbers below mean
-> [that charter](https://github.com/ajreynol/eudaimonia/blob/98872c1/tools/noesis/README.md),
+> [that charter][compiler-charter],
 > not the current one. [What would restart it](README.md#parked-the-compiler).
+
+[compiler-charter]: https://github.com/ajreynol/eudaimonia/blob/98872c1/tools/noesis/README.md
 
 The three things [`P3`][p3] named as prerequisites for the noesis entry, what
 state each is in, and — the part that changed when a person set a concrete goal —
@@ -31,7 +33,7 @@ proceeds around all three.
 
 And the thing that is not a prerequisite but was the audit's reason for saying a
 charter could not yet be written: the undecided fork with `iogos`. That is
-answered in [the charter](../README.md) rather than here — the short form is that
+answered in [the charter][compiler-charter]. The short form is that
 the fork is about which artifact is *authoritative*, and this project refuses
 authority, so it does not turn on the answer.
 

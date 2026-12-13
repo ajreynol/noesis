@@ -11,16 +11,24 @@ problems and CPC proofs of cvc5's safe mode**. Each format has a different role.
 
 A definition is meant to be read by a person. A parser is a Lean function from
 a file's characters to a checker's terms, with a theorem that it agrees with the
-definition. [The charter](../README.md) gives the motivation and scope.
+definition.
 
-The first profile is a non-incremental script with one `check-sat`, run in
-cvc5's `--safe-mode=safe` with proof production. Use CPC output with
-`--dag-thresh=0` to avoid printer-introduced `let` in proof terms. Safe mode
-is a property of the cvc5 configuration. The readers implement language
-semantics for the fragment they support. The first profile defers
-`check-sat-assuming` and incremental commands even where cvc5 admits them in
-safe mode. Measure coverage against recorded cvc5 and signature revisions.
-[The safe-mode baseline](#safe-mode-baseline)
+## Scope
+
+- **SMT-LIB problems.** Target cvc5's `--safe-mode=safe` with proof production,
+  starting with non-incremental scripts with one `check-sat`.
+  [cvc5 safe mode](https://cvc5.github.io/docs/cvc5-1.4.2/options.html#lbl-option-safe-mode)
+- **CPC proofs.** Read the proof text and corresponding `Cpc.eo` signature for
+  that profile. Use `--dag-thresh=0` to avoid printer-introduced `let` in proof terms.
+  [cvc5 CPC output](https://cvc5.github.io/docs/cvc5-1.4.2/proofs/output_cpc.html)
+- **Eunoia signatures.** Support the declarations, attributes, macros, typing
+  and evaluation needed by the target CPC terms. This includes resolving
+  overloads and inferring typed nil terminators. Use the Eunoia manual and Ethos
+  as references for these constructs.
+
+Reader agreement applies to accepted texts from any producer. Record the cvc5
+revision, invocation and signature snapshot when measuring safe-mode coverage.
+[Safe-mode baseline](#safe-mode-baseline)
 
 ## cvc5 parser model
 
@@ -305,12 +313,29 @@ Three things are stated about each one:
    past such a command to show later terms.
 
 **The terms are the checker's.** The signature, the type of terms, and how a
-noesis term maps to the checker's are parameters, as they are in logos's shared
-parser. The map is trusted (see the charter's *What remains trusted*).
+Noesis term maps to the checker's are parameters, as they are in Logos's shared
+parser.
 
 **The functions are total.** Logos's term reader is `partial`, so nothing can be
 proved about it as it is written. A noesis parser recurses on structure, or on a
 measure.
+
+## Trust and checker integration
+
+The reader theorems rely on the language definitions, lexical grammar, UTF-8
+decoding and Lean. They relate parsed terms to the input text under an
+interpretation of the symbols. The checker supplies the interpretation of the
+SMT-LIB operators and the soundness of its proof rules.
+
+Lean checkers such as Kairos, Logos and Telos can use the library with their own
+terms and models. Each integration supplies a correspondence with Noesis's
+model. The standalone Kairos integration proves this correspondence for its
+supported fragment. [Standalone CPC reader](#standalone-cpc-reader)
+
+Independent implementations can use the definitions for differential testing.
+The probes compare the lexical grammar and Eunoia terms with Ethos and compare
+typed assertion trees with a pinned cvc5 parser.
+[Test probes](README.md)
 
 ## How far the code is from this
 
@@ -367,7 +392,7 @@ command lacks a meaning, so the definition gives the whole signature one, which
 
 These runs used cvc5's unrestricted configuration. They record behavior of the
 definitions and probes. The [safe-mode baseline](#safe-mode-baseline) measures
-coverage for the current charter.
+coverage for the target fragment.
 
 **The definitions and Ethos agreed on every term both could print.**
 [`probes/terms/`](../probes/terms/) reads each assumption through `noesis proof`
