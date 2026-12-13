@@ -5,3 +5,6 @@
 *.trace
 
 __pycache__/
+
+scratch/
+*.local.md

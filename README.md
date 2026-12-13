@@ -36,3 +36,16 @@ focus on what a problem or proof file actually says.
 
 - [Specification and supported fragments](docs/spec.md)
 - [Internal documentation and test probes](docs/README.md)
+
+## How this repository is maintained
+
+This repository is part of the **Eunoia ecosystem** and follows its shared
+repository policy, kept by [kanon](https://github.com/ajreynol/kanon) in
+[`docs/policy.md`](https://github.com/ajreynol/kanon/blob/main/docs/policy.md).
+
+AI agents draft code and documentation under human supervision. The human
+maintainer sets the direction, reviews proposed changes and decides what to
+publish. Line-by-line code review and independent reproduction of every
+measurement fall outside routine supervision.
+
+The `anoieu / policy` check uses policy contract 1.
