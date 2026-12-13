@@ -841,7 +841,7 @@ def readTerm (Γ : Scope) : Sexp → Option Term
     -- `(eo::define ((x t) …) body)`: each `t` read here, then `body` with the
     -- names standing for them. Like a `define`, it may capture.
     if Γ.inProof then none else
-    let bs ← defineBindings Γ bindings
+    let bs ← readNamedTerms Γ bindings
     readTerm (Γ.bindTerms bs) body
   | .expr (.atom "_" :: f :: rest) => do
     -- `(_ f a …)`: the plain application, with no sugar.
@@ -850,7 +850,7 @@ def readTerm (Γ : Scope) : Sexp → Option Term
     some (applyAll t ts)
   | .expr (.atom h :: first@(.expr vars) :: rest) => do
     let x ← symbolName h
-    match binderCons Γ x, binderVars Γ vars with
+    match binderCons Γ x, readNamedTerms Γ vars with
     | some cons, some vs => do
       -- `(forall ((x T) …) body)`: the variables are bound while the rest is read,
       -- and the list is built with `cons`.
@@ -879,24 +879,14 @@ def readTerms (Γ : Scope) : List Sexp → Option (List Term)
     let ts ← readTerms Γ ss
     some (t :: ts)
 
-/-- The bindings of an `eo::define`, `((x t) …)`: each name with its term, read in `Γ`. -/
-def defineBindings (Γ : Scope) : List Sexp → Option (List (String × Term))
+/-- The pairs `((x t) …)` in a binder or `eo::define`, with every term read in `Γ`. -/
+def readNamedTerms (Γ : Scope) : List Sexp → Option (List (String × Term))
   | [] => some []
   | .expr [.atom y, t] :: rest => do
     let name ← symbolName y
     let term ← readTerm Γ t
-    let bs ← defineBindings Γ rest
-    some ((name, term) :: bs)
-  | _ => none
-
-/-- A binder's variable list, `((x T) …)`: each name with its type, read in `Γ`. -/
-def binderVars (Γ : Scope) : List Sexp → Option (List (String × Term))
-  | [] => some []
-  | .expr [.atom y, ty] :: rest => do
-    let name ← symbolName y
-    let t ← readTerm Γ ty
-    let vs ← binderVars Γ rest
-    some ((name, t) :: vs)
+    let pairs ← readNamedTerms Γ rest
+    some ((name, term) :: pairs)
   | _ => none
 
 end
@@ -938,25 +928,6 @@ def readAttr (Γ : Scope) : List Sexp → Option (Option Attr)
   | [.atom ":pairwise", .atom c] => do some (some (.pairwise (← symbolName c)))
   | [.atom ":arg-list", .atom c] => do some (some (.argList (← symbolName c)))
   | [.atom ":binder", .atom c] => do some (some (.binder (← symbolName c)))
-  | _ => none
-
-/-- Whether every parameter of a `declare-parameterized-const` is `:implicit`. -/
-def allImplicit : List Sexp → Bool
-  | [] => true
-  | .expr [.atom _, _, .atom ":implicit"] :: rest => allImplicit rest
-  | _ => false
-
-/--
-`Γ` with the implicit parameters of a `declare-parameterized-const`,
-`((T Type :implicit) …)`, as `param i`, `param (i + 1)`, … Each parameter's type
-is read with the earlier ones in scope.
--/
-def implicitScope (Γ : Scope) (i : Nat) : List Sexp → Option Scope
-  | [] => some Γ
-  | .expr [.atom y, ty, .atom ":implicit"] :: rest => do
-    let name ← symbolName y
-    let _ ← readTerm Γ ty
-    implicitScope (Γ.bind name (.term (.param i))) (i + 1) rest
   | _ => none
 
 /-- How a parameter of a `declare-parameterized-const` is given. -/
@@ -1017,9 +988,9 @@ def declType (ty : Term) (ps : List (Term × Passing)) : Option Term := do
 
 /--
 How many parameters of a `declare-parameterized-const` are written as
-arguments, if each is plain, `:implicit` or `:opaque`. Ethos groups the written
-ones with the constant, `(extract 1 0 v)` being `(_ (extract 1 0) v)`, and the
-un-curried term is the same.
+arguments, if each is plain, `:implicit` or `:opaque`. The count is available
+even when a parameter type is outside the fragment. Ethos groups the written
+parameters with the constant, as in `(_ (extract 1 0) v)` for `(extract 1 0 v)`.
 -/
 def writtenParams : List Sexp → Option Nat
   | [] => some 0
@@ -1119,17 +1090,20 @@ def elabSignature (Γ : Scope) : List Sexp → Option Scope
     elabSignature (← Γ.declareConst name (constEntry Γ attrs) (readTerm Γ ty)) rest
   | .expr (.atom "declare-parameterized-const" :: .atom x :: .expr params :: ty :: attrs) :: rest => do
     let name ← symbolName x
-    let entry := if allImplicit params then
-        match implicitScope Γ 0 params with
-        | some Γp => constEntry Γp attrs
+    let parameters := readParams Γ 0 params
+    let entry := match writtenParams params with
+      | some 0 =>
+        match parameters with
+        | some (scope, _) => constEntry scope attrs
         | none => .outside
-      else
-        match writtenParams params, readAttr Γ attrs with
-        | some _, some none => .const none
-        | some 1, some (some (.binder c)) => .const (some (.binder c))
-        | _, _ => .outside
+      | some n =>
+        match readAttr Γ attrs with
+        | some none => .const none
+        | some (some (.binder c)) => if n = 1 then .const (some (.binder c)) else .outside
+        | _ => .outside
+      | none => .outside
     let type := do
-      let (Γp, ps) ← readParams Γ 0 params
+      let (Γp, ps) ← parameters
       declType (← readTerm Γp ty) ps
     elabSignature (← Γ.declareConst name entry type) rest
   | .expr [.atom "declare-consts", .atom cat, ty] :: rest =>
