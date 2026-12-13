@@ -92,13 +92,16 @@ on that capture. An SMT-LIB `let` preserves lexical scope.
    cvc5, and a proof that lowering preserves the value of supported assertions.
    Extending the typed model to quantified inputs remains open.
    [Parser model](docs/spec.md#cvc5-parser-model)
-3. **Verify the reference-file path.** Compose the problem reader's theorem
-   with the checker model and the assumption membership check. Kairos
-   `--reference` is the intended first integration. A `correct` result should
-   establish unsatisfiability of the original SMT-LIB file.
-4. **Expand from measured safe-mode gaps.** Cover `declare-sort` and inductive
-   datatype declarations on both paths, then prioritize `define-fun`, indexed
-   identifiers, and the remaining operators and sugar by the safe-mode corpus.
+3. **Verify the reference-file path.** This is the next milestone. Start with
+   the existing quantifier-free Boolean and integer fragment and exactly one
+   `check-sat`. Compose the problem reader's theorem with the Kairos model and
+   the assumption membership and translation checks. A `correct` result should
+   establish unsatisfiability of the original SMT-LIB file. Exercise real
+   safe-mode cvc5 pairs and reject a mismatched pair.
+4. **Expand from measured safe-mode gaps.** Make the corpus run repeatable and
+   track whole-file coverage and the first unsupported construct. Use the
+   results to prioritize quantified input, sort and datatype declarations,
+   `define-fun`, indexed identifiers, and the remaining operators and sugar.
    Each extension should have a concrete input or proof that needs it.
 
 [`docs/spec.md`](docs/spec.md#what-comes-next) gives the milestones and the
@@ -138,8 +141,8 @@ project that imports the definition is choosing to state its theorem against it.
 The language definitions and lexical grammar, the decoding of the file's bytes
 into characters, and Lean. The initial standalone Kairos fragment has a
 proved model link. Other integrations must establish their own link between
-models. Tests compare the grammar with Ethos and will compare the problem parser
-model with a pinned cvc5. A proof that cvc5's C++ implementation follows the
+models. Tests compare the grammar with Ethos and the typed Boolean and integer
+fragment with pinned cvc5. A proof that cvc5's C++ implementation follows the
 model is a separate milestone.
 
 ## What could sink it

@@ -1,12 +1,12 @@
 # Upstream requests
 
-## Kairos: show how to generate a proof for `--reference`
+## Kairos: generating a proof for `--reference`
 
-**Draft.** Add a cvc5 generation example to the Kairos reference guide. A
-standalone CPC proof normally redeclares the problem's constants. Kairos gives
-those declarations fresh identities, so the proof's assumptions no longer
-match the corresponding assertions. cvc5 can emit a proof that uses the
-reference's declarations directly.
+The [Kairos reference guide](https://github.com/ajreynol/kairos/blob/main/docs/internal.md#checking-against-the-input-problem)
+includes the generation command. A standalone CPC proof normally redeclares
+the problem's constants. Kairos gives those declarations fresh identities, so
+the proof's assumptions fail the membership check. The generation option
+below makes cvc5 use the reference's declarations directly.
 
 ```sh
 cvc5 --safe-mode=safe --dump-proofs --check-proofs --dag-thresh=0 \

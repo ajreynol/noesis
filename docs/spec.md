@@ -581,23 +581,22 @@ LEAN_PATH="$noesis_lib:$kairos_libs" lean +leanprover/lean4:v4.36.0 --run \
 
 ## What comes next
 
-1. **Extend the typed cvc5 parser to quantified inputs.** Preserve binder
-   identity through parallel `let` expansion when names are shadowed.
-   Compare typed binder lists and bodies with the pinned parser, then carry
-   the source and lowering theorems through quantifiers.
-2. **Prove the reference path.** Instantiate `Problem.Link` in the checker
-   model and use the assumption-subset theorem with the checker's membership
-   and Boolean translation checks. The integration must establish that the
-   input has one query, since the current reader stops at the first
-   `check-sat`. Close the milestone with the theorem behind Kairos
-   `--reference` on real safe-mode pairs. Generate the proofs with cvc5's
-   `--proof-print-reference` so they use the SMT-LIB file's declarations.
+1. **Prove the reference path for the existing fragment.** Instantiate
+   `Problem.Link` in the Kairos model for quantifier-free Boolean and integer
+   assertions. Use the assumption-subset theorem with Kairos's membership and
+   Boolean translation checks. Require exactly one `check-sat` query and check
+   the entire input for that condition, because the current reader stops at
+   the first query. Exercise the theorem on real safe-mode pairs generated
+   with cvc5's `--proof-print-reference` and check that a mismatched pair fails.
    [Upstream requests](upstream-requests.md)
-3. **Expand and measure both paths.** Make the safe-mode corpus run repeatable,
-   recording generation failures, whole reads, timeouts and assumption matches.
-   Add `declare-sort` and inductive datatype declarations, including their
-   model semantics. Prioritize later work on `define-fun`, indexed operators,
-   `as`, list operators, additional quantifier forms, and other syntax by the
-   safe-mode cases they unlock.
-   Record the first gap and investigate printed-term mismatches before
-   extending the claimed fragment.
+2. **Measure coverage on both paths.** Make the corpus run repeatable, recording
+   the cvc5 revision, generation failures, whole reads, timeouts, assumption
+   matches and first unsupported constructs. Include relevant Ethos reference
+   opt-outs from [cvc5 #13333](https://github.com/cvc5/cvc5/pull/13333), and
+   investigate printed-term mismatches before extending the claimed fragment.
+3. **Extend the typed model and readers where the corpus calls for it.**
+   For quantified inputs, preserve binder identity through parallel `let`
+   expansion under shadowing, compare typed binders and bodies with pinned
+   cvc5, and carry the source and lowering theorems through quantifiers.
+   Other candidates include `declare-sort` and inductive datatypes with their
+   model semantics, `define-fun`, indexed operators, `as` and list operators.
