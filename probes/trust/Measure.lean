@@ -75,31 +75,36 @@ set_option maxHeartbeats 0 in
 run_cmd Lean.Elab.Command.liftCoreM do
   let grammar := #[``Lexer.Reads]
   let smt := #[``SmtLib.Unsatisfiable]
+  let smtSignature := #[``SmtLib.Structure.ofSignature]
   let signature := #[``Eunoia.elabSignature]
-  let cpc := #[``Cpc.RefutedText]
-  let specification := grammar ++ smt ++ signature ++ cpc
+  let model := #[``Model.RefutedTerms]
+  let proof := #[``Proof.RefutedText]
+  let specification := grammar ++ smt ++ smtSignature ++ signature ++ proof
   let ethos := #[``Eunoia.Scope.builtin]
   IO.println "Specifications (overlapping source footprints)"
   report "Lexical grammar" grammar
-  report "SMT-LIB unsatisfiability" smt
-  report "Eunoia typing and evaluation" #[``Eunoia.Scope.typeOf, ``Eunoia.Scope.eval]
-  report "Eunoia term elaboration" #[``Eunoia.readTerm]
-  report "Eunoia signature elaboration" signature
-  report "CPC refutation over an elaborated signature" cpc
+  report "SMT-LIB unsatisfiability (A), over any structure" smt
+  report "SMT-LIB structure of a signature (A)" smtSignature
+  report "SMT-LIB unsatisfiability over a signature (A)" (smt ++ smtSignature)
+  report "Eunoia typing and evaluation (C)" #[``Eunoia.Scope.typeOf, ``Eunoia.Scope.eval]
+  report "Eunoia term elaboration (C)" #[``Eunoia.readTerm]
+  report "Eunoia signature elaboration (C)" signature
+  report "Refuted terms in a model of a signature" model
+  report "Proof refutation over an elaborated signature (B)" proof
   report "Combined generic specification" specification
   report "Ethos initial scope" ethos
   report "Combined specification with Ethos" (specification ++ ethos)
 
   IO.println "\nReader and model dependencies (overlapping source footprints)"
   report "Executable lexer and bracket matcher" #[``Lexer.readChars]
-  report "SMT-LIB reader into CPC terms" #[``Problem.readProblem]
-  report "SMT-LIB/CPC model-link interface" #[``Problem.Link]
-  report "Standalone CPC text reader" #[``Cpc.readProofText]
+  report "SMT-LIB reader into signature terms" #[``Problem.readProblem]
+  report "SMT-LIB/signature model-link interface" #[``Problem.Link]
+  report "Standalone proof text reader" #[``Proof.readText]
   report "Typed cvc5 reader and CPC lowering" #[``Cvc5.readText, ``Cvc5.lowerScript]
 
   IO.println "\nLean axioms used by reader and refutation theorems"
   for theoremName in #[``Lexer.readChars_iff, ``Problem.readProblem_agrees,
-      ``Cpc.readProofText_iff, ``Cpc.refutedText_iff,
+      ``Proof.readText_iff, ``Proof.refutedText_iff,
       ``Problem.unsatisfiable_of_refuted_assumptions, ``Cvc5.lowerReadExpr_sound] do
     let axioms := (← collectAxioms theoremName).toList.map toString
     let summary := if axioms.isEmpty then "none" else String.intercalate ", " axioms

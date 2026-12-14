@@ -1,5 +1,4 @@
 import Noesis.SmtLib
-import Noesis.Cpc
 
 /-!
 # Reading an SMT-LIB problem into terms of a signature
@@ -8,7 +7,7 @@ A checker given the problem compares the proof's assumptions with the problem's
 assertions, as terms of the signature. This file reads a problem into such terms
 and proves that the reading is right: under every interpretation, each term has
 the value its text has, as `Noesis.SmtLib` defines it. So the problem is
-unsatisfiable exactly when its terms are refuted, as `Noesis.Cpc` values them.
+unsatisfiable exactly when its terms are refuted, as `Noesis.Model` values them.
 
 **The two meanings are linked, not identified.** SMT-LIB applies an operator to
 all of its arguments at once, and a signature applies it one argument at a
@@ -50,6 +49,7 @@ It refuses what its theorem does not cover:
 namespace Noesis.Problem
 
 open Noesis.Eunoia
+open Noesis.Model (appO applyAllO applyAllV)
 
 /-! ## The reader -/
 
@@ -104,14 +104,11 @@ def Locals.bindTerms (Δ : Locals) : List (String × Term) → Locals
   | [] => Δ
   | (x, t) :: rest => (Δ.bind x (.term t)).bindTerms rest
 
-/-- The term of the signature that an SMT-LIB sort expression names, such as `Int`. -/
-def readSort (sig : Scope) (s : Sexp) : Option Term := readTerm { sig with inProof := true } s
-
 /-- The terms of a list of sort expressions. -/
 def readSorts (sig : Scope) : List Sexp → Option (List Term)
   | [] => some []
   | s :: ss => do
-    let t ← readSort sig s
+    let t ← sig.readSort s
     let ts ← readSorts sig ss
     some (t :: ts)
 
@@ -122,7 +119,7 @@ declaration in a proof. With no arguments it is `S`.
 -/
 def funSort (sig : Scope) (args : List Sexp) (s : Sexp) : Option Term := do
   let tys ← readSorts sig args
-  let ty ← readSort sig s
+  let ty ← sig.readSort s
   some (rightNest "->" (tys ++ [ty]))
 
 /-- A nil terminator this reader accepts: a constant of the signature, or a literal. -/
@@ -174,7 +171,7 @@ def sortedVars (sig : Scope) : List Sexp → Option (List (String × Term))
   | [] => some []
   | .expr [.atom y, s] :: rest => do
     let name ← SmtLib.symbolName y
-    let ty ← readSort sig s
+    let ty ← sig.readSort s
     let vs ← sortedVars sig rest
     some ((name, ty) :: vs)
   | _ => none
@@ -185,9 +182,9 @@ with the list built as the signature declares `q`'s `:binder`.
 -/
 def quantTerm (sig : Scope) (q : String) (vs : List (String × Term)) (body : Term) :
     Option Term := do
-  let (cons, nil) ← Cpc.binderShape sig q
+  let (cons, nil) ← binderShape sig q
   let list := vs.foldr (fun (y, ty) acc => app2 cons (.var y ty) acc) nil
-  if vs ≠ [] ∧ Cpc.binderList cons nil list = some vs then
+  if vs ≠ [] ∧ binderList cons nil list = some vs then
     some (.app (.app (.const q) list) body)
   else none
 
@@ -251,14 +248,6 @@ def readBindings (sig : Scope) (Δ : Locals) : List Sexp → Option (List (Strin
 
 end
 
-/-- What a problem declares and asserts, as terms of the signature. -/
-structure Problem where
-  /-- The symbols the problem declares, each with the term of its sort. -/
-  consts : List (String × Term)
-  /-- The term each assertion stands for, in order. -/
-  assertions : List Term
-  deriving DecidableEq, Repr
-
 /--
 The name of a declared symbol `x`, with `sort`, the term of its sort. A name the
 signature has, or that the problem has declared, is refused, and so is an `eo::`
@@ -275,11 +264,11 @@ def declared (sig : Scope) (Δ : Locals) (x : String) (sort : Option Term) :
 What a problem declares and asserts, with `Δ` in scope. Commands after the first
 `check-sat` are not read, and a problem with none has no reading.
 -/
-def readProblemIn (sig : Scope) (Δ : Locals) : List Sexp → Option Problem
+def readProblemIn (sig : Scope) (Δ : Locals) : List Sexp → Option Query
   | [] => none
   | .expr [.atom "check-sat"] :: _ => some ⟨[], []⟩
   | .expr [.atom "declare-const", .atom x, s] :: rest => do
-    let (name, ty) ← declared sig Δ x (readSort sig s)
+    let (name, ty) ← declared sig Δ x (sig.readSort s)
     let p ← readProblemIn sig (Δ.bind name .const) rest
     some { p with consts := (name, ty) :: p.consts }
   | .expr [.atom "declare-fun", .atom x, .expr args, s] :: rest => do
@@ -289,33 +278,25 @@ def readProblemIn (sig : Scope) (Δ : Locals) : List Sexp → Option Problem
   | .expr [.atom "assert", F] :: rest => do
     let t ← readExpr sig Δ F
     let p ← readProblemIn sig Δ rest
-    some { p with assertions := t :: p.assertions }
+    some { p with formulas := t :: p.formulas }
   | .expr (.atom c :: _) :: rest =>
     if c ∈ SmtLib.skippedCommands then readProblemIn sig Δ rest else none
   | _ => none
 
 /-- What a problem declares and asserts, over the scope `sig` that its signature leaves. -/
-def readProblem (sig : Scope) (problem : List Sexp) : Option Problem :=
+def readProblem (sig : Scope) (problem : List Sexp) : Option Query :=
   readProblemIn sig .empty problem
 
 /-! ## Values
 
 The value a term the reader builds has, from the values of its arguments. An
 argument may have none, so these take `Option` values, in the order
-`Cpc.value` takes them.
+`Model.value` takes them.
 -/
 
 section Values
 
-variable (N : Cpc.Model)
-
-/-- A function value applied to an argument value, either of which may be missing. -/
-def appO (f a : Option N.Val) : Option N.Val :=
-  f.bind fun fv => a.bind fun av => N.apply fv av
-
-/-- `f` applied to each argument in turn. -/
-def applyAllO (f : Option N.Val) (os : List (Option N.Val)) : Option N.Val :=
-  os.foldl (appO N) f
+variable (N : Model)
 
 /-- The constant `c` of the signature applied to `a` and then `b`. -/
 def app2O (c : String) (a b : Option N.Val) : Option N.Val :=
@@ -329,7 +310,7 @@ def rightNestO (c : String) : List (Option N.Val) → Option N.Val
 
 /-- The value of a nil terminator, which mentions no symbol of the problem. -/
 def nilValue (sig : Scope) (nil : Term) : Option N.Val :=
-  Cpc.value N sig (fun _ => none) .empty nil
+  Model.value N sig (fun _ => none) .empty nil
 
 /-- The value of `assoc c attr` applied to arguments with values `os`. -/
 def assocO (sig : Scope) (c : String) : Option Attr → List (Option N.Val) → Option N.Val
@@ -356,29 +337,20 @@ declared with `attr`, is applied to the values `vs`.
 def sugarValue (sig : Scope) (c : String) (attr : Option Attr) (vs : List N.Val) : Option N.Val :=
   sugarO N sig c attr (vs.map some)
 
-/-- A function value applied to argument values one at a time, as a signature applies it. -/
-def applyAllV (f : N.Val) (vs : List N.Val) : Option N.Val :=
-  applyAllO N (some f) (vs.map some)
-
 end Values
 
-/-! ## The link between the two models -/
+/-! ## The link between the two readings -/
 
 /--
-An SMT-LIB model and a model of the signature `sig`, over the same values and
-sorts, with the facts that make the signature's terms mean what SMT-LIB's text
-means. `->` is Eunoia's builtin, so the facts about it hold of any signature's
-model that gives function sorts their usual meaning.
+SMT-LIB's operators, and the facts about a model `N` of the signature `sig` that
+make the signature's terms mean what SMT-LIB's text means, in the structure
+`SmtLib.Structure.ofSignature N sig op`. `->` is Eunoia's builtin, so the facts
+about it hold of any signature's model that gives function sorts their usual
+meaning.
 -/
-structure Link (N : Cpc.Model) (sig : Scope) where
-  /-- The sort an SMT-LIB sort expression denotes. -/
-  sort : Sexp → Option N.Ty
+structure Link (N : Model) (sig : Scope) where
   /-- SMT-LIB's operators, each applied to all of its arguments at once. -/
   op : String → Option (List N.Val → Option N.Val)
-  /-- A declared function applied to all of its arguments at once. -/
-  apply : N.Val → List N.Val → Option N.Val
-  /-- A sort expression denotes the sort its term in the signature denotes. -/
-  sort_eq : ∀ s ty, readSort sig s = some ty → sort s = N.sort ty
   /-- Every sort has a value, as SMT-LIB requires of its sorts. -/
   nonempty : ∀ ty S, N.sort ty = some S → ∃ v, N.inSort S v
   /-- `(-> A B)` denotes a sort exactly when `A` and `B` do. -/
@@ -392,12 +364,10 @@ structure Link (N : Cpc.Model) (sig : Scope) where
   arrow_inSort : ∀ a b sa sb S f, N.sort a = some sa → N.sort b = some sb →
     N.sort (app2 "->" a b) = some S →
     (N.inSort S f ↔ ∀ v, N.inSort sa v → ∃ w, N.apply f v = some w ∧ N.inSort sb w)
-  /-- Applying a function to its arguments at once is applying it to each in turn. -/
-  apply_eq : ∀ f vs, vs ≠ [] → apply f vs = applyAllV N f vs
   /-- If the signature's `forall` is a binder, it is the universal quantifier. -/
-  forall_eq : (Cpc.binderShape sig "forall").isSome → N.quantifier "forall" = some true
+  forall_eq : (binderShape sig "forall").isSome → N.quantifier "forall" = some true
   /-- If the signature's `exists` is a binder, it is the existential quantifier. -/
-  exists_eq : (Cpc.binderShape sig "exists").isSome → N.quantifier "exists" = some false
+  exists_eq : (binderShape sig "exists").isSome → N.quantifier "exists" = some false
   /--
   The n-ary facts: an operator applied to values at once has the value of the
   term the signature's sugar builds from them. For CPC's `or` this says that
@@ -407,15 +377,17 @@ structure Link (N : Cpc.Model) (sig : Scope) where
   op_eq : ∀ x c attr vs, sigHead sig x = some (c, attr) → sugarOk sig attr vs.length →
     (op x).bind (· vs) = sugarValue N sig c attr vs
 
-/-- The SMT-LIB model that `L` links to `N`: its values, sorts and Booleans are `N`'s. -/
-abbrev Link.smt {N : Cpc.Model} {sig : Scope} (L : Link N sig) : SmtLib.Model where
-  Val := N.Val
-  Ty := N.Ty
-  sort := L.sort
-  inSort := N.inSort
-  bool := N.bool
-  numeral n := N.numeral n
-  op := L.op
-  apply := L.apply
+/-- The SMT-LIB structure that `L` links to `N`: the structure of the signature, with `L`'s operators. -/
+abbrev Link.smt {N : Model} {sig : Scope} (L : Link N sig) : SmtLib.Structure :=
+  SmtLib.Structure.ofSignature N sig L.op
+
+/-- A sort expression denotes the sort its term in the signature denotes. -/
+theorem Link.sort_eq {N : Model} {sig : Scope} (L : Link N sig) (s : Sexp) (ty : Term)
+    (h : sig.readSort s = some ty) : L.smt.sort s = N.sort ty := by
+  simp [h]
+
+/-- A declared function is applied to its arguments one at a time, as the signature applies it. -/
+theorem Link.apply_eq {N : Model} {sig : Scope} (L : Link N sig) (f : N.Val) (vs : List N.Val) :
+    L.smt.apply f vs = applyAllV N f vs := rfl
 
 end Noesis.Problem

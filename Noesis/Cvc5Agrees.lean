@@ -13,30 +13,24 @@ namespace Noesis.Cvc5
 
 open Eunoia
 
-variable {N : Cpc.Model} {sig : Scope} {I : String → Option N.Val}
+variable {N : Model} {sig : Scope} {I : String → Option N.Val}
 
 private def surfaceOp (A : Algebra (Option α)) : String → Option (List α → Option α)
   | "true" => some fun _ => A.atom "true"
   | "false" => some fun _ => A.atom "false"
   | op => (Kind.ofSymbol op).map fun k vs => shapeWith (interpretKind A) k (vs.map some)
 
-/-- The corresponding SMT-LIB interpretation of the supported operators. -/
-def smtModel (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val) : SmtLib.Model where
-  Val := N.Val
-  Ty := N.Ty
-  sort := fun s => (readSort s).bind fun ty => N.sort ty.cpc
-  inSort := N.inSort
-  bool := N.bool
-  numeral := fun n => N.numeral n
-  op := surfaceOp (semantics N sig I)
-  apply := Problem.applyAllV N
+/-- The SMT-LIB structure of the signature, with cvc5's arity rules for the
+    supported operators. -/
+abbrev smtModel (N : Model) (sig : Scope) (I : String → Option N.Val) : SmtLib.Structure :=
+  SmtLib.Structure.ofSignature N sig (surfaceOp (semantics N sig I))
 
 private theorem interpretArgs_eq (A : Algebra α) :
     ∀ ts, interpretArgs A ts = ts.map (interpret A)
   | [] => rfl
   | t :: ts => by rw [interpretArgs, List.map_cons, interpretArgs_eq A]
 
-theorem eval_shape (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val)
+theorem eval_shape (N : Model) (sig : Scope) (I : String → Option N.Val)
     (k : Kind) (ts : List Expr) :
     eval N sig I (shape k ts) =
       shapeWith (interpretKind (semantics N sig I)) k (ts.map (eval N sig I)) := by
@@ -45,7 +39,7 @@ theorem eval_shape (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val)
   simp only [eval, interpret, interpretArgs_eq]
   rfl
 
-private def bindingAgrees (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val) :
+private def bindingAgrees (N : Model) (sig : Scope) (I : String → Option N.Val) :
     Option Binding → Option (SmtLib.Entry (smtModel N sig I)) → Prop
   | none, none => True
   | some (.global d), some (.val v) => I d.name = some v ∧ ordinaryHead sig d.name = true
@@ -54,7 +48,7 @@ private def bindingAgrees (N : Cpc.Model) (sig : Scope) (I : String → Option N
 
 /-- Declarations have the same values in both readings. A let name stands for
     the value of its expression in the environment outside the let. -/
-def EnvAgrees (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val)
+def EnvAgrees (N : Model) (sig : Scope) (I : String → Option N.Val)
     (env : Env) (ρ : SmtLib.Env (smtModel N sig I)) : Prop :=
   ∀ x, bindingAgrees N sig I (env.lookup x) (ρ x)
 
@@ -130,7 +124,7 @@ private theorem readAtom_sound {env a t v} {ρ : SmtLib.Env (smtModel N sig I)}
         split at ht
         · obtain rfl := Option.some.inj ht
           obtain ⟨w, hρ, hI, _⟩ := hr.global he
-          simp_all [eval, interpret, semantics, Cpc.constValue] <;> rfl
+          simp_all [eval, interpret, semantics, Model.constValue] <;> rfl
         · contradiction
       | localExpr t' =>
         have ht' : t' = t := by simpa [he] using ht
@@ -177,7 +171,7 @@ private theorem applyName_sound {logic env f args t vs v} {ρ : SmtLib.Env (smtM
         simp only [eval, interpret, interpretArgs_eq]
         change (semantics N sig I).apply d.name (args.map (eval N sig I)) = some v
         rw [ha]
-        simpa [hρ, smtModel, semantics, hd, Cpc.constValue, hI, Problem.applyAllV] using hv
+        simpa [hρ, smtModel, semantics, hd, Model.constValue, hI, Model.applyAllV] using hv
       · contradiction
     | localExpr => simp [he] at ht
 
@@ -223,7 +217,6 @@ theorem readExprs_sound {logic env} {ρ : SmtLib.Env (smtModel N sig I)} :
     obtain ⟨t, ht, ts, hts, rfl⟩ := ht
     obtain ⟨v, hv, vs, hvs, rfl⟩ := hv
     simp only [List.map_cons, readExpr_sound s hr ht hv, readExprs_sound ss hr hts hvs]
-    rfl
 
 private theorem bindings_sound {logic env} {ρ : SmtLib.Env (smtModel N sig I)} :
     ∀ bs {typed}, EnvAgrees N sig I env ρ → readBindings logic env bs = some typed →
@@ -255,7 +248,7 @@ end
 theorem lowerReadExpr_sound {logic env s t term v} {ρ : SmtLib.Env (smtModel N sig I)}
     (hr : EnvAgrees N sig I env ρ) (ht : readExpr logic env s = some t)
     (hl : lowerExpr sig t = some term) (hv : SmtLib.denote (smtModel N sig I) ρ s = some v) :
-    Cpc.value N sig I .empty term = some v :=
+    Model.value N sig I .empty term = some v :=
   (lowerExpr_sound N sig I hl).trans (readExpr_sound s hr ht hv)
 
 end Noesis.Cvc5

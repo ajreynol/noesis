@@ -7,19 +7,20 @@ The specification describes the [target scope](spec.md#scope),
 
 | file | what it is |
 | --- | --- |
-| [`frontend.md`](frontend.md) | frontend types, parser entry points, and the proposed proof command interface |
+| [`frontend.md`](frontend.md) | the three definitions (SMT-LIB problems, Eunoia proofs, Eunoia signatures): their shared types and key methods, the trusted base, and the parsers each is meant to be instantiated with |
 | [`spec.md`](spec.md) | the target: the three definitions, what is proved about each parser, the two theorems about a checker's `correct` they serve, and how far the code is from it |
 | [`upstream-requests.md`](upstream-requests.md) | requests and proposed interfaces for upstream tools |
 | [`../Noesis/Sexp.lean`](../Noesis/Sexp.lean) | s-expressions, in logos's shape |
 | [`../Noesis/Lexer.lean`](../Noesis/Lexer.lean) | ethos's lexical grammar, from characters to s-expressions, and a reader proved to return exactly what it allows |
-| [`../Noesis/SmtLib.lean`](../Noesis/SmtLib.lean) | the SMT-LIB definition: what a problem file's assertions mean, given a model. It builds no term |
+| [`../Noesis/SmtLib.lean`](../Noesis/SmtLib.lean) | the SMT-LIB definition: what a problem file's assertions mean in an SMT-LIB structure, and the structure of a model of a Eunoia signature. It builds no term |
 | [`../Noesis/Cvc5.lean`](../Noesis/Cvc5.lean) | the typed Boolean and integer trees built by the pinned parser, with operator and declaration checks |
 | [`../Noesis/Cvc5Lowering.lean`](../Noesis/Cvc5Lowering.lean) | CPC lowering and the theorem relating each lowered assertion's value to its typed tree |
 | [`../Noesis/Cvc5Agrees.lean`](../Noesis/Cvc5Agrees.lean) | agreement of supported expressions with the SMT-LIB definition, including parallel `let` |
-| [`../Noesis/Eunoia.lean`](../Noesis/Eunoia.lean) | the Eunoia definition: the term an expression of a signature or a proof stands for, with the typing and evaluation that choose an overload and infer a nil terminator with parameters |
+| [`../Noesis/Eunoia.lean`](../Noesis/Eunoia.lean) | the Eunoia definition: the term an expression of a signature or a proof stands for, with the typing and evaluation that choose an overload and infer a nil terminator with parameters, and the `Query` a problem or a proof comes down to |
 | [`../Noesis/Eunoia/Ethos.lean`](../Noesis/Eunoia/Ethos.lean) | the native operator reductions supplied to the Eunoia definition for the CPC reader |
-| [`../Noesis/Cpc.lean`](../Noesis/Cpc.lean) | the CPC model, the all-or-nothing `readProofText` reader, and the theorem relating `RefutedText` to refutation of the declarations and assumptions it returns |
-| [`../Noesis/Problem.lean`](../Noesis/Problem.lean) | the problem reader: SMT-LIB text into terms of a signature, substituting a `let` unless that would capture, with the `Link` between an SMT-LIB model and a model of the signature that its theorem assumes |
+| [`../Noesis/Model.lean`](../Noesis/Model.lean) | models of a signature: the value of a term, and `RefutedTerms`, shared by the SMT-LIB and proof definitions |
+| [`../Noesis/Proof.lean`](../Noesis/Proof.lean) | the proof definition: a proof's declarations and assumptions as terms, `Refuted`, the all-or-nothing `readText` reader, and the theorem relating `RefutedText` to refutation of the terms it returns |
+| [`../Noesis/Problem.lean`](../Noesis/Problem.lean) | the problem reader: SMT-LIB text into terms of a signature, substituting a `let` unless that would capture, with the `Link` that its theorem assumes: SMT-LIB's operators and facts about a model of the signature |
 | [`../Noesis/ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | reader agreement and the theorem carrying refutation of a subset of the assertions to the problem |
 | [`../Noesis/Probes.lean`](../Noesis/Probes.lean) | the Eunoia definition against ethos: the binding probes, cases of sugar, overloads and nil terminators with parameters, each proved to give the term ethos builds; and the problem reader on the capture and quoting witnesses, `let` and functions |
 | [`../Noesis/Show.lean`](../Noesis/Show.lean) | tooling, not a definition: prints terms, and reads a file one command at a time so that a command with no meaning can be reported and stepped over |

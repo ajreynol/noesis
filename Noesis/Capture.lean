@@ -1,5 +1,5 @@
 import Noesis.Examples
-import Noesis.Cpc
+import Noesis.Proof
 import Noesis.Probes
 
 /-!
@@ -25,9 +25,9 @@ open Noesis.Probes (a e)
 
 /-! ## As a CPC proof -/
 
-section Cpc
+section Proof
 
-open Noesis.Eunoia Noesis.Cpc
+open Noesis.Eunoia Noesis.Proof
 
 /-- Booleans, integers, and partial applications of the signature's operators. -/
 inductive Val where
@@ -116,7 +116,7 @@ def existsX (body : Term) : Term :=
 
 /-- The assumption is `(exists ((x Int)) (exists ((x Int)) (not (= x x))))`. -/
 theorem proof_reads :
-    elabProof signature proof =
+    elaborate signature proof =
     some ⟨[], [existsX (existsX (.app (.const "not") (Probes.ap2 "=" vx vx)))]⟩ := by
   decide +kernel
 
@@ -131,12 +131,13 @@ theorem proof_refuted : Refuted Toy signature proof := by
   · intro J _ t ht
     simp only [List.mem_singleton] at ht
     subst ht
-    simp [existsX, vx, value, exists_shape, binderList, quantify, Probes.list, Probes.ap2, Probes.const,
-      toySort, toyQuantifier, constValue, interp, toyConst, apply, arity, evalOp]
+    simp [existsX, vx, Model.value, exists_shape, binderList, Model.quantify, Probes.list, Probes.ap2, Probes.const,
+      toySort, toyQuantifier, Model.constValue, Model.interp, toyConst, apply, arity, evalOp]
   · rintro ⟨J, -, hall⟩
     have h := hall _ (List.mem_singleton_self _)
-    simp [existsX, vx, value, exists_shape, binderList, quantify, Probes.list, Probes.ap2, Probes.const,
-      toySort, toyQuantifier, Assignment.bind, constValue, interp, toyConst, apply, arity,
+    simp [existsX, vx, Model.value, exists_shape, binderList, Model.quantify, Probes.list, Probes.ap2, Probes.const,
+      toySort, toyQuantifier, Model.Assignment.bind, Model.constValue, Model.interp, toyConst,
+      apply, arity,
       evalOp, Model.true, eq_iff_iff] at h
     -- The outer `x` is not used: the inner binder captured it.
     obtain ⟨_, w, hw, h⟩ := h
@@ -150,7 +151,7 @@ def proofText : String :=
   "(define f ((y Int)) (exists ((|x| Int)) (not (= y x))))\n\
    (assume @p (exists ((x Int)) (f x)))\n"
 
-theorem proof_text_reads : readProofText signature proofText = elabProof signature proof := by
+theorem proof_text_reads : readText signature proofText = elaborate signature proof := by
   decide +kernel
 
 theorem proof_text_refuted : RefutedText Toy signature proofText := by
@@ -159,16 +160,16 @@ theorem proof_text_refuted : RefutedText Toy signature proofText := by
 
 /- A successful first assumption cannot hide a later unreadable assumption,
 and standalone reading needs the signature supplied by the caller. -/
-example : readProofText signature (proofText ++ "(assume @q undeclared)") = none := by
+example : readText signature (proofText ++ "(assume @q undeclared)") = none := by
   decide +kernel
 
-example : readProofText signature ("(include \"other.eo\")\n" ++ proofText) = none := by
+example : readText signature ("(include \"other.eo\")\n" ++ proofText) = none := by
   decide +kernel
 
-example : readProofText signature ("(reference \"problem.smt2\")\n" ++ proofText) = none := by
+example : readText signature ("(reference \"problem.smt2\")\n" ++ proofText) = none := by
   decide +kernel
 
-end Cpc
+end Proof
 
 /-! ## As an SMT-LIB problem -/
 

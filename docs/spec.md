@@ -118,8 +118,8 @@ CPC's signature, where `(or a b c)` is `(or a (or b (or c false)))`. That has
 the SMT-LIB value only because `or` is associative and `false` is its identity.
 Eunoia does not require that of a nil terminator, so the theorem assumes it, and
 each calculus proves it for its operators. `Link` in
-[`Problem.lean`](../Noesis/Problem.lean) states it, with the other facts that
-relate an SMT-LIB model to a model of the signature.
+[`Problem.lean`](../Noesis/Problem.lean) states it, with the other facts about
+a model of the signature that SMT-LIB's reading needs.
 
 `unsatisfiable_of_refuted_assumptions` composes these facts in Lean. It uses
 assumption membership under the problem's declarations, the refutation of
@@ -360,7 +360,7 @@ integration also uses Kairos's verification build.
 | characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs, a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
 | SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `Satisfiable` and `Unsatisfiable`. [`Problem.lean`](../Noesis/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`, with agreement proved in [`ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | [the typed cvc5 model](../Noesis/Cvc5.lean) covers the quantifier-free fragment. Extend it to quantified safe-mode inputs |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
-| CPC | [`Cpc.lean`](../Noesis/Cpc.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
+| CPC | [`Proof.lean`](../Noesis/Proof.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
 | the two theorems | `unsatisfiable_of_refuted_assumptions` for reference checking given a `Link` between models, and `refutedText_iff` for the standalone proof reader | the reference path still needs the hypotheses from the checker's model and verdict |
 
 **The lexical grammar is ethos's, as far as testing can show.** The theorem
@@ -426,7 +426,7 @@ proof makes.** Each proof the definition does not read whole was counted by the
 first command it gives no meaning to. Of those 189, 83 use a symbol this
 `Cpc.eo` does not declare, such as the relations, floating point, finite fields
 and bags; 43 declare a sort and 34 a datatype, which need a meaning in
-`Cpc.lean` too; 15 need `as`, for the empty set or the empty sequence that ends
+`Proof.lean` too; 15 need `as`, for the empty set or the empty sequence that ends
 `seq.++`; 8 need `eo::list_nth`, through `tuple.select` or
 `@quantifiers_skolemize`; 4 apply a `lambda`; 1 declares its own `is`; and 1
 takes longer than the harness waits.
@@ -452,18 +452,20 @@ declarations of constants and functions, `let`, `forall` and `exists`, `assert`
 and `check-sat`, and applications of the signature's operators, desugared by the
 Eunoia definition, so its terms are the ones a proof writes. A function declared
 `(declare-fun f (Int Int) Bool)` has the type `(-> Int Int Bool)`, as cvc5
-declares it in a proof. Given a `Link` between an SMT-LIB model and a model of
-the signature, `readExpr_agrees` proves that each expression it reads has the
-value `SmtLib.denote` gives it, or none when the definition gives none, and
-`unsatisfiable_iff` that a problem it reads is `Unsatisfiable` exactly when its
-terms are refuted, as `Noesis.Cpc` says of a proof's assumptions. The link
-states:
+declares it in a proof. The SMT-LIB definition is read in the structure of a
+model of the signature, `SmtLib.Structure.ofSignature`: a sort expression
+denotes the sort of its term in the signature, and a declared function is
+applied one argument at a time. Given a `Link`, which adds SMT-LIB's operators
+and facts about the model, `readExpr_agrees` proves that each expression it
+reads has the value `SmtLib.denote` gives it, or none when the definition gives
+none, and `unsatisfiable_iff` that a problem it reads is `Unsatisfiable` exactly
+when its terms are refuted, as `Noesis.Proof` says of a proof's assumptions. The
+link states:
 
 - for each operator, that applying it to values at once is applying the term
   the signature's sugar builds: for `or`, that it is associative with `false`
   as its identity;
-- that a sort expression denotes the sort its term does, and that every sort
-  has a value, as SMT-LIB requires;
+- that every sort has a value, as SMT-LIB requires;
 - that a value of `(-> A B)` is a function from `A` to `B`, applied one
   argument at a time. With the last fact, a value of `(-> Int Int Bool)` is what
   SMT-LIB's `declare-fun` asks of `f`.
@@ -571,10 +573,10 @@ its own proof-rule checks for a verdict.
 
 ### Standalone CPC reader
 
-`Cpc.readProofText` reads a proof over an elaborated signature. It returns
+`Proof.readText` reads a proof over an elaborated signature. It returns
 `none` if the text is unreadable, if it contains an `include` or `reference`
 directive, or if the elaborator cannot read an assumption or declaration.
-`readProofText_iff` states exact agreement with the grammar and elaborator.
+`Proof.readText_iff` states exact agreement with the grammar and elaborator.
 `refutedText_iff` lets the caller prove refutation of the original text from
 refutation of the returned terms. [`Capture.lean`](../Noesis/Capture.lean)
 exercises the theorem on a quoted binder and a capturing macro and checks

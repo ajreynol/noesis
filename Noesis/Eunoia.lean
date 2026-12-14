@@ -684,7 +684,7 @@ def nilOf (Γ : Scope) (x : String) : Option Term :=
   | _ => none
 
 /-- Every pair of the list, in order: `[a, b, c]` gives `(a, b)`, `(a, c)`, `(b, c)`. -/
-def pairs : List Term → List (Term × Term)
+def pairs {α : Type} : List α → List (α × α)
   | [] => []
   | t :: ts => ts.map (t, ·) ++ pairs ts
 
@@ -1068,72 +1068,48 @@ def elabSignature (Γ : Scope) : List Sexp → Option Scope
     else none
   | _ => none
 
-/-! ## Proofs -/
+/-! ## Queries
 
-/-- What a proof declares and assumes, as terms. -/
-structure Proof where
-  /-- The constants the proof declares, each with its type. -/
+A problem file and a proof both come down to the same thing: constants of the
+signature's types, and Boolean terms over them whose joint truth is in question.
+`Noesis.Problem` reads a problem's declarations and assertions into one, and
+`Noesis.Proof` a proof's declarations and assumptions.
+-/
+
+/-- Declared constants, each with its type, and the terms asked to hold together. -/
+structure Query where
+  /-- The constants declared, each with its type. -/
   consts : List (String × Term)
-  /-- The term each assumption stands for, in order. -/
-  assumptions : List Term
+  /-- The terms, in order: a problem's assertions, or a proof's assumptions. -/
+  formulas : List Term
   deriving DecidableEq, Repr
 
-/-- Commands of a proof that bear on no assumption. -/
-def skippedProofCommands : List String :=
-  ["step", "assume-push", "step-pop", "include", "reference"]
-
-/-- What one command of a proof contributes. -/
-inductive ProofStep where
-  /-- The constant `x`, of type `t`. -/
-  | declares (x : String) (t : Term)
-  /-- An assumption, the term `t`. -/
-  | assumes (t : Term)
-  | nothing
+/--
+The type term an SMT-LIB sort expression names in `Γ`: the term it stands for,
+read as a proof is read, so that `eo::` names are refused.
+-/
+def Scope.readSort (Γ : Scope) (s : Sexp) : Option Term := readTerm { Γ with inProof := true } s
 
 /--
-One command of a proof, read in `Γ`: the scope the next command is read in, and
-what it contributes. `elabProofIn` describes the commands.
+How the binder `q` writes its variables, if the signature declares it
+`:binder cons`: the constant its list is built with, and that list's nil. For
+CPC's `forall` they are `eo::List::cons` and `eo::List::nil`, which `@list` names.
+A `cons` with no nil is outside the fragment.
 -/
-def proofStep (Γ : Scope) : Sexp → Option (Scope × ProofStep)
-  | .expr [.atom "declare-const", .atom x, ty] => do
-    let name ← symbolName x
-    if Γ.declared name then none else
-    let t ← readTerm Γ ty
-    some (Γ.declare name (.const none) (some t), .declares name t)
-  | .expr (.atom "define" :: .atom f :: .expr params :: body :: _) => do
-    let name ← symbolName f
-    if Γ.declared name then none else
-    let e ← defineEntry Γ params body
-    some (Γ.bind name e, .nothing)
-  | .expr [.atom "assume", .atom _, F] => do
-    some (Γ, .assumes (← readTerm Γ F))
-  | .expr (.atom c :: _) => if c ∈ skippedProofCommands then some (Γ, .nothing) else none
+def binderShape (sig : Scope) (q : String) : Option (String × Term) :=
+  match sig.find q with
+  | some (.const (some (.binder cons))) =>
+    match declHead sig cons with
+    | some (.sugar c (some (.rightAssocNil nil))) => some (c, nil)
+    | _ => none
   | _ => none
 
-/--
-What a proof declares and assumes, read in `Γ`, the scope its signature left.
-
-- `(declare-const x T)` declares the constant `x`.
-- `(define f (params) body)` makes `f` a macro.
-- `(assume @p F)` contributes the term `F` stands for.
-- `step`, `assume-push` and `step-pop` are skipped: if a step is misread, a
-  checker checks a different proof of the same assumptions. `include` and
-  `reference` are skipped: the caller reads the signature and passes `Γ`.
-
-A proof has no `let`, and cannot name an `eo::` operator.
--/
-def elabProofIn (Γ : Scope) : List Sexp → Option Proof
-  | [] => some ⟨[], []⟩
-  | cmd :: rest => do
-    let (Γ', step) ← proofStep Γ cmd
-    let p ← elabProofIn Γ' rest
-    match step with
-    | .declares x t => some { p with consts := (x, t) :: p.consts }
-    | .assumes t => some { p with assumptions := t :: p.assumptions }
-    | .nothing => some p
-
-/-- What a proof over the signature `sig` declares and assumes. -/
-def elabProof (sig : Scope) (proof : List Sexp) : Option Proof :=
-  elabProofIn { sig with inProof := true } proof
+/-- The variables of a list `(cons x … nil)`. -/
+def binderList (cons : String) (nil : Term) (t : Term) : Option (List (String × Term)) :=
+  if t = nil then some [] else
+  match t with
+  | .app (.app (.const c) (.var x ty)) rest =>
+    if c = cons then ((x, ty) :: ·) <$> binderList cons nil rest else none
+  | _ => none
 
 end Noesis.Eunoia

@@ -57,7 +57,7 @@ Booleans and integers. A Boolean value is a proposition, so a quantifier's value
 needs no decision procedure. Logos's model uses Booleans and a classical choice
 instead. The two agree on which assumptions hold.
 -/
-abbrev Toy : Model where
+abbrev Toy : Structure where
   Val := Val
   Ty := Ty
   sort := toySort
@@ -80,7 +80,7 @@ macro_rules
     `(tactic| simp [problemMeaning, denote, denoteList, letBindings, denoteAtom, applyName,
       quantify, paramNames, symbolName, numeralValue, reservedWords, skippedCommands,
       Env.bind, Env.bindAll, Env.bindEntries, Env.empty, Toy, toySort, toyInSort, toyOp,
-      Model.true, Option.bind_some, $extra,*] $[$loc]?)
+      Structure.true, Option.bind_some, $extra,*] $[$loc]?)
 
 set_option linter.unusedSimpArgs false
 

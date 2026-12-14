@@ -1,4 +1,4 @@
-import Noesis.Sexp
+import Noesis.Model
 
 /-!
 # What an SMT-LIB problem file means
@@ -20,7 +20,7 @@ identifiers, `(_ f a)`, `!` and `as`, `define-sort`, datatypes and string
 literals.
 
 Names are scoped lexically, as SMT-LIB says. A CPC proof does not scope them that
-way, and `Noesis.Eunoia` and `Noesis.Cpc` give its meaning.
+way, and `Noesis.Eunoia` and `Noesis.Proof` give its meaning.
 -/
 
 namespace Noesis.SmtLib
@@ -61,11 +61,12 @@ def numeralValue (a : String) : Option Nat :=
 /-! ## What the caller supplies -/
 
 /--
-What the logic and its model supply. The definitions below decide only which
-value each name in the text stands for. What the operators mean belongs to the
-model.
+What the logic and its model supply: an SMT-LIB structure. The definitions below
+decide only which value each name in the text stands for. What the operators
+mean belongs to the structure. `Structure.ofSignature` builds the structure of a
+model of a Eunoia signature, which is how a signature supplies one.
 -/
-structure Model where
+structure Structure where
   /-- The values a term can have. -/
   Val : Type
   /-- The sorts. -/
@@ -92,7 +93,7 @@ structure Model where
   /-- Apply the value of a declared function to its arguments. -/
   apply : Val → List Val → Option Val
 
-variable (M : Model)
+variable (M : Structure)
 
 /-- What a name stands for: a value, or a defined function of some arity. -/
 inductive Entry where
@@ -123,7 +124,7 @@ def Env.bindEntries (ρ : Env M) : List (String × Entry M) → Env M
 variable (M)
 
 /-- The truth of a proposition, as a value. -/
-abbrev Model.true : M.Val := M.bool True
+abbrev Structure.true : M.Val := M.bool True
 
 /-! ## Expressions -/
 
@@ -325,5 +326,36 @@ def Unsatisfiable (problem : List Sexp) : Prop :=
   (∀ I, ∃ r, problemMeaning M I .empty problem = some r ∧
     (r.sorted → ∀ v ∈ r.assertions, v.isSome)) ∧
   ¬ Satisfiable M problem
+
+/-! ## The structure of a signature
+
+The symbols an SMT-LIB problem can use, and their sorts, are a signature's: the
+declarations and programs of a Eunoia file, such as `Cpc.eo`, read by
+`Eunoia.elabSignature`. A sort expression such as `Int` or `(Array Int Int)`
+denotes the sort of the type term the signature reads it as. A declared function
+is applied one argument at a time, as a signature applies it. Its values, sorts
+and Booleans are those of the model of the signature.
+
+What the theory's operators mean, each applied to all of its arguments at once,
+is SMT-LIB's own. The signature declares how it nests an operator, `(or a b c)`
+as `(or a (or b (or c false)))` in CPC, but SMT-LIB does not require that of
+`or`. So `op` stays a parameter, and `Problem.Link` states that the signature's
+nesting gives it.
+-/
+
+/--
+The SMT-LIB structure of a model `M` of the signature `sig`, with `op` giving the
+theory's operators their meaning.
+-/
+abbrev Structure.ofSignature (M : Model) (sig : Eunoia.Scope)
+    (op : String → Option (List M.Val → Option M.Val)) : Structure where
+  Val := M.Val
+  Ty := M.Ty
+  sort s := (sig.readSort s).bind M.sort
+  inSort := M.inSort
+  bool := M.bool
+  numeral n := M.numeral n
+  op := op
+  apply := M.applyAllV
 
 end Noesis.SmtLib

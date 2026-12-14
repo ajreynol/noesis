@@ -1,4 +1,4 @@
-import Noesis.Cpc
+import Noesis.Proof
 import Noesis.Eunoia.Ethos
 import KairosVerification.Soundness
 
@@ -7,6 +7,7 @@ import KairosVerification.Soundness
 namespace Noesis.KairosStandalone
 
 open Cpc Eunoia SmtEval Smtm
+open Noesis.Model (value quantify constValue interp Sorted RefutedTerms Assignment)
 
 set_option linter.internalConstructors false
 
@@ -56,7 +57,7 @@ private noncomputable def boolValue (p : Prop) : Value :=
   .smt (.Boolean (Classical.propDecidable p |>.decide))
 
 /-- An arbitrary Logos function interpretation supplies the values of declared functions. -/
-noncomputable def model (M : SmtModel) : Cpc.Model where
+noncomputable def model (M : SmtModel) : Noesis.Model where
   Val := Value
   Ty := SmtType
   sort := readSort
@@ -195,8 +196,8 @@ private theorem Bound.bind {M N vars σ} (h : Bound M vars N σ) (x : String) (b
   intro y a hy
   by_cases he : y = x ∧ a = b
   · obtain ⟨rfl, rfl⟩ := he
-    simp [Assignment.bind, native_model_push, native_model_var_lookup]
-  · simp [Assignment.bind, native_model_push, native_model_var_lookup, name_eq, he]
+    simp [Noesis.Model.Assignment.bind, native_model_push, native_model_var_lookup]
+  · simp [Noesis.Model.Assignment.bind, native_model_push, native_model_var_lookup, name_eq, he]
     exact h y a (by simpa [Prod.mk.injEq, he] using hy)
 
 /-- A CPC term and its SMT translation evaluate to the same value in corresponding
@@ -363,12 +364,12 @@ theorem forallVar {ds : Declarations} {sig vars a A x b}
     · intro h v hv
       have h' := h (.smt v) hv
       rw [ha M J (w.push name b.smt v b.wf hv) _ (hσ.bind x b v)] at h'
-      simpa [holds, World.push, Cpc.Model.true, model] using h'
+      simpa [holds, World.push, Noesis.Model.true, model] using h'
     · intro h v hv
       cases v with
       | smt v =>
         rw [ha M J (w.push name b.smt v b.wf hv) _ (hσ.bind x b v)]
-        simpa [holds, World.push, Cpc.Model.true, model] using h v hv
+        simpa [holds, World.push, Noesis.Model.true, model] using h v hv
       | unary | binary => exact False.elim hv
   have hSmt : (∃ v, __smtx_typeof_value v = b.smt ∧
       __smtx_value_canonical w.smt.usortDom v = true ∧
@@ -419,14 +420,14 @@ private theorem agrees_right {sig ds vars ts es}
 
 /-- A Kairos verdict on corresponding assumptions refutes the standalone CPC text
     in every well-formed interpretation of the model's functions. -/
-theorem refutedText_of_check {sig : Scope} {text : String} {p : Proof}
+theorem refutedText_of_check {sig : Scope} {text : String} {p : Query}
     {ds : Declarations} {assums : List Eo.Term} {cmds : Eo.CCmdList}
-    (hread : readProofText sig text = some p) (hd : ds.valid) (hc : p.consts = ds.constants)
-    (ha : List.Forall₂ (fun t e => Agrees sig ds [] t (__eo_to_smt e)) p.assumptions assums)
+    (hread : Proof.readText sig text = some p) (hd : ds.valid) (hc : p.consts = ds.constants)
+    (ha : List.Forall₂ (fun t e => Agrees sig ds [] t (__eo_to_smt e)) p.formulas assums)
     (hk : Kairos.Checker.kairos_checker_is_refutation (Eo.logos_assumption_arglist assums) cmds = true)
     (ht : Kairos.Translate.kairos_check_translation assums cmds = true)
-    (M : SmtModel) (hM : model_wf M) : RefutedText (model M) sig text := by
-  apply (refutedText_iff (model M)).mpr
+    (M : SmtModel) (hM : model_wf M) : Proof.RefutedText (model M) sig text := by
+  apply (Proof.refutedText_iff (model M)).mpr
   refine ⟨p, hread, ?_⟩
   rw [RefutedTerms, hc]
   refine ⟨?_, ?_, ?_⟩
@@ -449,7 +450,7 @@ theorem refutedText_of_check {sig : Scope} {text : String} {p : Proof}
       ((Kairos.Checker.mem_logos_assumption_arglist _ _).mp he)
     have hValue := htrue t hm
     rw [hAgree M J w .empty (by simp [Bound]), hf] at hValue
-    simp [Cpc.Model.true, model] at hValue
+    simp [Noesis.Model.true, model] at hValue
 
 /-! ## Checking the fragment -/
 
@@ -579,14 +580,14 @@ private def checkAssumptions (sig : Scope) (ds : Declarations) :
 
 /-- Check the original proof text and return its refutation in the CPC text semantics. -/
 def check (sig : Scope) (text : String) :
-    Except String (PLift (∀ M, model_wf M → RefutedText (model M) sig text)) := do
-  match hread : readProofText sig text with
+    Except String (PLift (∀ M, model_wf M → Proof.RefutedText (model M) sig text)) := do
+  match hread : Proof.readText sig text with
   | none => throw "Noesis could not read the proof"
   | some p =>
     let (assums, cmds) ← Eo.parseProof text
     let some ⟨ds, hd, hc⟩ := allocate 1 p.consts
       | throw "a declaration is outside the verified fragment"
-    let some ⟨ha⟩ := checkAssumptions sig ds p.assumptions assums
+    let some ⟨ha⟩ := checkAssumptions sig ds p.formulas assums
       | throw "an assumption is outside the verified fragment or differs from Kairos's assumption"
     if hk : Kairos.Checker.kairos_checker_is_refutation (Eo.logos_assumption_arglist assums) cmds then
       if ht : Kairos.Translate.kairos_check_translation assums cmds then

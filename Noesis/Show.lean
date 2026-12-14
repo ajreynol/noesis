@@ -1,5 +1,6 @@
 import Noesis.Eunoia
 import Noesis.Problem
+import Noesis.Proof
 
 /-!
 # Printing what the definitions give a file
@@ -126,8 +127,8 @@ inductive ProofLine where
   | noMeaning (cmd : Sexp)
 
 /--
-A proof's commands, read in turn over the signature `sig` by `proofStep`, the
-step `elabProof` takes for each command, in the scope the commands kept so far
+A proof's commands, read in turn over the signature `sig` by `Proof.step`, the
+step `Proof.elaborate` takes for each command, in the scope the commands kept so far
 left. If the definition gives a command no meaning, it is reported and not kept.
 -/
 def readProof (sig : Scope) (cmds : List Sexp) : List ProofLine :=
@@ -136,7 +137,7 @@ where
   go (Γ : Scope) : List Sexp → List ProofLine
     | [] => []
     | cmd :: rest =>
-      match proofStep Γ cmd with
+      match Proof.step Γ cmd with
       | some (Γ', step) =>
         let line := match step with
           | .assumes t => [ProofLine.assume (commandName cmd) t]
@@ -163,7 +164,7 @@ where
     | [] => []
     | .expr [.atom "check-sat"] :: _ => []
     | cmd@(.expr [.atom "declare-const", .atom x, s]) :: rest =>
-      match Problem.declared sig Δ x (Problem.readSort sig s) with
+      match Problem.declared sig Δ x (sig.readSort s) with
       | some (name, _) => go (Δ.bind name .const) rest
       | none => .refused cmd :: go Δ rest
     | cmd@(.expr [.atom "declare-fun", .atom x, .expr args, s]) :: rest =>

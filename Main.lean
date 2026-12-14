@@ -173,7 +173,7 @@ def runCvc5 (signature : Option String) (file : String) : IO UInt32 := do
       | IO.eprintln s!"{sig}: could not read the signature"; return 1
     let some terms := Cvc5.lowerScript scope problem
       | IO.eprintln s!"{file}: could not lower every assertion to CPC"; return 1
-    for term in terms.assertions do
+    for term in terms.formulas do
       IO.println (escape (showTerm term).toList)
   return 0
 

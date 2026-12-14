@@ -1,5 +1,6 @@
 import Noesis.Eunoia.Ethos
 import Noesis.Problem
+import Noesis.Proof
 
 /-!
 # The Eunoia definition against ethos
@@ -106,8 +107,8 @@ def signature : List Sexp :=
 /-- The terms a proof over `signature` assumes, if it has a meaning. -/
 def assumed (proof : List Sexp) : Option (List Term) := do
   let Γ ← elabSignature Scope.builtin signature
-  let p ← elabProof Γ proof
-  some p.assumptions
+  let p ← Proof.elaborate Γ proof
+  some p.formulas
 
 /-- `(assume @p F)`, for each `F`. -/
 def assuming (pre : List Sexp) (fs : List Sexp) : List Sexp :=
@@ -319,8 +320,8 @@ Ethos built the same terms for `probes/terms/literals.cpc` and
 /-- The terms a proof over `signature` and `extra` assumes, if it has a meaning. -/
 def assumedOver (extra : List Sexp) (proof : List Sexp) : Option (List Term) := do
   let Γ ← elabSignature Scope.builtin (signature ++ extra)
-  let p ← elabProof Γ proof
-  some p.assumptions
+  let p ← Proof.elaborate Γ proof
+  some p.formulas
 
 /--
 A type this fragment cannot read leaves the constant in the fragment: only an
@@ -584,7 +585,7 @@ theorem literals :
 /-! ## Problems -/
 
 /-- What the problem reader makes of an SMT-LIB problem over `signature`. -/
-def readOver (problem : List Sexp) : Option Problem.Problem := do
+def readOver (problem : List Sexp) : Option Query := do
   let Γ ← elabSignature Scope.builtin signature
   Problem.readProblem Γ problem
 
@@ -671,7 +672,7 @@ theorem problem_function :
       [.app (.app (const "f") (.numeral 1)) (const "k")]⟩ ∧
     (do
       let Γ ← elabSignature Scope.builtin signature
-      let p ← elabProof Γ [e [a "declare-const", a "f", e [a "->", a "Int", a "Int", a "Bool"]]]
+      let p ← Proof.elaborate Γ [e [a "declare-const", a "f", e [a "->", a "Int", a "Int", a "Bool"]]]
       some p.consts) = some [("f", ap2 "->" int (ap2 "->" int (const "Bool")))] := by
   decide +kernel
 

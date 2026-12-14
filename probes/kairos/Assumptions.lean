@@ -1,4 +1,4 @@
-import Noesis.Cpc
+import Noesis.Proof
 import Noesis.Eunoia.Ethos
 import Kairos.Checker.Api
 import Kairos.Translate.Check
@@ -28,12 +28,12 @@ def toLogos (consts : List (String × Eo.Term)) : Term → Option Eo.Term
   | _ => none
 
 def check (sig : Scope) (text : String) : Except String Unit := do
-  let some p := Cpc.readProofText sig text | throw "Noesis could not read the proof"
+  let some p := Proof.readText sig text | throw "Noesis could not read the proof"
   -- For fresh constant declarations only, Logos numbers them from one, in order.
   let some consts := p.consts.zipIdx.mapM (fun ((name, ty), i) => do
     return (name, Eo.parserConfig.mkUConst (i + 1) (← toLogos [] ty)))
     | throw "a declaration type could not be translated"
-  let some assums := p.assumptions.mapM (toLogos consts)
+  let some assums := p.formulas.mapM (toLogos consts)
     | throw "an assumption could not be translated"
   let (logosAssums, cmds) ← Eo.parseProof text
   unless assums = logosAssums do

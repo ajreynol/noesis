@@ -24,10 +24,7 @@ def boolName (b : Bool) : String := if b then "true" else "false"
 private def bin (A : Algebra α) (op : String) (x y : α) : α :=
   A.apply op [x, y]
 
-/-- The pairs of positions i < j, in the order in which they occur. -/
-def pairs : List α → List (α × α)
-  | [] => []
-  | x :: xs => xs.map (x, ·) ++ pairs xs
+/-! `Eunoia.pairs` lists the pairs of positions i < j, in the order in which they occur. -/
 
 theorem mem_pairs {a b : α} {xs : List α} :
     (a, b) ∈ pairs xs ↔ ∃ l m r, xs = l ++ a :: m ++ b :: r := by
@@ -126,7 +123,7 @@ end
 
 /-- A CPC head that can be applied one argument at a time. -/
 def ordinaryHead (sig : Scope) (name : String) : Bool :=
-  (Cpc.binderShape sig name).isNone && name != "eo::var"
+  (binderShape sig name).isNone && name != "eo::var"
 
 private theorem ordinaryHead_spine {sig : Scope} {name : String}
     (h : ordinaryHead sig name = true) : Problem.Spine sig (.const name) := by
@@ -144,22 +141,22 @@ def termAlgebra (sig : Scope) : Algebra (Option Term) where
 
 /-- Meanings of the primitive operations in a model of CPC's operators.
     The quantifier-free fragment only has ordinary applications. -/
-def semantics (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val) :
+def semantics (N : Model) (sig : Scope) (I : String → Option N.Val) :
     Algebra (Option N.Val) where
-  atom := Cpc.constValue N I
+  atom := Model.constValue N I
   numeral := fun n => N.numeral n
   apply := fun c xs =>
-    if ordinaryHead sig c then Problem.applyAllO N (Cpc.constValue N I c) xs
+    if ordinaryHead sig c then Model.applyAllO N (Model.constValue N I c) xs
     else none
 
-theorem eval_hom (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val) :
-    Hom (termAlgebra sig) (semantics N sig I) (fun t => t.bind (Cpc.value N sig I .empty)) := by
+theorem eval_hom (N : Model) (sig : Scope) (I : String → Option N.Val) :
+    Hom (termAlgebra sig) (semantics N sig I) (fun t => t.bind (Model.value N sig I .empty)) := by
   refine ⟨fun _ => rfl, fun _ => rfl, ?_⟩
   intro c xs
   by_cases h : ordinaryHead sig c = true
   · cases hxs : Problem.allSome xs with
     | none =>
-      have hn : none ∈ xs.map (fun t => t.bind (Cpc.value N sig I .empty)) := by
+      have hn : none ∈ xs.map (fun t => t.bind (Model.value N sig I .empty)) := by
         exact List.mem_map_of_mem (Problem.allSome_none hxs)
       simpa [termAlgebra, semantics, h, hxs] using
         (Problem.applyAllO_absorb _ _ _ hn).symm
@@ -167,24 +164,24 @@ theorem eval_hom (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val) :
       have hx := Problem.allSome_some hxs
       simp only [termAlgebra, semantics, h, ite_true, hxs, Option.map_some, Option.bind_some]
       rw [hx]
-      simpa [List.map_map, Function.comp_def, Cpc.value] using
+      simpa [List.map_map, Function.comp_def, Model.value] using
         (Problem.value_applyAll (N := N) (sig := sig) (I := I)
           (σ := .empty) ts (ordinaryHead_spine h))
   · simp [termAlgebra, semantics, h]
 
 def lowerExpr (sig : Scope) (t : Expr) : Option Term := interpret (termAlgebra sig) t
 
-def eval (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val) (t : Expr) :
+def eval (N : Model) (sig : Scope) (I : String → Option N.Val) (t : Expr) :
     Option N.Val :=
   interpret (semantics N sig I) t
 
 /-- Lowering preserves the value of every successfully lowered typed tree,
     in any interpretation of its declarations and primitive operators. -/
-theorem lowerExpr_sound (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val)
+theorem lowerExpr_sound (N : Model) (sig : Scope) (I : String → Option N.Val)
     {t : Expr} {lowered : Term} (h : lowerExpr sig t = some lowered) :
-    Cpc.value N sig I .empty lowered = eval N sig I t := by
+    Model.value N sig I .empty lowered = eval N sig I t := by
   have he := (eval_hom N sig I).expr t
-  change (lowerExpr sig t).bind (Cpc.value N sig I .empty) = eval N sig I t at he
+  change (lowerExpr sig t).bind (Model.value N sig I .empty) = eval N sig I t at he
   simpa [h] using he
 
 def BaseSort.cpc (s : BaseSort) : Term := .const s.name
@@ -194,7 +191,7 @@ def Decl.cpcType (d : Decl) : Term :=
 
 /-- Lower the complete script and check the explicit terms against the CPC
     signature, with the problem's declarations in scope. -/
-def lowerScript (sig : Scope) (p : Script) : Option Problem.Problem := do
+def lowerScript (sig : Scope) (p : Script) : Option Query := do
   if p.declarations.any (fun d => (sig.find d.name).isSome || d.name.startsWith "eo::") then
     none
   else
@@ -205,21 +202,21 @@ def lowerScript (sig : Scope) (p : Script) : Option Problem.Problem := do
       some ⟨consts, ts⟩
     else none
 
-theorem lowerScript_sound (N : Cpc.Model) (sig : Scope) (I : String → Option N.Val)
-    {p : Script} {lowered : Problem.Problem} (h : lowerScript sig p = some lowered) :
-    lowered.assertions.map (Cpc.value N sig I .empty) = p.assertions.map (eval N sig I) := by
+theorem lowerScript_sound (N : Model) (sig : Scope) (I : String → Option N.Val)
+    {p : Script} {lowered : Query} (h : lowerScript sig p = some lowered) :
+    lowered.formulas.map (Model.value N sig I .empty) = p.assertions.map (eval N sig I) := by
   unfold lowerScript at h
   split at h
   · contradiction
   · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨ts, ht, h⟩ := h
-    have hassert : lowered.assertions = ts := by
+    have hassert : lowered.formulas = ts := by
       split at h
-      · exact congrArg Problem.Problem.assertions (Option.some.inj h).symm
+      · exact congrArg Query.formulas (Option.some.inj h).symm
       · contradiction
     rw [hassert]
     have map_sound : ∀ es cs, List.mapM (lowerExpr sig) es = some cs →
-        cs.map (Cpc.value N sig I .empty) = es.map (eval N sig I) := by
+        cs.map (Model.value N sig I .empty) = es.map (eval N sig I) := by
       intro es
       induction es with
       | nil =>
