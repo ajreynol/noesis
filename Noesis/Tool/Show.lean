@@ -1,6 +1,6 @@
 import Noesis.Eunoia
-import Noesis.Problem
-import Noesis.Proof
+import Noesis.Proof.Problem
+import Noesis.Proof.ProofReader
 
 /-!
 # Printing what the definitions give a file

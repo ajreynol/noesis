@@ -71,7 +71,7 @@ name is used, as a `define-fun` with no parameters is. Eunoia does not scope
 variables: a variable is a name and a type, and a `define` captures the
 variables of its arguments. cvc5's proofs rely on the capture. The
 [specification](spec.md#binding-where-the-languages-differ) gives the probes,
-and [`Capture.lean`](../Noesis/Capture.lean) proves that one text is a refuted
+and [`Capture.lean`](../Noesis/Proof/Capture.lean) proves that one text is a refuted
 proof and a satisfiable problem.
 
 **Text that means nothing is never refuted.** A term may have no value, for
@@ -445,12 +445,12 @@ standard axioms: `propext`, `Classical.choice` and `Quot.sound`.
 
 | theorem | file | what it says |
 | --- | --- | --- |
-| `Lexer.readChars_iff` | [`Lexer.lean`](../Noesis/Lexer.lean) | the lexer returns exactly the grammar's reading |
-| `Proof.readText_iff`, `Proof.refutedText_iff` | [`Proof.lean`](../Noesis/Proof.lean) | the standalone proof reader is the definition, and refutation of the text is refutation of its terms |
-| `Problem.readProblem_agrees`, `Problem.unsatisfiable_iff` | [`ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | given a `Link`, each assertion the problem reader reads has the value `SmtLib.denote` gives it in `L.smt`, and the problem is `Unsatisfiable` exactly when its `Query` is refuted |
-| `Problem.unsatisfiable_of_refuted_assumptions` | [`ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | refuting proof assumptions that are among the problem's assertions refutes the problem |
-| `Cvc5.readExpr_sound`, `Cvc5.lowerReadExpr_sound` | [`Cvc5Agrees.lean`](../Noesis/Cvc5Agrees.lean) | cvc5's typed tree, and its CPC lowering, have the value `SmtLib.denote` gives the expression, in the signature's structure with cvc5's arity rules as `op` |
-| `Probes.*` | [`Probes.lean`](../Noesis/Probes.lean) | the Eunoia definition gives the term ethos builds on each probe, or refuses what ethos refuses |
+| `Lexer.readChars_iff` | [`Proof/Lexer.lean`](../Noesis/Proof/Lexer.lean) | the lexer returns exactly the grammar's reading |
+| `Proof.readText_iff`, `Proof.refutedText_iff` | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) | the standalone proof reader is the definition, and refutation of the text is refutation of its terms |
+| `Problem.readProblem_agrees`, `Problem.unsatisfiable_iff` | [`ProblemAgrees.lean`](../Noesis/Proof/ProblemAgrees.lean) | given a `Link`, each assertion the problem reader reads has the value `SmtLib.denote` gives it in `L.smt`, and the problem is `Unsatisfiable` exactly when its `Query` is refuted |
+| `Problem.unsatisfiable_of_refuted_assumptions` | [`ProblemAgrees.lean`](../Noesis/Proof/ProblemAgrees.lean) | refuting proof assumptions that are among the problem's assertions refutes the problem |
+| `Cvc5.readExpr_sound`, `Cvc5.lowerReadExpr_sound` | [`Cvc5Agrees.lean`](../Noesis/Proof/Cvc5Agrees.lean) | cvc5's typed tree, and its CPC lowering, have the value `SmtLib.denote` gives the expression, in the signature's structure with cvc5's arity rules as `op` |
+| `Probes.*` | [`Probes.lean`](../Noesis/Proof/Probes.lean) | the Eunoia definition gives the term ethos builds on each probe, or refuses what ethos refuses |
 
 With the problem, the parser to verify is the SMT-LIB one. A misread proof
 assumption must still be one of the problem's assertions
@@ -468,7 +468,7 @@ The tools' status is as of 2026-12-14.
 
 | | parser | how it reads | status in Noesis |
 | --- | --- | --- | --- |
-| (A) | [cvc5](https://github.com/cvc5/cvc5)'s SMT-LIB parser | built-in symbols, with its own arity rules | [`Cvc5.lean`](../Noesis/Cvc5.lean) models the quantifier-free Boolean and integer fragment of cvc5 `a307c0f79e`, with agreement and lowering theorems. [`probes/cvc5/`](../probes/cvc5/) compares it with cvc5's Term API |
+| (A) | [cvc5](https://github.com/cvc5/cvc5)'s SMT-LIB parser | built-in symbols, with its own arity rules | [`Cvc5.lean`](../Noesis/Proof/Cvc5.lean) models the quantifier-free Boolean and integer fragment of cvc5 `a307c0f79e`, with agreement and lowering theorems. [`probes/cvc5/`](../probes/cvc5/) compares it with cvc5's Term API |
 | (A) | [telos](https://github.com/ajreynol/telos)'s SMT-LIB front end | a symbol table generated from Logos's parser; telos lists the front end as unverified | none yet |
 | (A) | [ethos](https://github.com/cvc5/ethos)'s `reference` reader | the problem read with the signature in scope; `define-fun` becomes an assertion | [`probes/problems/`](../probes/problems/) compares assumption membership with Noesis's readers |
 | (A) | [pathos](https://github.com/daniel-larraz/pathos)'s reference reader | | none yet |
@@ -478,7 +478,7 @@ The tools' status is as of 2026-12-14.
 | (B) | [Logos](https://github.com/cvc5/logos)'s `Logos.Parser.parseProof`, which kairos also uses | a shared parser with a configuration generated from the calculus; Logos lists it as unverified | [`probes/kairos/Assumptions.lean`](../probes/kairos/Assumptions.lean) compares Noesis's assumptions with Logos's. [`probes/kairos/Standalone.lean`](../probes/kairos/Standalone.lean) composes Kairos's soundness with `Proof.refutedText_iff` for the first fragment |
 | (B) | pathos's proof reader | tested rather than verified, per [kanon's glossary](https://github.com/ajreynol/kanon/blob/main/docs/glossary.md#pathos) | none yet |
 | (B) | Noesis's `Proof.readText` | | proved: `Proof.readText_iff` |
-| (C) | ethos's signature reader | | [`Probes.lean`](../Noesis/Probes.lean) proves the definition builds ethos's term on each probe. [`probes/lexer/`](../probes/lexer/) compares the grammar with ethos's lexer. `noesis signature` reads CPC's flattened signature whole |
+| (C) | ethos's signature reader | | [`Probes.lean`](../Noesis/Proof/Probes.lean) proves the definition builds ethos's term on each probe. [`probes/lexer/`](../probes/lexer/) compares the grammar with ethos's lexer. `noesis signature` reads CPC's flattened signature whole |
 
 For (B), kairos reads proofs with Logos's parser, so kairos and Logos are one
 instantiation.
@@ -486,7 +486,11 @@ instantiation.
 ## 10. What has to be trusted
 
 The definitions are the trusted base. No reader appears in any definition's
-footprint, and the readers' theorems are checked by Lean. The counts are from
+footprint, and the readers' theorems are checked by Lean. The files directly in
+[`Noesis/`](../Noesis/) and in [`Noesis/Eunoia/`](../Noesis/Eunoia/) hold the
+definitions and import nothing else from Noesis. The readers and every theorem
+are in [`Noesis/Proof/`](../Noesis/Proof/), and the `noesis` command's printing
+is in [`Noesis/Tool/`](../Noesis/Tool/). The counts are from
 `lake env lean probes/trust/Measure.lean` at the revision of this document,
 after `lake build Noesis`.
 

@@ -1,4 +1,4 @@
-import Noesis.Lexer
+import Noesis.Proof.Lexer
 import Noesis.SmtLib
 
 /-!

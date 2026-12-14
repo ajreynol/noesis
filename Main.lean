@@ -1,7 +1,7 @@
-import Noesis.Lexer
+import Noesis.Proof.Lexer
 import Noesis.Eunoia.Ethos
-import Noesis.Show
-import Noesis.Cvc5Lowering
+import Noesis.Tool.Show
+import Noesis.Proof.Cvc5Lowering
 
 /-!
 # The `noesis` command

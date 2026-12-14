@@ -5,27 +5,36 @@ The specification describes the [target scope](spec.md#scope),
 [coverage](spec.md#safe-mode-baseline) and
 [next milestones](spec.md#what-comes-next).
 
+The Lean files directly in [`Noesis/`](../Noesis/) and in
+[`Noesis/Eunoia/`](../Noesis/Eunoia/) are the definitions, the trusted base
+([frontend.md](frontend.md#10-what-has-to-be-trusted)). The files in
+[`Noesis/Proof/`](../Noesis/Proof/) are the readers and the theorems about them
+and the definitions, checked by Lean. [`Noesis/Tool/`](../Noesis/Tool/) is
+tooling for the `noesis` command.
+
 | file | what it is |
 | --- | --- |
 | [`frontend.md`](frontend.md) | the three definitions (SMT-LIB problems, Eunoia proofs, Eunoia signatures): their shared types and key methods, the trusted base, and the parsers each is meant to be instantiated with |
 | [`spec.md`](spec.md) | the target: the three definitions, what is proved about each parser, the two theorems about a checker's `correct` they serve, and how far the code is from it |
 | [`upstream-requests.md`](upstream-requests.md) | requests and proposed interfaces for upstream tools |
 | [`../Noesis/Sexp.lean`](../Noesis/Sexp.lean) | s-expressions, in logos's shape |
-| [`../Noesis/Lexer.lean`](../Noesis/Lexer.lean) | ethos's lexical grammar, from characters to s-expressions, and a reader proved to return exactly what it allows |
-| [`../Noesis/SmtLib.lean`](../Noesis/SmtLib.lean) | the SMT-LIB definition: what a problem file's assertions mean in an SMT-LIB structure, and the structure of a model of a Eunoia signature. It builds no term |
-| [`../Noesis/Cvc5.lean`](../Noesis/Cvc5.lean) | the typed Boolean and integer trees built by the pinned parser, with operator and declaration checks |
-| [`../Noesis/Cvc5Lowering.lean`](../Noesis/Cvc5Lowering.lean) | CPC lowering and the theorem relating each lowered assertion's value to its typed tree |
-| [`../Noesis/Cvc5Agrees.lean`](../Noesis/Cvc5Agrees.lean) | agreement of supported expressions with the SMT-LIB definition, including parallel `let` |
+| [`../Noesis/Lexer.lean`](../Noesis/Lexer.lean) | ethos's lexical grammar, from characters to s-expressions |
 | [`../Noesis/Eunoia.lean`](../Noesis/Eunoia.lean) | the Eunoia definition: the term an expression of a signature or a proof stands for, with the typing and evaluation that choose an overload and infer a nil terminator with parameters, and the `Query` a problem or a proof comes down to |
 | [`../Noesis/Eunoia/Ethos.lean`](../Noesis/Eunoia/Ethos.lean) | the native operator reductions supplied to the Eunoia definition for the CPC reader |
 | [`../Noesis/Model.lean`](../Noesis/Model.lean) | models of a signature: the value of a term, and `RefutedTerms`, shared by the SMT-LIB and proof definitions |
-| [`../Noesis/Proof.lean`](../Noesis/Proof.lean) | the proof definition: a proof's declarations and assumptions as terms, `Refuted`, the all-or-nothing `readText` reader, and the theorem relating `RefutedText` to refutation of the terms it returns |
-| [`../Noesis/Problem.lean`](../Noesis/Problem.lean) | the problem reader: SMT-LIB text into terms of a signature, substituting a `let` unless that would capture, with the `Link` that its theorem assumes: SMT-LIB's operators and facts about a model of the signature |
-| [`../Noesis/ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | reader agreement and the theorem carrying refutation of a subset of the assertions to the problem |
-| [`../Noesis/Probes.lean`](../Noesis/Probes.lean) | the Eunoia definition against ethos: the binding probes, cases of sugar, overloads and nil terminators with parameters, each proved to give the term ethos builds; and the problem reader on the capture and quoting witnesses, `let` and functions |
-| [`../Noesis/Show.lean`](../Noesis/Show.lean) | tooling, not a definition: prints terms, and reads a file one command at a time so that a command with no meaning can be reported and stepped over |
-| [`../Noesis/Capture.lean`](../Noesis/Capture.lean) | one text that is a refuted CPC proof and a satisfiable SMT-LIB problem, because only Eunoia captures |
-| [`../Noesis/Examples.lean`](../Noesis/Examples.lean) | the three parser bugs of logos #552, written as problem files, each proved to change a satisfiable assertion into an unsatisfiable one |
+| [`../Noesis/SmtLib.lean`](../Noesis/SmtLib.lean) | the SMT-LIB definition: what a problem file's assertions mean in an SMT-LIB structure, and the structure of a model of a Eunoia signature. It builds no term |
+| [`../Noesis/Proof.lean`](../Noesis/Proof.lean) | the proof definition: a proof's declarations and assumptions as terms, `Refuted`, and `RefutedText` of standalone proof text |
+| [`../Noesis/Proof/Lexer.lean`](../Noesis/Proof/Lexer.lean) | the lexer and bracket matcher, proved to return exactly what the grammar allows |
+| [`../Noesis/Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) | the all-or-nothing `readText` reader of standalone proof text, and the theorem relating `RefutedText` to refutation of the terms it returns |
+| [`../Noesis/Proof/Problem.lean`](../Noesis/Proof/Problem.lean) | the problem reader: SMT-LIB text into terms of a signature, substituting a `let` unless that would capture, with the `Link` that its theorem assumes: SMT-LIB's operators and facts about a model of the signature |
+| [`../Noesis/Proof/ProblemAgrees.lean`](../Noesis/Proof/ProblemAgrees.lean) | reader agreement and the theorem carrying refutation of a subset of the assertions to the problem |
+| [`../Noesis/Proof/Cvc5.lean`](../Noesis/Proof/Cvc5.lean) | the typed Boolean and integer trees built by the pinned parser, with operator and declaration checks |
+| [`../Noesis/Proof/Cvc5Lowering.lean`](../Noesis/Proof/Cvc5Lowering.lean) | CPC lowering and the theorem relating each lowered assertion's value to its typed tree |
+| [`../Noesis/Proof/Cvc5Agrees.lean`](../Noesis/Proof/Cvc5Agrees.lean) | agreement of supported expressions with the SMT-LIB definition, including parallel `let` |
+| [`../Noesis/Proof/Examples.lean`](../Noesis/Proof/Examples.lean) | the three parser bugs of logos #552, written as problem files, each proved to change a satisfiable assertion into an unsatisfiable one |
+| [`../Noesis/Proof/Probes.lean`](../Noesis/Proof/Probes.lean) | the Eunoia definition against ethos: the binding probes, cases of sugar, overloads and nil terminators with parameters, each proved to give the term ethos builds; and the problem reader on the capture and quoting witnesses, `let` and functions |
+| [`../Noesis/Proof/Capture.lean`](../Noesis/Proof/Capture.lean) | one text that is a refuted CPC proof and a satisfiable SMT-LIB problem, because only Eunoia captures |
+| [`../Noesis/Tool/Show.lean`](../Noesis/Tool/Show.lean) | tooling, not a definition: prints terms, and reads a file one command at a time so that a command with no meaning can be reported and stepped over |
 | [`../probes/binding/`](../probes/binding/) | eight small proofs that show how ethos binds names, each with its expected verdict. `run.sh path/to/ethos` checks them |
 | [`../probes/lexer/`](../probes/lexer/) | compares the grammar with ethos's own lexer, on files and on random text. `run.sh path/to/ethos-checkout [FILE...]` builds ethos's lexer and runs it |
 | [`../probes/terms/`](../probes/terms/) | compares how Noesis and Ethos read proof assumptions. `run.sh path/to/ethos SIGNATURE PROOF...` runs it. The safe-mode baseline documents the cvc5 invocation. `cvc5-proofs.sh` was used for the unrestricted run |

@@ -1,6 +1,6 @@
 import Noesis.Eunoia.Ethos
-import Noesis.Problem
-import Noesis.Proof
+import Noesis.Proof.Problem
+import Noesis.Proof.ProofReader
 
 /-!
 # The Eunoia definition against ethos

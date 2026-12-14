@@ -1,5 +1,5 @@
-import Noesis.Cvc5
-import Noesis.ProblemAgrees
+import Noesis.Proof.Cvc5
+import Noesis.Proof.ProblemAgrees
 
 /-!
 # Lowering the typed cvc5 trees to CPC

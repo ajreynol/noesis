@@ -1,6 +1,6 @@
-import Noesis.Examples
-import Noesis.Proof
-import Noesis.Probes
+import Noesis.Proof.Examples
+import Noesis.Proof.ProofReader
+import Noesis.Proof.Probes
 
 /-!
 # What capture changes

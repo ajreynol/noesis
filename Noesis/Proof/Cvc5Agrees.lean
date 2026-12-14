@@ -1,4 +1,4 @@
-import Noesis.Cvc5Lowering
+import Noesis.Proof.Cvc5Lowering
 
 /-!
 # Agreement with SMT-LIB expressions

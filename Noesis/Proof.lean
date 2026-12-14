@@ -107,31 +107,8 @@ def standalone (cmds : List Sexp) : Bool :=
     | .expr (.atom "include" :: _) | .expr (.atom "reference" :: _) => false
     | _ => true
 
-/-- Read all declarations and assumptions over an already elaborated signature. -/
-def readText (sig : Scope) (text : String) : Option Query := do
-  let cmds ← Lexer.readText .proof text
-  if standalone cmds then elaborate sig cmds else none
-
-/-- The reader returns exactly the declarations and assumptions the text writes. -/
-theorem readText_iff {sig : Scope} {text : String} {p : Query} :
-    readText sig text = some p ↔
-      ∃ cmds, Lexer.Reads .proof text.toList cmds ∧
-        standalone cmds = true ∧ elaborate sig cmds = some p := by
-  simp [readText, Option.bind_eq_bind, Option.bind_eq_some_iff, Lexer.readText_iff]
-
 /-- The declarations and assumptions of this standalone text have a meaning and are refuted. -/
 def RefutedText (sig : Scope) (text : String) : Prop :=
   ∃ cmds, Lexer.Reads .proof text.toList cmds ∧ standalone cmds = true ∧ Refuted M sig cmds
-
-/-- A checker can establish refutation using the exact declarations and assumptions read. -/
-theorem refutedText_iff {sig : Scope} {text : String} :
-    RefutedText M sig text ↔
-      ∃ p, readText sig text = some p ∧ M.RefutedTerms sig p.consts p.formulas := by
-  constructor
-  · rintro ⟨cmds, hlex, hstandalone, p, helab, hrefuted⟩
-    exact ⟨p, readText_iff.mpr ⟨cmds, hlex, hstandalone, helab⟩, hrefuted⟩
-  · rintro ⟨p, hread, hrefuted⟩
-    obtain ⟨cmds, hlex, hstandalone, helab⟩ := readText_iff.mp hread
-    exact ⟨cmds, hlex, hstandalone, p, helab, hrefuted⟩
 
 end Noesis.Proof

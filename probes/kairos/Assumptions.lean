@@ -1,4 +1,4 @@
-import Noesis.Proof
+import Noesis.Proof.ProofReader
 import Noesis.Eunoia.Ethos
 import Kairos.Checker.Api
 import Kairos.Translate.Check

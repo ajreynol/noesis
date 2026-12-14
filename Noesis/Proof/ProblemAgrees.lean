@@ -1,4 +1,4 @@
-import Noesis.Problem
+import Noesis.Proof.Problem
 
 /-!
 # The problem reader agrees with the SMT-LIB definition

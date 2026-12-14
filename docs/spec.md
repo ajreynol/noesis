@@ -32,7 +32,7 @@ revision, invocation and signature snapshot when measuring safe-mode coverage.
 
 ## cvc5 parser model
 
-[`Cvc5.lean`](../Noesis/Cvc5.lean) models Boolean and integer assertions before
+[`Cvc5.lean`](../Noesis/Proof/Cvc5.lean) models Boolean and integer assertions before
 preprocessing in cvc5 `a307c0f79e`, using default parsing and the [safe-mode
 baseline](#safe-mode-baseline) options. Supported scripts start with
 `set-logic` for `QF_UF`, `QF_LIA`, `QF_NIA`, `QF_UFLIA` or `QF_UFNIA`
@@ -59,10 +59,10 @@ default parsing mode.
 [cvc5 term construction](https://github.com/cvc5/cvc5/blob/a307c0f79e8ffaade9c7d518fc092209e99ab178/src/api/cpp/cvc5.cpp#L5609-L5673),
 [SMT-LIB standard](https://smt-lib.org/papers/smt-lib-reference-v2.7-r2025-07-07.pdf#page=44)
 
-[`Cvc5Agrees.lean`](../Noesis/Cvc5Agrees.lean) proves that when the SMT-LIB
+[`Cvc5Agrees.lean`](../Noesis/Proof/Cvc5Agrees.lean) proves that when the SMT-LIB
 definition gives a supported expression a value, the typed tree has that same
 value under the corresponding interpretation.
-[`Cvc5Lowering.lean`](../Noesis/Cvc5Lowering.lean) proves that every
+[`Cvc5Lowering.lean`](../Noesis/Proof/Cvc5Lowering.lean) proves that every
 successfully lowered assertion preserves the typed tree's value. Lowering
 uses the integer nil terminators `0` and `1` and distinguishes CPC's unary
 and binary minus declarations. The lowered `distinct` asserts disequality
@@ -118,13 +118,13 @@ CPC's signature, where `(or a b c)` is `(or a (or b (or c false)))`. That has
 the SMT-LIB value only because `or` is associative and `false` is its identity.
 Eunoia does not require that of a nil terminator, so the theorem assumes it, and
 each calculus proves it for its operators. `Link` in
-[`Problem.lean`](../Noesis/Problem.lean) states it, with the other facts about
+[`Problem.lean`](../Noesis/Proof/Problem.lean) states it, with the other facts about
 a model of the signature that SMT-LIB's reading needs.
 
 `unsatisfiable_of_refuted_assumptions` composes these facts in Lean. It uses
 assumption membership under the problem's declarations, the refutation of
 those assumptions, and definedness of every assertion. The checker integration
-must supply those facts in the same model. [Problem agreement](../Noesis/ProblemAgrees.lean)
+must supply those facts in the same model. [Problem agreement](../Noesis/Proof/ProblemAgrees.lean)
 
 **Without the problem:**
 
@@ -143,7 +143,7 @@ Logos printed `correct` for proofs whose assumptions were satisfiable.
 | layer | the definition | the parser |
 | --- | --- | --- |
 | bytes to characters | none: UTF-8 decoding is trusted | Lean's |
-| characters to s-expressions | a grammar, as a relation between characters and a list of `Sexp`: `Reads` in [`Lexer.lean`](../Noesis/Lexer.lean) | a lexer and bracket matcher, `readChars`, proved to return exactly what the grammar allows |
+| characters to s-expressions | a grammar, as a relation between characters and a list of `Sexp`: `Reads` in [`Lexer.lean`](../Noesis/Lexer.lean) | a lexer and bracket matcher, `readChars` in [`Proof/Lexer.lean`](../Noesis/Proof/Lexer.lean), proved to return exactly what the grammar allows |
 | s-expressions to meaning | one per language, below | a reader into the checker's terms, proved to agree with it |
 
 The grammars are close and not equal. A CPC proof writes the rational `49/100`,
@@ -357,10 +357,10 @@ integration also uses Kairos's verification build.
 
 | part | exists | missing |
 | --- | --- | --- |
-| characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs, a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
-| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `Satisfiable` and `Unsatisfiable`. [`Problem.lean`](../Noesis/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`, with agreement proved in [`ProblemAgrees.lean`](../Noesis/ProblemAgrees.lean) | [the typed cvc5 model](../Noesis/Cvc5.lean) covers the quantifier-free fragment. Extend it to quantified safe-mode inputs |
+| characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs. [`Proof/Lexer.lean`](../Noesis/Proof/Lexer.lean): a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
+| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `Satisfiable` and `Unsatisfiable`. [`Problem.lean`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`, with agreement proved in [`ProblemAgrees.lean`](../Noesis/Proof/ProblemAgrees.lean) | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. Extend it to quantified safe-mode inputs |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
-| CPC | [`Proof.lean`](../Noesis/Proof.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
+| CPC | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
 | the two theorems | `unsatisfiable_of_refuted_assumptions` for reference checking given a `Link` between models, and `refutedText_iff` for the standalone proof reader | the reference path still needs the hypotheses from the checker's model and verdict |
 
 **The lexical grammar is ethos's, as far as testing can show.** The theorem
@@ -375,7 +375,7 @@ finite-field literals such as `#f5m7`, which are not SMT-LIB. The grammar is
 still trusted: a test is not a proof.
 
 **The Eunoia definition gives ethos's terms on every probe.**
-[`Probes.lean`](../Noesis/Probes.lean) proves, for the eight binding probes,
+[`Probes.lean`](../Noesis/Proof/Probes.lean) proves, for the eight binding probes,
 three more cases of binding, nine of sugar, two of declarations, eight of types
 and ten literals, that the definition builds the term ethos `e13c7a42` builds,
 or refuses what ethos refuses. The cases of types follow
@@ -484,7 +484,7 @@ that a term's value depends only on the variables it mentions.
 The reader refuses `define-fun`, and operators declared `:pairwise` or
 `:arg-list`, or with a nil terminator that is neither a constant nor a literal.
 It accepts `(and a)`, which SMT-LIB does not allow, as ethos does: as
-`(and a true)`. [`Probes.lean`](../Noesis/Probes.lean) checks in Lean's kernel
+`(and a true)`. [`Probes.lean`](../Noesis/Proof/Probes.lean) checks in Lean's kernel
 that the reader refuses the capture witness of logos #552 and reads the quoting
 witness correctly, and that a function's type is the one a proof gives it.
 
@@ -503,14 +503,14 @@ operators, whose nil terminator needs a type; the overloaded `-`; `distinct`;
 and indexed operators. After those come symbols of sorts that `declare-sort` or
 a datatype declares, which neither reader has yet. `define-fun` keeps out 38.
 
-**Capture decides a verdict.** [`Capture.lean`](../Noesis/Capture.lean) reads
+**Capture decides a verdict.** [`Capture.lean`](../Noesis/Proof/Capture.lean) reads
 one text both ways. As a CPC proof, `(define f ((y Int)) (exists ((x Int)) (not
 (= y x))))` and `(assume @p (exists ((x Int)) (f x)))` assume `∃x. ∃x. x ≠ x`,
 and the proof is refuted. As an SMT-LIB problem, with `define-fun` and `assert`,
 the assertion is `∃x. ∃x′. x ≠ x′`, and the problem is satisfiable.
 
 **Two of the three examples are SMT-LIB facts.**
-[`Examples.lean`](../Noesis/Examples.lean) proves, for each witness of logos
+[`Examples.lean`](../Noesis/Proof/Examples.lean) proves, for each witness of logos
 #552, that the text means something satisfiable and that logos's old reading did
 not. The witnesses were proofs, and are written there as problem files. Witness
 1, `|x|` and `x` as one symbol, holds under both binding rules: that is probe 1.
@@ -578,7 +578,7 @@ its own proof-rule checks for a verdict.
 directive, or if the elaborator cannot read an assumption or declaration.
 `Proof.readText_iff` states exact agreement with the grammar and elaborator.
 `refutedText_iff` lets the caller prove refutation of the original text from
-refutation of the returned terms. [`Capture.lean`](../Noesis/Capture.lean)
+refutation of the returned terms. [`Capture.lean`](../Noesis/Proof/Capture.lean)
 exercises the theorem on a quoted binder and a capturing macro and checks
 that an unreadable later assumption causes the entire read to fail.
 
