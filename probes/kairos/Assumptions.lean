@@ -19,10 +19,10 @@ def toLogos (consts : List (String × Eo.Term)) : Term → Option Eo.Term
       | _ => c
     (consts.lookup c).orElse fun _ => do
       let op ← Eo.parserConfig.ops.find? (·.name == name)
-      op.build []
+      Eo.parserHeadTerm op.head []
   | .var x ty => do
-    let mkVar ← Eo.parserConfig.mkVar
-    pure (mkVar x (← toLogos consts ty))
+    let mkVar ← Eo.parserBuilder.var
+    return (mkVar x (Eo.ParserTerm.ofTerm (← toLogos consts ty))).value
   | .app f a => return .Apply (← toLogos consts f) (← toLogos consts a)
   | .numeral n => some (.Numeral n)
   | _ => none
@@ -31,7 +31,8 @@ def check (sig : Scope) (text : String) : Except String Unit := do
   let some p := Proof.readText sig text | throw "Noesis could not read the proof"
   -- For fresh constant declarations only, Logos numbers them from one, in order.
   let some consts := p.consts.zipIdx.mapM (fun ((name, ty), i) => do
-    return (name, Eo.parserConfig.mkUConst (i + 1) (← toLogos [] ty)))
+    let type := Eo.ParserTerm.ofTerm (← toLogos [] ty)
+    return (name, (Eo.parserBuilder.uconst name (i + 1) type).value))
     | throw "a declaration type could not be translated"
   let some assums := p.formulas.mapM (toLogos consts)
     | throw "an assumption could not be translated"
@@ -45,7 +46,7 @@ def check (sig : Scope) (text : String) : Except String Unit := do
 
 def run (sigFile : String) (proofs : List String) : IO Unit := do
   let signature ← IO.FS.readFile sigFile
-  let some sig := (Lexer.readText .signature signature).bind (elabSignature Scope.builtin)
+  let some sig := readSignatureText Scope.builtin signature
     | throw (IO.userError s!"{sigFile}: Noesis could not read the signature")
   for proof in proofs do
     match check sig (← IO.FS.readFile proof) with

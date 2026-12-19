@@ -32,9 +32,9 @@ inductive Ty where
   | bool
   | int
 
-def toySort : Sexp → Option Ty
-  | .atom "Bool" => some .bool
-  | .atom "Int" => some .int
+def toySort : Syntax.SortExpr → Option Ty
+  | .name "Bool" => some .bool
+  | .name "Int" => some .int
   | _ => none
 
 def toyInSort : Ty → Val → Prop
@@ -77,8 +77,10 @@ syntax "meaning_simp" (" [" Lean.Parser.Tactic.simpLemma,* "]")? (Lean.Parser.Ta
 macro_rules
   | `(tactic| meaning_simp $[[$extra,*]]? $[$loc]?) => do
     let extra := extra.map (·.getElems) |>.getD #[]
-    `(tactic| simp [problemMeaning, denote, denoteList, letBindings, denoteAtom, applyName,
-      quantify, paramNames, symbolName, numeralValue, reservedWords, skippedCommands,
+    `(tactic| simp [problemMeaning, meaning, Syntax.problem, Syntax.command, Syntax.term,
+      Syntax.symbol, Syntax.terms, Syntax.bindings, Syntax.sort, Syntax.sortedVar, List.mapM, List.mapM.loop,
+      denote, denoteList, letBindings, denoteAtom, applyName,
+      quantify, paramNames, symbolName, numeralValue, reservedWords,
       Env.bind, Env.bindAll, Env.bindEntries, Env.empty, Toy, toySort, toyInSort, toyOp,
       Structure.true, Option.bind_some, $extra,*] $[$loc]?)
 

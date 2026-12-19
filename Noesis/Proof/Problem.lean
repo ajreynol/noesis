@@ -1,11 +1,12 @@
 import Noesis.SmtLib
+import Noesis.Proof.SyntaxReader
 
 /-!
 # Reading an SMT-LIB problem into terms of a signature
 
 A checker given the problem compares the proof's assumptions with the problem's
-assertions, as terms of the signature. This file reads a problem into such terms
-and proves that the reading is right: under every interpretation, each term has
+assertions, as terms of the signature. This file reads a problem into such terms.
+`ProblemAgrees` proves that under every interpretation, each term has
 the value its text has, as `Noesis.SmtLib` defines it. So the problem is
 unsatisfiable exactly when its terms are refuted, as `Noesis.Model` values them.
 
@@ -49,6 +50,7 @@ It refuses what its theorem does not cover:
 namespace Noesis.Problem
 
 open Noesis.Eunoia
+open Noesis.SmtLib.Syntax (SortExpr SortedVar Expr Command)
 open Noesis.Model (appO applyAllO applyAllV)
 
 /-! ## The reader -/
@@ -105,10 +107,10 @@ def Locals.bindTerms (Δ : Locals) : List (String × Term) → Locals
   | (x, t) :: rest => (Δ.bind x (.term t)).bindTerms rest
 
 /-- The terms of a list of sort expressions. -/
-def readSorts (sig : Scope) : List Sexp → Option (List Term)
+def readSorts (sig : Scope) : List SortExpr → Option (List Term)
   | [] => some []
   | s :: ss => do
-    let t ← sig.readSort s
+    let t ← sig.readSort s.toSexp
     let ts ← readSorts sig ss
     some (t :: ts)
 
@@ -117,9 +119,9 @@ The sort of `(declare-fun f (S1 … Sn) S)` as a term: `(-> S1 (-> … (-> Sn S)
 which is how the Eunoia definition reads `(-> S1 … Sn S)`, as cvc5 writes the
 declaration in a proof. With no arguments it is `S`.
 -/
-def funSort (sig : Scope) (args : List Sexp) (s : Sexp) : Option Term := do
+def funSort (sig : Scope) (args : List SortExpr) (s : SortExpr) : Option Term := do
   let tys ← readSorts sig args
-  let ty ← sig.readSort s
+  let ty ← sig.readSort s.toSexp
   some (rightNest "->" (tys ++ [ty]))
 
 /-- A nil terminator this reader accepts: a constant of the signature, or a literal. -/
@@ -167,14 +169,13 @@ def sigApply (sig : Scope) (x : String) (ts : List Term) : Option Term := do
   if sugarOk sig attr ts.length then desugar sig c attr ts else none
 
 /-- A quantifier's variables, `((x S) …)`: each name with the term of its sort. -/
-def sortedVars (sig : Scope) : List Sexp → Option (List (String × Term))
+def sortedVars (sig : Scope) : List SortedVar → Option (List (String × Term))
   | [] => some []
-  | .expr [.atom y, s] :: rest => do
+  | (y, s) :: rest => do
     let name ← SmtLib.symbolName y
-    let ty ← sig.readSort s
+    let ty ← sig.readSort s.toSexp
     let vs ← sortedVars sig rest
     some ((name, ty) :: vs)
-  | _ => none
 
 /--
 The quantifier `q` over the variables `vs`, as a term: `(q (cons x … nil) body)`,
@@ -194,7 +195,7 @@ mutual
 The term an SMT-LIB expression stands for, with the names of `Δ` and then those
 of the signature in scope.
 -/
-def readExpr (sig : Scope) (Δ : Locals) : Sexp → Option Term
+def readExpr (sig : Scope) (Δ : Locals) : Expr → Option Term
   | .atom a =>
     match SmtLib.numeralValue a with
     | some n => some (.numeral n)
@@ -206,19 +207,19 @@ def readExpr (sig : Scope) (Δ : Locals) : Sexp → Option Term
       | some (.term t) => some t
       | some .captured => none
       | none => sigApply sig x []
-  | .expr [.atom "let", .expr bindings, body] => do
+  | .letE bindings body => do
     -- Every expression is read with `Δ` in scope: SMT-LIB's `let` is parallel.
     let bs ← readBindings sig Δ bindings
     readExpr sig (Δ.bindTerms bs) body
-  | .expr [.atom "forall", .expr vars, body] => do
+  | .forallE vars body => do
     let vs ← sortedVars sig vars
     let t ← readExpr sig (Δ.bindVars vs) body
     quantTerm sig "forall" vs t
-  | .expr [.atom "exists", .expr vars, body] => do
+  | .existsE vars body => do
     let vs ← sortedVars sig vars
     let t ← readExpr sig (Δ.bindVars vs) body
     quantTerm sig "exists" vs t
-  | .expr (.atom f :: arg :: args) => do
+  | .app f (arg :: args) => do
     let x ← SmtLib.symbolName f
     let ts ← readExprs sig Δ (arg :: args)
     match Δ x with
@@ -226,10 +227,10 @@ def readExpr (sig : Scope) (Δ : Locals) : Sexp → Option Term
     | some (.var ty) => some (applyAll (.var x ty) ts)
     | some (.term _) | some .captured => none
     | none => sigApply sig x ts
-  | _ => none
+  | .app _ [] => none
 
 /-- The terms of a list of expressions, all with `Δ` in scope. -/
-def readExprs (sig : Scope) (Δ : Locals) : List Sexp → Option (List Term)
+def readExprs (sig : Scope) (Δ : Locals) : List Expr → Option (List Term)
   | [] => some []
   | s :: ss => do
     let t ← readExpr sig Δ s
@@ -237,14 +238,13 @@ def readExprs (sig : Scope) (Δ : Locals) : List Sexp → Option (List Term)
     some (t :: ts)
 
 /-- The bindings of a `let`, `((y e) …)`: each name with the term of its expression. -/
-def readBindings (sig : Scope) (Δ : Locals) : List Sexp → Option (List (String × Term))
+def readBindings (sig : Scope) (Δ : Locals) : List (String × Expr) → Option (List (String × Term))
   | [] => some []
-  | .expr [.atom y, e] :: rest => do
+  | (y, e) :: rest => do
     let name ← SmtLib.symbolName y
     let t ← readExpr sig Δ e
     let bs ← readBindings sig Δ rest
     some ((name, t) :: bs)
-  | _ => none
 
 end
 
@@ -264,28 +264,31 @@ def declared (sig : Scope) (Δ : Locals) (x : String) (sort : Option Term) :
 What a problem declares and asserts, with `Δ` in scope. Commands after the first
 `check-sat` are not read, and a problem with none has no reading.
 -/
-def readProblemIn (sig : Scope) (Δ : Locals) : List Sexp → Option Query
+def readProblemIn (sig : Scope) (Δ : Locals) : List Command → Option Query
   | [] => none
-  | .expr [.atom "check-sat"] :: _ => some ⟨[], []⟩
-  | .expr [.atom "declare-const", .atom x, s] :: rest => do
-    let (name, ty) ← declared sig Δ x (sig.readSort s)
+  | .checkSat :: _ => some ⟨[], []⟩
+  | .declareConst x s :: rest => do
+    let (name, ty) ← declared sig Δ x (sig.readSort s.toSexp)
     let p ← readProblemIn sig (Δ.bind name .const) rest
     some { p with consts := (name, ty) :: p.consts }
-  | .expr [.atom "declare-fun", .atom x, .expr args, s] :: rest => do
+  | .declareFun x args s :: rest => do
     let (name, ty) ← declared sig Δ x (funSort sig args s)
     let p ← readProblemIn sig (Δ.bind name .const) rest
     some { p with consts := (name, ty) :: p.consts }
-  | .expr [.atom "assert", F] :: rest => do
+  | .assertion F :: rest => do
     let t ← readExpr sig Δ F
     let p ← readProblemIn sig Δ rest
     some { p with formulas := t :: p.formulas }
-  | .expr (.atom c :: _) :: rest =>
-    if c ∈ SmtLib.skippedCommands then readProblemIn sig Δ rest else none
-  | _ => none
+  | .setLogic _ :: rest | .setInfo .. :: rest | .setOption .. :: rest => readProblemIn sig Δ rest
+  | .defineFun .. :: _ | .exit :: _ => none
 
 /-- What a problem declares and asserts, over the scope `sig` that its signature leaves. -/
 def readProblem (sig : Scope) (problem : List Sexp) : Option Query :=
-  readProblemIn sig .empty problem
+  (SmtLib.Syntax.problem problem).bind (readProblemIn sig .empty)
+
+/-- Read the first query from text, including both grammar layers. -/
+def readText (sig : Scope) (text : String) : Option Query :=
+  (SmtLib.Syntax.readProblem text).bind (readProblemIn sig .empty)
 
 /-! ## Values
 
@@ -382,8 +385,8 @@ abbrev Link.smt {N : Model} {sig : Scope} (L : Link N sig) : SmtLib.Structure :=
   SmtLib.Structure.ofSignature N sig L.op
 
 /-- A sort expression denotes the sort its term in the signature denotes. -/
-theorem Link.sort_eq {N : Model} {sig : Scope} (L : Link N sig) (s : Sexp) (ty : Term)
-    (h : sig.readSort s = some ty) : L.smt.sort s = N.sort ty := by
+theorem Link.sort_eq {N : Model} {sig : Scope} (L : Link N sig) (s : SortExpr) (ty : Term)
+    (h : sig.readSort s.toSexp = some ty) : L.smt.sort s = N.sort ty := by
   simp [h]
 
 /-- A declared function is applied to its arguments one at a time, as the signature applies it. -/

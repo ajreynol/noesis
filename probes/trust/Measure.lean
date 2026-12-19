@@ -10,6 +10,8 @@ definition bodies. Stop at imports outside Noesis and at theorem proof bodies.
 Count distinct source lines covered by Lean's recorded declaration ranges,
 including comments and blank lines inside those ranges. A declaration without
 a recorded range contributes to the declaration count only. Groups overlap.
+The specification must stay independent of the readers, proofs and tooling.
+Each concrete grammar may use its own module and the shared s-expressions.
 The axiom report follows proof bodies using Lean's `#print axioms` machinery.
 -/
 
@@ -74,16 +76,40 @@ private def report (label : String) (roots : Array Name) : CoreM Unit := do
 set_option maxHeartbeats 0 in
 run_cmd Lean.Elab.Command.liftCoreM do
   let grammar := #[``Lexer.Reads]
+  let smtGrammar := #[``SmtLib.Syntax.problem]
+  let proofGrammar := #[``Eunoia.Syntax.proof, ``Eunoia.Syntax.standalone]
+  let sigGrammar := #[``Eunoia.Syntax.signature]
   let smt := #[``SmtLib.Unsatisfiable]
   let smtSignature := #[``SmtLib.Structure.ofSignature]
   let signature := #[``Eunoia.elabSignature]
   let model := #[``Model.RefutedTerms]
   let proof := #[``Proof.RefutedText]
-  let specification := grammar ++ smt ++ smtSignature ++ signature ++ proof
+  let specification := grammar ++ #[``SmtLib.UnsatisfiableText] ++ smtSignature ++ signature ++ proof
   let ethos := #[``Eunoia.Scope.builtin]
+  let boolInt := #[``SmtLib.BoolInt.smt]
+  let reference := #[``SmtLib.UnsatisfiableText] ++ boolInt
+  for (dep, _) in (← measure reference).toList do
+    unless dep == `Noesis.Lexer || dep == `Noesis.Sexp || (`Noesis.SmtLib).isPrefixOf dep do
+      throwError "Boolean/integer reference conclusion depends on {dep}"
+  for (mod, roots) in [(`Noesis.SmtLib.Syntax, smtGrammar),
+      (`Noesis.Eunoia.Syntax, proofGrammar ++ sigGrammar)] do
+    for (dep, _) in (← measure roots).toList do
+      unless dep == mod || dep == `Noesis.Sexp do
+        throwError "concrete grammar {mod} depends on {dep}"
+  for (dep, _) in (← measure (specification ++ ethos ++ boolInt)).toList do
+    if ((`Noesis.Proof).isPrefixOf dep && dep != `Noesis.Proof) || (`Noesis.Tool).isPrefixOf dep then
+      throwError "specification depends on {dep}"
   IO.println "Specifications (overlapping source footprints)"
   report "Lexical grammar" grammar
+  report "SMT-LIB concrete grammar" smtGrammar
+  report "Eunoia proof grammar" proofGrammar
+  report "Eunoia signature grammar" sigGrammar
+  report "Combined concrete grammars" (smtGrammar ++ proofGrammar ++ sigGrammar)
+  report "All grammar layers" (grammar ++ smtGrammar ++ proofGrammar ++ sigGrammar)
   report "SMT-LIB unsatisfiability (A), over any structure" smt
+  report "SMT-LIB unsatisfiability from text (A)" #[``SmtLib.UnsatisfiableText]
+  report "Boolean and integer structure" boolInt
+  report "Boolean and integer reference conclusion" reference
   report "SMT-LIB structure of a signature (A)" smtSignature
   report "SMT-LIB unsatisfiability over a signature (A)" (smt ++ smtSignature)
   report "Eunoia typing and evaluation (C)" #[``Eunoia.Scope.typeOf, ``Eunoia.Scope.eval]
@@ -94,6 +120,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   report "Combined generic specification" specification
   report "Ethos initial scope" ethos
   report "Combined specification with Ethos" (specification ++ ethos)
+  report "Combined specification with Ethos and Boolean/integer structure" (specification ++ ethos ++ boolInt)
 
   IO.println "\nReader and model dependencies (overlapping source footprints)"
   report "Executable lexer and bracket matcher" #[``Lexer.readChars]
@@ -103,11 +130,18 @@ run_cmd Lean.Elab.Command.liftCoreM do
   report "Typed cvc5 reader and CPC lowering" #[``Cvc5.readText, ``Cvc5.lowerScript]
 
   IO.println "\nLean axioms used by reader and refutation theorems"
-  for theoremName in #[``Lexer.readChars_iff, ``Problem.readProblem_agrees,
+  for theoremName in #[``Lexer.readChars_iff, ``SmtLib.Syntax.readProblem_iff,
+      ``Eunoia.Syntax.readSignature_iff, ``Eunoia.Syntax.readProof_iff, ``Eunoia.readSignatureText_iff,
+      ``Problem.readProblem_agrees, ``Problem.readText_iff, ``Problem.unsatisfiableText_iff,
       ``Proof.readText_iff, ``Proof.refutedText_iff,
-      ``Problem.unsatisfiable_of_refuted_assumptions, ``Cvc5.lowerReadExpr_sound] do
-    let axioms := (← collectAxioms theoremName).toList.map toString
-    let summary := if axioms.isEmpty then "none" else String.intercalate ", " axioms
+      ``Problem.unsatisfiable_of_refuted_assumptions, ``Cvc5.lowerReadExpr_sound,
+      ``Cvc5.Reference.readText_typed, ``Cvc5.Reference.readText_agrees,
+      ``Cvc5.Reference.unsatisfiableText_of_refuted] do
+    let axioms ← collectAxioms theoremName
+    for ax in axioms do
+      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "{theoremName} depends on unexpected axiom {ax}"
+    let summary := if axioms.isEmpty then "none" else String.intercalate ", " (axioms.toList.map toString)
     IO.println s!"{theoremName}: {summary}"
 
 end Noesis.TrustProbe

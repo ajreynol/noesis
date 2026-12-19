@@ -11,6 +11,8 @@ becomes a variadic term, a fold, or a chain.
 
 namespace Noesis.Cvc5
 
+open Noesis.SmtLib.Syntax (SortExpr Command)
+
 inductive BaseSort where
   | bool | int
   deriving DecidableEq, BEq, Repr
@@ -19,9 +21,9 @@ def BaseSort.name : BaseSort → String
   | .bool => "Bool"
   | .int => "Int"
 
-def readSort : Sexp → Option BaseSort
-  | .atom "Bool" | .atom "|Bool|" => some .bool
-  | .atom "Int" | .atom "|Int|" => some .int
+def readSort : SortExpr → Option BaseSort
+  | .name "Bool" | .name "|Bool|" => some .bool
+  | .name "Int" | .name "|Int|" => some .int
   | _ => none
 
 structure Logic where
@@ -151,13 +153,12 @@ def checkArguments (k : Kind) (sorts : List BaseSort) : Bool :=
 
 def readSymbol (atom : String) : Option String := do
   let name ← SmtLib.symbolName atom
-  let initial := fun c : Char => c.isAlpha || "~!@$%^&*_-+=<>.?/".contains c
   if atom.startsWith "|" then
     if name.toList.all (fun c => c != '\\' && c != '|') then some name else none
   else
     match name.toList with
     | c :: rest =>
-      if initial c && rest.all (fun d => initial d || d.isDigit) then some name else none
+      if Lexer.isSymbolStart c && rest.all (Lexer.isSymbolChar .proof) then some name else none
     | [] => none
 
 inductive Binding where
@@ -206,30 +207,29 @@ def applyName (logic : Logic) (env : Env) (f : String) (args : List Expr) : Opti
 
 mutual
 
-def readExpr (logic : Logic) (env : Env) : Sexp → Option Expr
+def readExpr (logic : Logic) (env : Env) : SmtLib.Syntax.Expr → Option Expr
   | .atom a => readAtom env a
-  | .expr [.atom "let", .expr bindings, body] => do
+  | .letE bindings body => do
     let bs ← readBindings logic env bindings
     if !bs.isEmpty then
       readExpr logic (bs.reverse ++ env) body
     else none
-  | .expr (.atom f :: args) => do
+  | .app f args => do
     let ts ← readExprs logic env args
     applyName logic env f ts
-  | _ => none
+  | .forallE .. | .existsE .. => none
 
-def readExprs (logic : Logic) (env : Env) : List Sexp → Option (List Expr)
+def readExprs (logic : Logic) (env : Env) : List SmtLib.Syntax.Expr → Option (List Expr)
   | [] => some []
   | a :: as => do
     return (← readExpr logic env a) :: (← readExprs logic env as)
 
-def readBindings (logic : Logic) (env : Env) : List Sexp → Option Env
+def readBindings (logic : Logic) (env : Env) : List (String × SmtLib.Syntax.Expr) → Option Env
   | [] => some []
-  | .expr [.atom a, e] :: rest => do
+  | (a, e) :: rest => do
     let name ← readSymbol a
     let value ← readExpr logic env e
     return (name, .localExpr value) :: (← readBindings logic env rest)
-  | _ => none
 
 end
 
@@ -238,8 +238,8 @@ structure Script where
   assertions : List Expr
   deriving Repr
 
-def declare (logic : Logic) (env : Env) (symbol : String) (args : List Sexp)
-    (result : Sexp) : Option Decl := do
+def declare (logic : Logic) (env : Env) (symbol : String) (args : List SortExpr)
+    (result : SortExpr) : Option Decl := do
   let name ← readSymbol symbol
   let domain ← args.mapM readSort
   let range ← readSort result
@@ -249,28 +249,29 @@ def declare (logic : Logic) (env : Env) (symbol : String) (args : List Sexp)
       (!domain.isEmpty && !logic.functions) then none
   else some ⟨name, domain, range⟩
 
-def readCommands (logic : Logic) (env : Env) : List Sexp → Option Script
-  | [.expr [.atom "check-sat"]] | [.expr [.atom "check-sat"], .expr [.atom "exit"]] =>
+def readCommands (logic : Logic) (env : Env) : List Command → Option Script
+  | [.checkSat] | [.checkSat, .exit] =>
     some ⟨[], []⟩
-  | .expr [.atom "declare-const", .atom x, s] :: rest => do
+  | .declareConst x s :: rest => do
     let d ← declare logic env x [] s
     let p ← readCommands logic ((d.name, .global d) :: env) rest
     return { p with declarations := d :: p.declarations }
-  | .expr [.atom "declare-fun", .atom x, .expr args, s] :: rest => do
+  | .declareFun x args s :: rest => do
     let d ← declare logic env x args s
     let p ← readCommands logic ((d.name, .global d) :: env) rest
     return { p with declarations := d :: p.declarations }
-  | .expr [.atom "assert", expr] :: rest => do
+  | .assertion expr :: rest => do
     let t ← readExpr logic env expr
     if t.sort != .bool then none else
     let p ← readCommands logic env rest
     return { p with assertions := t :: p.assertions }
-  | .expr [.atom "set-info", .atom ":status", .atom status] :: rest =>
+  | .setInfo ":status" (some (.atom status)) :: rest =>
     if status ∈ ["sat", "unsat", "unknown"] then readCommands logic env rest else none
   | _ => none
 
-def readScript : List Sexp → Option Script
-  | .expr [.atom "set-logic", .atom name] :: rest => do
+def readScript (source : List Sexp) : Option Script := do
+  match ← source.mapM SmtLib.Syntax.command with
+  | .setLogic name :: rest => do
     let logic ← readLogic name
     readCommands logic [] rest
   | _ => none

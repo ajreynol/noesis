@@ -1,12 +1,13 @@
+import Noesis.Lexer
+import Noesis.SmtLib.Syntax
 import Noesis.Model
 
 /-!
 # What an SMT-LIB problem file means
 
-This is a definition, not a parser. It says what value each expression of the
-text has, given a model and a value for each declared symbol. It builds no term
-and substitutes nothing. A bound name is looked up in an environment, so a
-binder cannot capture anything.
+We interpret the concrete expressions of `Noesis.SmtLib.Syntax` directly,
+given a model and a value for each declared symbol. A bound name is looked up
+in an environment. This avoids substitution and variable capture.
 
 A problem file asks whether its assertions can all hold. So the commands given a
 meaning here are the ones that bear on that: declarations, `define-fun`,
@@ -25,39 +26,6 @@ way, and `Noesis.Eunoia` and `Noesis.Proof` give its meaning.
 
 namespace Noesis.SmtLib
 
-/-! ## Atoms -/
-
-/-- Words that are not symbols when written without bars. -/
-def reservedWords : List String :=
-  ["let", "forall", "exists", "!", "_", "as", "par", "match", "lambda"]
-
-/--
-The symbol an atom names, if it names one.
-
-In SMT-LIB, `|x|` and `x` are the same symbol. So a quoted atom names the text
-between its bars. `|5|` names a symbol, where `5` is a numeral, and `|let|`
-names a symbol, where `let` is a reserved word.
--/
-def symbolName (a : String) : Option String :=
-  match a.toList with
-  | '|' :: rest =>
-    match rest.reverse with
-    | '|' :: inner => some (String.ofList inner.reverse)
-    | _ => none
-  | c :: _ =>
-    if c.isDigit ∨ c = ':' ∨ c = '"' ∨ a ∈ reservedWords then none else some a
-  | [] => none
-
-/-- The value of a numeral: `0`, or digits with no leading zero. -/
-def numeralValue (a : String) : Option Nat :=
-  match a.toList with
-  | ['0'] => some 0
-  | c :: cs =>
-    if c.isDigit ∧ c ≠ '0' ∧ cs.all Char.isDigit then
-      some ((c :: cs).foldl (fun n d => 10 * n + (d.toNat - '0'.toNat)) 0)
-    else none
-  | [] => none
-
 /-! ## What the caller supplies -/
 
 /--
@@ -72,7 +40,7 @@ structure Structure where
   /-- The sorts. -/
   Ty : Type
   /-- The sort that a sort expression of the text denotes, such as `Int`. -/
-  sort : Sexp → Option Ty
+  sort : Syntax.SortExpr → Option Ty
   /-- `inSort s v`: `v` is a value of sort `s`. -/
   inSort : Ty → Val → Prop
   /--
@@ -160,36 +128,34 @@ This is where nothing is substituted. The body is read with `x` bound to a
 value. It is not read with something put in place of `x`.
 -/
 def quantify (universal : Bool) (body : Env M → Option M.Val) :
-    Env M → List Sexp → Option M.Val
+    Env M → List Syntax.SortedVar → Option M.Val
   | ρ, [] => body ρ
-  | ρ, .expr [.atom x, s] :: rest => do
+  | ρ, (x, s) :: rest => do
     let name ← symbolName x
     let ty ← M.sort s
     let holds := fun v => quantify universal body (ρ.bind name (.val v)) rest = some M.true
     if universal then some (M.bool (∀ v, M.inSort ty v → holds v))
     else some (M.bool (∃ v, M.inSort ty v ∧ holds v))
-  | _, _ => none
 
 mutual
 
 /-- The value of an expression in the environment `ρ`, if it has one. -/
-def denote : Env M → Sexp → Option M.Val
+def denote : Env M → Syntax.Expr → Option M.Val
   | ρ, .atom a => denoteAtom M ρ a
-  | ρ, .expr [.atom "let", .expr bindings, body] => do
+  | ρ, .letE bindings body => do
     -- Every expression is read in the outer environment, `ρ`: SMT-LIB's `let` is parallel.
     let entries ← letBindings ρ bindings
     denote (ρ.bindEntries entries) body
-  | ρ, .expr [.atom "forall", .expr vars, body] =>
+  | ρ, .forallE vars body =>
     quantify M true (fun ρ' => denote ρ' body) ρ vars
-  | ρ, .expr [.atom "exists", .expr vars, body] =>
+  | ρ, .existsE vars body =>
     quantify M false (fun ρ' => denote ρ' body) ρ vars
-  | ρ, .expr (.atom f :: args) => do
+  | ρ, .app f args => do
     let values ← denoteList ρ args
     applyName M ρ f values
-  | _, _ => none
 
 /-- The values of a list of expressions, all in `ρ`. -/
-def denoteList : Env M → List Sexp → Option (List M.Val)
+def denoteList : Env M → List Syntax.Expr → Option (List M.Val)
   | _, [] => some []
   | ρ, s :: ss => do
     let v ← denote ρ s
@@ -208,29 +174,27 @@ it, so one that is not used does not matter. A quantifier's value does not
 depend on its body having one, so a strict `let` would differ from substitution
 even where the name is used: in `(let ((y e)) (forall ((x Int)) y))`.
 -/
-def letBindings : Env M → List Sexp → Option (List (String × Entry M))
+def letBindings : Env M → List (String × Syntax.Expr) → Option (List (String × Entry M))
   | _, [] => some []
-  | ρ, .expr [.atom y, e] :: rest => do
+  | ρ, (y, e) :: rest => do
     let name ← symbolName y
     let es ← letBindings ρ rest
     some ((name, .fn 0 fun _ => denote ρ e) :: es)
-  | _, _ => none
 
 end
 
 /-! ## Problem files -/
 
 /-- The names of a `define-fun`'s parameters. Their sorts are not used. -/
-def paramNames : List Sexp → Option (List String)
+def paramNames : List Syntax.SortedVar → Option (List String)
   | [] => some []
-  | .expr [.atom y, _] :: rest => do
+  | (y, _) :: rest => do
     let name ← symbolName y
     let names ← paramNames rest
     some (name :: names)
-  | _ => none
 
 /-- The sorts of a list of sort expressions. -/
-def sorts : List Sexp → Option (List M.Ty)
+def sorts : List Syntax.SortExpr → Option (List M.Ty)
   | [] => some []
   | s :: rest => do
     let ty ← M.sort s
@@ -256,9 +220,6 @@ structure Reading where
   -/
   assertions : List (Option M.Val)
 
-/-- Commands that do not bear on what the problem asks. -/
-def skippedCommands : List String := ["set-logic", "set-info", "set-option"]
-
 /--
 The meaning of a problem file. `I` gives each declared symbol its value.
 
@@ -277,36 +238,40 @@ The meaning of a problem file. `I` gives each declared symbol its value.
 A file with no `check-sat` has no meaning, nor has one that declares a symbol of a
 sort expression that denotes no sort. A name is declared or defined at most once.
 -/
-def problemMeaning (I : String → M.Val) : Env M → List Sexp → Option (Reading M)
+def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (Reading M)
   | _, [] => none
-  | _, .expr [.atom "check-sat"] :: _ => some ⟨True, []⟩
-  | ρ, .expr [.atom "declare-const", .atom x, s] :: rest => do
+  | _, .checkSat :: _ => some ⟨True, []⟩
+  | ρ, .declareConst x s :: rest => do
     let name ← symbolName x
     if (ρ name).isSome then none else
     let ty ← M.sort s
-    let r ← problemMeaning I (ρ.bind name (.val (I name))) rest
+    let r ← meaning I (ρ.bind name (.val (I name))) rest
     some { r with sorted := M.inSort ty (I name) ∧ r.sorted }
-  | ρ, .expr [.atom "declare-fun", .atom x, .expr args, s] :: rest => do
+  | ρ, .declareFun x args s :: rest => do
     let name ← symbolName x
     if (ρ name).isSome then none else
     let tys ← sorts M args
     let ty ← M.sort s
-    let r ← problemMeaning I (ρ.bind name (.val (I name))) rest
+    let r ← meaning I (ρ.bind name (.val (I name))) rest
     let ok := if tys = [] then M.inSort ty (I name) else hasFunctionSort M (I name) tys ty
     some { r with sorted := ok ∧ r.sorted }
-  | ρ, .expr [.atom "define-fun", .atom f, .expr params, _, body] :: rest => do
+  | ρ, .defineFun f params _ body :: rest => do
     let name ← symbolName f
     if (ρ name).isSome then none else
     let names ← paramNames params
     let g := fun args =>
       if args.length = names.length then denote M (ρ.bindAll (names.zip args)) body else none
-    problemMeaning I (ρ.bind name (.fn names.length g)) rest
-  | ρ, .expr [.atom "assert", F] :: rest => do
-    let r ← problemMeaning I ρ rest
+    meaning I (ρ.bind name (.fn names.length g)) rest
+  | ρ, .assertion F :: rest => do
+    let r ← meaning I ρ rest
     some { r with assertions := denote M ρ F :: r.assertions }
-  | ρ, .expr (.atom c :: _) :: rest =>
-    if c ∈ skippedCommands then problemMeaning I ρ rest else none
-  | _, _ => none
+  | ρ, .setLogic _ :: rest | ρ, .setInfo .. :: rest | ρ, .setOption .. :: rest =>
+    meaning I ρ rest
+  | _, .exit :: _ => none
+
+/-- Give meaning only to a syntactically valid first query. -/
+def problemMeaning (I : String → M.Val) (ρ : Env M) (problem : List Sexp) : Option (Reading M) :=
+  (Syntax.problem problem).bind (meaning M I ρ)
 
 /--
 Some interpretation, with every declared symbol of its declared sort, makes
@@ -326,6 +291,10 @@ def Unsatisfiable (problem : List Sexp) : Prop :=
   (∀ I, ∃ r, problemMeaning M I .empty problem = some r ∧
     (r.sorted → ∀ v ∈ r.assertions, v.isSome)) ∧
   ¬ Satisfiable M problem
+
+/-- The first query in this problem text has a meaning and is unsatisfiable. -/
+def UnsatisfiableText (text : String) : Prop :=
+  ∃ xs, Lexer.Reads .proof text.toList xs ∧ Unsatisfiable M xs
 
 /-! ## The structure of a signature
 
@@ -351,7 +320,7 @@ abbrev Structure.ofSignature (M : Model) (sig : Eunoia.Scope)
     (op : String → Option (List M.Val → Option M.Val)) : Structure where
   Val := M.Val
   Ty := M.Ty
-  sort s := (sig.readSort s).bind M.sort
+  sort s := (sig.readSort s.toSexp).bind M.sort
   inSort := M.inSort
   bool := M.bool
   numeral n := M.numeral n

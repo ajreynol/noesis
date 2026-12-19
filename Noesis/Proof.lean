@@ -12,9 +12,8 @@ problem: those terms, valued in a model of the signature (`Noesis.Model`),
 cannot all hold.
 
 Nothing here is particular to CPC. CPC is the signature this project is for,
-and its examples use CPC's declarations. The signature's own rules and programs
-are not studied here: a proof's steps are skipped, since if a step is misread,
-the checker checks a different proof of the same assumptions.
+and its examples use CPC's declarations. `Eunoia.Syntax.proof` checks the
+syntax of every step. Validating the inferences belongs to the checker.
 -/
 
 namespace Noesis.Proof
@@ -22,10 +21,6 @@ namespace Noesis.Proof
 open Noesis.Eunoia
 
 /-! ## Elaboration -/
-
-/-- Commands of a proof that bear on no assumption. -/
-def skippedCommands : List String :=
-  ["step", "assume-push", "step-pop", "include", "reference"]
 
 /-- What one command of a proof contributes. -/
 inductive Step where
@@ -39,21 +34,20 @@ inductive Step where
 One command of a proof, read in `Γ`: the scope the next command is read in, and
 what it contributes. `elaborateIn` describes the commands.
 -/
-def step (Γ : Scope) : Sexp → Option (Scope × Step)
-  | .expr [.atom "declare-const", .atom x, ty] => do
+def step (Γ : Scope) : Syntax.Command → Option (Scope × Step)
+  | .declareConst x ty => do
     let name ← symbolName x
     if Γ.declared name then none else
-    let t ← readTerm Γ ty
+    let t ← elabTerm Γ ty
     some (Γ.declare name (.const none) (some t), .declares name t)
-  | .expr (.atom "define" :: .atom f :: .expr params :: body :: _) => do
+  | .define f params body _ => do
     let name ← symbolName f
     if Γ.declared name then none else
     let e ← defineEntry Γ params body
     some (Γ.bind name e, .nothing)
-  | .expr [.atom "assume", .atom _, F] => do
-    some (Γ, .assumes (← readTerm Γ F))
-  | .expr (.atom c :: _) => if c ∈ skippedCommands then some (Γ, .nothing) else none
-  | _ => none
+  | .assume _ F => do
+    some (Γ, .assumes (← elabTerm Γ F))
+  | .step _ | .assumePush .. | .stepPop _ | .includeFile _ | .reference .. => some (Γ, .nothing)
 
 /--
 What a proof declares and assumes, read in `Γ`, the scope its signature left.
@@ -61,13 +55,13 @@ What a proof declares and assumes, read in `Γ`, the scope its signature left.
 - `(declare-const x T)` declares the constant `x`.
 - `(define f (params) body)` makes `f` a macro.
 - `(assume @p F)` contributes the term `F` stands for.
-- `step`, `assume-push` and `step-pop` are skipped: if a step is misread, a
-  checker checks a different proof of the same assumptions. `include` and
-  `reference` are skipped: the caller reads the signature and passes `Γ`.
+- `step`, `assume-push` and `step-pop` contribute no top-level assumptions.
+  The caller supplies the scope. Standalone text excludes `include` and
+  `reference`.
 
 A proof has no `let`, and cannot name an `eo::` operator.
 -/
-def elaborateIn (Γ : Scope) : List Sexp → Option Query
+def elaborateIn (Γ : Scope) : List Syntax.Command → Option Query
   | [] => some ⟨[], []⟩
   | cmd :: rest => do
     let (Γ', s) ← step Γ cmd
@@ -79,7 +73,7 @@ def elaborateIn (Γ : Scope) : List Sexp → Option Query
 
 /-- What a proof over the signature `sig` declares and assumes. -/
 def elaborate (sig : Scope) (proof : List Sexp) : Option Query :=
-  elaborateIn { sig with inProof := true } proof
+  (Syntax.proof proof).bind (elaborateIn { sig with inProof := true })
 
 /-! ## Verdicts -/
 
@@ -101,14 +95,9 @@ def Refuted (sig : Scope) (proof : List Sexp) : Prop :=
 
 /-! ## Standalone proof text -/
 
-/-- Standalone proof text uses the supplied signature and declares its own constants. -/
-def standalone (cmds : List Sexp) : Bool :=
-  cmds.all fun
-    | .expr (.atom "include" :: _) | .expr (.atom "reference" :: _) => false
-    | _ => true
-
 /-- The declarations and assumptions of this standalone text have a meaning and are refuted. -/
 def RefutedText (sig : Scope) (text : String) : Prop :=
-  ∃ cmds, Lexer.Reads .proof text.toList cmds ∧ standalone cmds = true ∧ Refuted M sig cmds
+  ∃ xs cmds, Lexer.Reads .proof text.toList xs ∧ Syntax.proof xs = some cmds ∧
+    Syntax.standalone cmds = true ∧ Refuted M sig xs
 
 end Noesis.Proof

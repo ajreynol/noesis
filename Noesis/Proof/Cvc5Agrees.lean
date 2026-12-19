@@ -132,12 +132,6 @@ private theorem readAtom_sound {env a t v} {ρ : SmtLib.Env (smtModel N sig I)}
         obtain ⟨f, hρ, hf⟩ := hr.localExpr he
         exact hf v (by simpa [hρ] using hv)
 
-private theorem applyName_symbol {logic env f args t} (h : applyName logic env f args = some t) :
-    ∃ x, SmtLib.symbolName f = some x := by
-  simp only [applyName, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨x, hx, _⟩ := h
-  exact ⟨x, readSymbol_sound hx⟩
-
 private theorem surfaceOp_kind {A : Algebra (Option α)} {x k}
     (h : Kind.ofSymbol x = some k) :
     surfaceOp A x = some (fun vs => shapeWith (interpretKind A) k (vs.map some)) := by
@@ -183,29 +177,20 @@ theorem readExpr_sound {logic env} {ρ : SmtLib.Env (smtModel N sig I)} :
     ∀ s {t v}, EnvAgrees N sig I env ρ → readExpr logic env s = some t →
       SmtLib.denote (smtModel N sig I) ρ s = some v → eval N sig I t = some v
   | .atom a, _, _, hr, ht, hv => readAtom_sound hr ht hv
-  | .expr (.atom f :: args), t, v, hr, ht, hv => by
-    by_cases hf : f = "let"
-    · subst f
-      match args with
-      | [.expr bs, body] =>
-        simp only [readExpr, Option.bind_eq_bind, Option.bind_eq_some_iff] at ht
-        obtain ⟨typed, hbs, ht⟩ := ht
-        split at ht
-        · obtain ⟨entries, hes, hrel⟩ := bindings_sound bs hr hbs
-          simp only [SmtLib.denote, hes, Option.bind_eq_bind, Option.bind_some] at hv
-          exact readExpr_sound body (hrel _ _ hr) ht hv
-        · contradiction
-      | [] | [_] | [.atom _, _] | _ :: _ :: _ :: _ =>
-        simp [readExpr, applyName, readSymbol, SmtLib.symbolName, SmtLib.reservedWords] at ht
-    · rw [readExpr.eq_3 _ _ _ _ (by intros; simp_all)] at ht
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ht
-      obtain ⟨ts, hts, ht⟩ := ht
-      obtain ⟨x, hx⟩ := applyName_symbol ht
-      rw [Problem.denote_app hx] at hv
-      simp only [Option.bind_eq_some_iff] at hv
-      obtain ⟨vs, hvs, hv⟩ := hv
-      exact applyName_sound hr ht (readExprs_sound args hr hts hvs) hv
-  | .expr [], _, _, _, ht, _ | .expr (.expr _ :: _), _, _, _, ht, _ => by simp [readExpr] at ht
+  | .letE bs body, t, v, hr, ht, hv => by
+    simp only [readExpr, Option.bind_eq_bind, Option.bind_eq_some_iff] at ht
+    obtain ⟨typed, hbs, ht⟩ := ht
+    split at ht
+    · obtain ⟨entries, hes, hrel⟩ := bindings_sound bs hr hbs
+      simp only [SmtLib.denote, hes, Option.bind_eq_bind, Option.bind_some] at hv
+      exact readExpr_sound body (hrel _ _ hr) ht hv
+    · contradiction
+  | .app f args, t, v, hr, ht, hv => by
+    simp only [readExpr, SmtLib.denote, Option.bind_eq_bind, Option.bind_eq_some_iff] at ht hv
+    obtain ⟨ts, hts, ht⟩ := ht
+    obtain ⟨vs, hvs, hv⟩ := hv
+    exact applyName_sound hr ht (readExprs_sound args hr hts hvs) hv
+  | .forallE .., _, _, _, ht, _ | .existsE .., _, _, _, ht, _ => by simp [readExpr] at ht
 
 theorem readExprs_sound {logic env} {ρ : SmtLib.Env (smtModel N sig I)} :
     ∀ ss {ts vs}, EnvAgrees N sig I env ρ → readExprs logic env ss = some ts →
@@ -227,7 +212,7 @@ private theorem bindings_sound {logic env} {ρ : SmtLib.Env (smtModel N sig I)} 
     simp only [readBindings, Option.some.injEq] at ht
     subst ht
     exact ⟨[], rfl, fun _ _ h => h⟩
-  | .expr [.atom a, s] :: bs, _, hr, ht => by
+  | (a, s) :: bs, _, hr, ht => by
     simp only [readBindings, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at ht
     obtain ⟨x, hx, t, ht, ts, hts, rfl⟩ := ht
     obtain ⟨entries, he, ih⟩ := bindings_sound bs hr hts
@@ -236,11 +221,6 @@ private theorem bindings_sound {logic env} {ρ : SmtLib.Env (smtModel N sig I)} 
     · intro env' ρ' h
       rw [List.reverse_cons, List.append_assoc]
       exact ih _ _ (h.bind (fun _ hv => readExpr_sound s hr ht hv))
-  | .atom _ :: _, _, _, ht
-  | .expr [] :: _, _, _, ht
-  | .expr [_] :: _, _, _, ht
-  | .expr [.expr _, _] :: _, _, _, ht
-  | .expr (_ :: _ :: _ :: _) :: _, _, _, ht => by simp [readBindings] at ht
 
 end
 

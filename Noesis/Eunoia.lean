@@ -1,4 +1,4 @@
-import Noesis.Sexp
+import Noesis.Eunoia.Syntax
 
 /-!
 # Eunoia: the term an expression stands for
@@ -56,10 +56,9 @@ form for constructing a variable.
 
 It leaves out `:list` parameters, `:let-binder`, decimals and hexadecimals in a
 signature, numerals with a leading zero, `as` and `!`, and recursive programs.
-A declaration it cannot read makes its name *outside*: an expression
-that uses the name has no meaning here, and a parser may refuse it. Where typing
-or evaluation needs what this fragment leaves out, it gives no term, rather than
-another one.
+Commands outside the grammar fail the signature read. A recognized declaration
+whose features we cannot elaborate can still bind its name as *outside*. An
+expression that needs that entry for elaboration then has no term.
 -/
 
 namespace Noesis.Eunoia
@@ -238,25 +237,6 @@ def Scope.initial : Scope where
   programCount := 0
 
 /-! ## Atoms -/
-
-/-- Words that are not symbols when written without bars. -/
-def reservedWords : List String := ["_", "!", "as"]
-
-/--
-The symbol an atom names, if it names one. `|x|` and `x` are the same symbol.
-An atom that begins with a digit, a quote, a colon, a `#`, or a minus sign and a
-digit is a literal or a keyword.
--/
-def symbolName (a : String) : Option String :=
-  match a.toList with
-  | '|' :: rest =>
-    match rest.reverse with
-    | '|' :: inner => some (String.ofList inner.reverse)
-    | _ => none
-  | '-' :: c :: _ => if c.isDigit then none else some a
-  | c :: _ =>
-    if c.isDigit ∨ c = ':' ∨ c = '"' ∨ c = '#' ∨ a ∈ reservedWords then none else some a
-  | [] => none
 
 /-- The value of digits, if there are any and nothing else. -/
 def digitsValue (cs : List Char) : Option Nat :=
@@ -766,66 +746,58 @@ def binderCons (Γ : Scope) (x : String) : Option String :=
 
 /-! ## Expressions -/
 
+open Syntax (Expr Attribute Param Declaration)
+
 mutual
 
-/-- The term an expression stands for in `Γ`, if it stands for one. -/
-def readTerm (Γ : Scope) : Sexp → Option Term
+/-- Interpret a concrete expression in the scope of the preceding declarations. -/
+def elabTerm (Γ : Scope) : Expr → Option Term
   | .atom a => readAtom Γ a
-  | .expr [] => none
-  | .expr [.atom "_"] => none
-  | .expr [.atom "eo::define", .expr bindings, body] => do
-    -- `(eo::define ((x t) …) body)`: each `t` read here, then `body` with the
-    -- names standing for them. Like a `define`, it may capture.
+  | .ascribe .. => none
+  | .localDef bindings body => do
     if Γ.inProof then none else
-    let bs ← readNamedTerms Γ bindings
-    readTerm (Γ.bindTerms bs) body
-  | .expr (.atom "_" :: f :: rest) => do
-    -- `(_ f a …)`: the plain application, with no sugar.
-    let t ← readTerm Γ f
-    let ts ← readTerms Γ rest
-    some (applyAll t ts)
-  | .expr (.atom h :: first@(.expr vars) :: rest) => do
+    let bs ← elabBindings Γ bindings
+    elabTerm (Γ.bindTerms bs) body
+  | .explicit f args => do
+    let t ← elabTerm Γ f
+    some (applyAll t (← elabTerms Γ args))
+  | .call h (first@(.compound vars) :: rest) => do
     let x ← symbolName h
-    match binderCons Γ x, readNamedTerms Γ vars with
+    match binderCons Γ x, elabVars Γ vars with
     | some cons, some vs => do
-      -- `(forall ((x T) …) body)`: the variables are bound while the rest is read,
-      -- and the list is built with `cons`.
       let list ← assocHead Γ cons (vs.map fun (y, ty) => .var y ty)
-      let ts ← readTerms (Γ.bindTerms (vs.map fun (y, ty) => (y, .var y ty))) rest
+      let ts ← elabTerms (Γ.bindTerms (vs.map fun (y, ty) => (y, .var y ty))) rest
       some (applyAll (.const x) (list :: ts))
     | _, _ => do
-      let t ← readTerm Γ first
-      let ts ← readTerms Γ rest
+      let t ← elabTerm Γ first
+      let ts ← elabTerms Γ rest
       applyHead Γ x (t :: ts)
-  | .expr (.atom h :: args) => do
-    let x ← symbolName h
-    let ts ← readTerms Γ args
-    applyHead Γ x ts
-  | .expr (f :: args) => do
-    -- A head that is itself an expression is applied plainly.
-    let t ← readTerm Γ f
-    let ts ← readTerms Γ args
-    some (applyAll t ts)
+  | .call h args => do applyHead Γ (← symbolName h) (← elabTerms Γ args)
+  | .compound (f :: args) => do
+    let t ← elabTerm Γ f
+    some (applyAll t (← elabTerms Γ args))
+  | .compound [] => none
 
-/-- The terms of a list of expressions, all in `Γ`. -/
-def readTerms (Γ : Scope) : List Sexp → Option (List Term)
+def elabTerms (Γ : Scope) : List Expr → Option (List Term)
   | [] => some []
-  | s :: ss => do
-    let t ← readTerm Γ s
-    let ts ← readTerms Γ ss
-    some (t :: ts)
+  | s :: ss => do return (← elabTerm Γ s) :: (← elabTerms Γ ss)
 
-/-- The pairs `((x t) …)` in a binder or `eo::define`, with every term read in `Γ`. -/
-def readNamedTerms (Γ : Scope) : List Sexp → Option (List (String × Term))
+/-- In a binder position each `(x T)` names a variable of type `T`. -/
+def elabVars (Γ : Scope) : List Expr → Option (List (String × Term))
   | [] => some []
-  | .expr [.atom y, t] :: rest => do
-    let name ← symbolName y
-    let term ← readTerm Γ t
-    let pairs ← readNamedTerms Γ rest
-    some ((name, term) :: pairs)
+  | .call x [ty] :: rest => do
+    return (← symbolName x, ← elabTerm Γ ty) :: (← elabVars Γ rest)
   | _ => none
 
+def elabBindings (Γ : Scope) : List (String × Expr) → Option (List (String × Term))
+  | [] => some []
+  | (x, e) :: rest => do
+    return (← symbolName x, ← elabTerm Γ e) :: (← elabBindings Γ rest)
+
 end
+
+/-- Parse the term before resolving names, binders and application sugar. -/
+def readTerm (Γ : Scope) (s : Sexp) : Option Term := (Syntax.term s).bind (elabTerm Γ)
 
 /-! ## Declarations -/
 
@@ -834,11 +806,11 @@ The parameters of a `define`, `((x T) …)`. Each type is read with the earlier
 parameters in scope. A parameter with an attribute, such as `:implicit` or
 `:list`, is outside the fragment.
 -/
-def defineParams (Γ : Scope) (i : Nat) : List Sexp → Option (List String)
+def defineParams (Γ : Scope) (i : Nat) : List Param → Option (List String)
   | [] => some []
-  | .expr [.atom y, ty] :: rest => do
+  | ⟨y, ty, []⟩ :: rest => do
     let name ← symbolName y
-    let _ ← readTerm Γ ty
+    let _ ← elabTerm Γ ty
     let names ← defineParams (Γ.bind name (.term (.param i))) (i + 1) rest
     some (name :: names)
   | _ => none
@@ -847,23 +819,23 @@ def defineParams (Γ : Scope) (i : Nat) : List Sexp → Option (List String)
 What `(define f (params) body)` makes `f` stand for: its body, read where the
 `define` is written, with the parameters as `param 0`, `param 1`, …
 -/
-def defineEntry (Γ : Scope) (params : List Sexp) (body : Sexp) : Option Entry := do
+def defineEntry (Γ : Scope) (params : List Param) (body : Expr) : Option Entry := do
   let names ← defineParams Γ 0 params
   let Γ' := Γ.bindTerms (names.zipIdx.map fun (y, i) => (y, .param i))
-  let t ← readTerm Γ' body
+  let t ← elabTerm Γ' body
   some (.macro names.length t)
 
 /-- A declaration's attribute, if it has one this fragment reads. -/
-def readAttr (Γ : Scope) : List Sexp → Option (Option Attr)
+def readAttr (Γ : Scope) : List Attribute → Option (Option Attr)
   | [] => some none
-  | [.atom ":right-assoc-nil", nil] => do some (some (.rightAssocNil (← readTerm Γ nil)))
-  | [.atom ":left-assoc-nil", nil] => do some (some (.leftAssocNil (← readTerm Γ nil)))
-  | [.atom ":right-assoc"] => some (some .rightAssoc)
-  | [.atom ":left-assoc"] => some (some .leftAssoc)
-  | [.atom ":chainable", .atom c] => do some (some (.chainable (← symbolName c)))
-  | [.atom ":pairwise", .atom c] => do some (some (.pairwise (← symbolName c)))
-  | [.atom ":arg-list", .atom c] => do some (some (.argList (← symbolName c)))
-  | [.atom ":binder", .atom c] => do some (some (.binder (← symbolName c)))
+  | [(":right-assoc-nil", some nil)] => do some (some (.rightAssocNil (← elabTerm Γ nil)))
+  | [(":left-assoc-nil", some nil)] => do some (some (.leftAssocNil (← elabTerm Γ nil)))
+  | [(":right-assoc", none)] => some (some .rightAssoc)
+  | [(":left-assoc", none)] => some (some .leftAssoc)
+  | [(":chainable", some (.atom c))] => do some (some (.chainable (← symbolName c)))
+  | [(":pairwise", some (.atom c))] => do some (some (.pairwise (← symbolName c)))
+  | [(":arg-list", some (.atom c))] => do some (some (.argList (← symbolName c)))
+  | [(":binder", some (.atom c))] => do some (some (.binder (← symbolName c)))
   | _ => none
 
 /-- How a parameter of a `declare-parameterized-const` is given. -/
@@ -880,19 +852,18 @@ The parameters of a `declare-parameterized-const`, `((x T attr) …)`, as
 `param i`, `param (i + 1)`, …: the scope that binds them, and each one's type,
 read with the earlier ones in scope, and how it is given.
 -/
-def readParams (Γ : Scope) (i : Nat) : List Sexp → Option (Scope × List (Term × Passing))
+def readParams (Γ : Scope) (i : Nat) : List Param → Option (Scope × List (Term × Passing))
   | [] => some (Γ, [])
-  | .expr (.atom y :: ty :: attr) :: rest => do
+  | ⟨y, ty, attr⟩ :: rest => do
     let name ← symbolName y
-    let t ← readTerm Γ ty
+    let t ← elabTerm Γ ty
     let k ← match attr with
       | [] => some Passing.plainArg
-      | [.atom ":implicit"] => some .implicit
-      | [.atom ":opaque"] => some .opaqueArg
+      | [(":implicit", none)] => some .implicit
+      | [(":opaque", none)] => some .opaqueArg
       | _ => none
     let (Γ', ps) ← readParams (Γ.bind name (.term (.param i))) (i + 1) rest
     some (Γ', (t, k) :: ps)
-  | _ => none
 
 /-- `t`'s argument types and result: `(-> a (-> b r))` is `[a, b]` and `r`. -/
 def Term.functionType : Term → List Term × Term
@@ -928,30 +899,20 @@ arguments, if each is plain, `:implicit` or `:opaque`. The count is available
 even when a parameter type is outside the fragment. Ethos groups the written
 parameters with the constant, as in `(_ (extract 1 0) v)` for `(extract 1 0 v)`.
 -/
-def writtenParams : List Sexp → Option Nat
+def writtenParams : List Param → Option Nat
   | [] => some 0
-  | .expr [.atom _, _, .atom ":implicit"] :: rest => writtenParams rest
-  | .expr [.atom _, _, .atom ":opaque"] :: rest => (· + 1) <$> writtenParams rest
-  | .expr [.atom _, _] :: rest => (· + 1) <$> writtenParams rest
+  | ⟨_, _, [(":implicit", none)]⟩ :: rest => writtenParams rest
+  | ⟨_, _, [(":opaque", none)]⟩ :: rest | ⟨_, _, []⟩ :: rest => (· + 1) <$> writtenParams rest
   | _ => none
 
 /--
 What `(declare-const x T attr)` makes `x` stand for. If its attribute cannot be
 read here, `x` is outside the fragment.
 -/
-def constEntry (Γ : Scope) (attrs : List Sexp) : Entry :=
+def constEntry (Γ : Scope) (attrs : List Attribute) : Entry :=
   match readAttr Γ attrs with
   | some attr => .const attr
   | none => .outside
-
-/-- Commands of a signature that introduce no term. -/
-def termlessCommands : List String := ["declare-rule"]
-
-/--
-Commands of a signature whose name, the second element, this fragment does not
-read. A `program` written other than with `:signature` is one.
--/
-def outsideCommands : List String := ["declare-type", "program", "declare-oracle-fun"]
 
 /--
 `Γ` with the constant `x` declared as `e`, of type `ty`. A constant declared
@@ -975,12 +936,12 @@ def Scope.declareConst (Γ : Scope) (x : String) (e : Entry) (ty : Option Term) 
 One case of the program `p`, `(($p pats…) body)`, read in `Γ`, which binds the
 program's parameters. It needs one pattern for each of the `arity` arguments.
 -/
-def readCase (Γ : Scope) (p : String) (arity : Nat) : Sexp → Option (List Term × Term)
-  | .expr [.expr (.atom h :: pats), body] => do
+def readCase (Γ : Scope) (p : String) (arity : Nat) : Expr × Expr → Option (List Term × Term)
+  | (.call h pats, body) => do
     if symbolName h ≠ some p then none else
-    let ts ← readTerms Γ pats
+    let ts ← elabTerms Γ pats
     if ts.length ≠ arity then none else
-    some (ts, ← readTerm Γ body)
+    some (ts, ← elabTerm Γ body)
   | _ => none
 
 /--
@@ -989,14 +950,13 @@ Its parameters must carry no attribute. `p` is not in scope while its cases are
 read, so a case that calls `p` cannot be read. A program declared without cases
 is outside the fragment, since ethos lets cases be given later.
 -/
-def readProgram (Γ : Scope) (p : String) (params : List Sexp) (arity : Nat) :
-    List Sexp → Option Program
-  | [.expr cases] => do
+def readProgram (Γ : Scope) (p : String) (params : List Param) (arity : Nat) :
+    Option (List (Expr × Expr)) → Option Program
+  | some cases => do
     let names ← defineParams Γ 0 params
     let Γp := Γ.bindTerms (names.zipIdx.map fun (y, i) => (y, .param i))
     some ⟨arity, cases.map (readCase Γp p arity)⟩
-  | [] => some ⟨arity, [none]⟩
-  | _ => none
+  | none => some ⟨arity, [none]⟩
 
 /--
 The scope a signature leaves, read from `Γ`.
@@ -1015,16 +975,14 @@ The scope a signature leaves, read from `Γ`.
 - `(define f (params) body)` makes `f` a macro, or outside the fragment if its
   parameters or body cannot be read here.
 - `(program p (params) :signature (args) ret (cases))` declares a program.
-- `declare-rule` is skipped. `declare-type`, `declare-oracle-fun` and any other
-  form of `program` make their name outside the fragment. Any other command has
-  no meaning here.
+- A syntactically valid `declare-rule` contributes no terms.
 -/
-def elabSignature (Γ : Scope) : List Sexp → Option Scope
+def elabDeclarations (Γ : Scope) : List Declaration → Option Scope
   | [] => some Γ
-  | .expr (.atom "declare-const" :: .atom x :: ty :: attrs) :: rest => do
+  | .const x ty attrs :: rest => do
     let name ← symbolName x
-    elabSignature (← Γ.declareConst name (constEntry Γ attrs) (readTerm Γ ty)) rest
-  | .expr (.atom "declare-parameterized-const" :: .atom x :: .expr params :: ty :: attrs) :: rest => do
+    elabDeclarations (← Γ.declareConst name (constEntry Γ attrs) (elabTerm Γ ty)) rest
+  | .parameterized x params ty attrs :: rest => do
     let name ← symbolName x
     let parameters := readParams Γ 0 params
     let entry := match writtenParams params with
@@ -1040,33 +998,30 @@ def elabSignature (Γ : Scope) : List Sexp → Option Scope
       | none => .outside
     let type := do
       let (Γp, ps) ← parameters
-      declType (← readTerm Γp ty) ps
-    elabSignature (← Γ.declareConst name entry type) rest
-  | .expr [.atom "declare-consts", .atom cat, ty] :: rest =>
-    let lt := readTerm (Γ.bind "eo::self" (.term (.param 0))) ty
-    elabSignature { Γ with
+      declType (← elabTerm Γp ty) ps
+    elabDeclarations (← Γ.declareConst name entry type) rest
+  | .literals cat ty :: rest =>
+    let lt := elabTerm (Γ.bind "eo::self" (.term (.param 0))) ty
+    elabDeclarations { Γ with
       literals := cat :: Γ.literals
       literalTypes := fun c => if c = cat then lt else Γ.literalTypes c } rest
-  | .expr (.atom "define" :: .atom f :: .expr params :: body :: _) :: rest => do
+  | .define f params body _ :: rest => do
     let name ← symbolName f
     if Γ.declared name then none else
-    elabSignature (Γ.bind name ((defineEntry Γ params body).getD .outside)) rest
-  | .expr (.atom "program" :: .atom x :: .expr params :: .atom ":signature" :: .expr args :: _ ::
-      cases) :: rest => do
+    elabDeclarations (Γ.bind name ((defineEntry Γ params body).getD .outside)) rest
+  | .program x params args _ cases :: rest => do
     let name ← symbolName x
-    if Γ.declared name then elabSignature (Γ.bind name .outside) rest else
+    if Γ.declared name then elabDeclarations (Γ.bind name .outside) rest else
     match readProgram (Γ.bind name .outside) name params args.length cases with
-    | some p => elabSignature { Γ.declare name (.const none) none with
+    | some p => elabDeclarations { Γ.declare name (.const none) none with
         programs := fun y => if y = name then some p else Γ.programs y
         programCount := Γ.programCount + 1 } rest
-    | none => elabSignature (Γ.bind name .outside) rest
-  | .expr (.atom c :: .atom x :: _) :: rest =>
-    if c ∈ termlessCommands then elabSignature Γ rest
-    else if c ∈ outsideCommands then do
-      let name ← symbolName x
-      elabSignature (Γ.bind name .outside) rest
-    else none
-  | _ => none
+    | none => elabDeclarations (Γ.bind name .outside) rest
+  | .rule .. :: rest => elabDeclarations Γ rest
+
+/-- The scope a syntactically valid signature leaves. -/
+def elabSignature (Γ : Scope) (cmds : List Sexp) : Option Scope :=
+  (Syntax.signature cmds).bind (elabDeclarations Γ)
 
 /-! ## Queries
 

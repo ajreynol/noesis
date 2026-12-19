@@ -21,6 +21,8 @@ quantifiers and past declarations (`Rel`).
 
 namespace Noesis.Problem
 
+open Noesis.SmtLib.Syntax (SortExpr SortedVar Expr Command)
+
 open Noesis.Eunoia
 open Noesis.Model (appO applyAllO applyAllV)
 
@@ -608,7 +610,7 @@ theorem Rel.bindTerm {L : Link N sig} {Δ : Locals} {ρ : SmtLib.Env L.smt}
 
 theorem quantify_agrees {L : Link N sig} {I : String → Option N.Val} (u : Bool)
     (B : SmtLib.Env L.smt → Option N.Val) (B' : Model.Assignment N → Option N.Val) :
-    ∀ (vars : List Sexp) {vs : List (String × Term)} {Δ : Locals} {ρ : SmtLib.Env L.smt}
+    ∀ (vars : List SortedVar) {vs : List (String × Term)} {Δ : Locals} {ρ : SmtLib.Env L.smt}
       {σ : Model.Assignment N}, sortedVars sig vars = some vs → Rel L Δ ρ I σ →
       (∀ ρ' σ', Rel L (Δ.bindVars vs) ρ' I σ' → B ρ' = B' σ') →
       SmtLib.quantify L.smt u B ρ vars = Model.quantify N u B' σ vs
@@ -616,7 +618,7 @@ theorem quantify_agrees {L : Link N sig} {I : String → Option N.Val} (u : Bool
     simp only [sortedVars, Option.some.injEq] at h
     subst h
     exact hB ρ σ hr
-  | .expr [.atom y, s] :: rest, vs, Δ, ρ, σ, h, hr, hB => by
+  | (y, s) :: rest, vs, Δ, ρ, σ, h, hr, hB => by
     simp only [sortedVars, Option.bind_eq_bind, Option.bind_eq_some_iff,
       Option.some.injEq] at h
     obtain ⟨name, hy, ty, hs, vs', hr', rfl⟩ := h
@@ -625,24 +627,6 @@ theorem quantify_agrees {L : Link N sig} {I : String → Option N.Val} (u : Bool
       quantify_agrees u B B' rest hr' (hr.bindVar name ty v) hB
     simp only [SmtLib.quantify, Model.quantify, hy, Link.smt, SmtLib.Structure.ofSignature, hs,
       Option.bind_eq_bind, Option.bind_some, ih]
-  | .atom _ :: _, _, _, _, _, h, _, _ => by simp [sortedVars] at h
-  | .expr [] :: _, _, _, _, _, h, _, _ => by simp [sortedVars] at h
-  | .expr [_] :: _, _, _, _, _, h, _, _ => by simp [sortedVars] at h
-  | .expr [.expr _, _] :: _, _, _, _, _, h, _, _ => by simp [sortedVars] at h
-  | .expr (_ :: _ :: _ :: _) :: _, _, _, _, _, h, _, _ => by simp [sortedVars] at h
-
-theorem not_reserved {f x : String} (h : SmtLib.symbolName f = some x) :
-    f ≠ "let" ∧ f ≠ "forall" ∧ f ≠ "exists" := by
-  refine ⟨?_, ?_, ?_⟩ <;>
-  · rintro rfl
-    simp [SmtLib.symbolName, SmtLib.reservedWords] at h
-
-theorem denote_app {M : SmtLib.Structure} {ρ : SmtLib.Env M} {f x : String} {args : List Sexp}
-    (hx : SmtLib.symbolName f = some x) :
-    SmtLib.denote M ρ (.expr (.atom f :: args)) =
-      (SmtLib.denoteList M ρ args).bind (SmtLib.applyName M ρ f) := by
-  obtain ⟨h1, h2, h3⟩ := not_reserved hx
-  rw [SmtLib.denote.eq_5] <;> simp_all
 
 theorem sigHead_some {x c : String} {attr : Option Attr} (h : sigHead sig x = some (c, attr)) :
     declHead sig x = some (.sugar c attr) ∧ c ≠ "eo::var" := by
@@ -688,7 +672,7 @@ theorem sigApply_agrees (L : Link N sig) {I : String → Option N.Val} {σ : Mod
 /-- A quantifier: the variables are bound to each value of their sorts in both definitions. -/
 theorem quant_agrees (L : Link N sig) (q : String) (u : Bool)
     (hq : (binderShape sig q).isSome → N.quantifier q = some u)
-    {vars : List Sexp} {body : Sexp} {Δ : Locals} {ρ : SmtLib.Env L.smt}
+    {vars : List SortedVar} {body : Expr} {Δ : Locals} {ρ : SmtLib.Env L.smt}
     {I : String → Option N.Val} {σ : Model.Assignment N} {t : Term}
     (h : (do
       let vs ← sortedVars sig vars
@@ -716,7 +700,7 @@ theorem quant_agrees (L : Link N sig) (q : String) (u : Bool)
 mutual
 
 /-- An expression has the value its term has: `readExpr_agrees`'s list form. -/
-theorem readExprs_agrees (L : Link N sig) : ∀ (ss : List Sexp) {Δ : Locals}
+theorem readExprs_agrees (L : Link N sig) : ∀ (ss : List Expr) {Δ : Locals}
     {ρ : SmtLib.Env L.smt} {I : String → Option N.Val} {σ : Model.Assignment N} {ts : List Term},
     readExprs sig Δ ss = some ts → Rel L Δ ρ I σ →
     SmtLib.denoteList L.smt ρ ss = allSome (ts.map (Model.value N sig I σ))
@@ -734,7 +718,7 @@ theorem readExprs_agrees (L : Link N sig) : ∀ (ss : List Sexp) {Δ : Locals}
 Under environments that agree, an expression the reader reads has the value, as
 `SmtLib.denote` gives it, that its term has, as `Model.value` gives it.
 -/
-theorem readExpr_agrees (L : Link N sig) : ∀ (s : Sexp) {Δ : Locals}
+theorem readExpr_agrees (L : Link N sig) : ∀ (s : Expr) {Δ : Locals}
     {ρ : SmtLib.Env L.smt} {I : String → Option N.Val} {σ : Model.Assignment N} {t : Term},
     readExpr sig Δ s = some t → Rel L Δ ρ I σ →
     SmtLib.denote L.smt ρ s = Model.value N sig I σ t
@@ -773,85 +757,63 @@ theorem readExpr_agrees (L : Link N sig) : ∀ (s : Sexp) {Δ : Locals}
           obtain ⟨g, hρ, hg⟩ := hr.letBound x t' hΔ
           simp [hρ, hg]
         | captured => simp [hΔ] at h
-  | .expr (.atom f :: arg :: args), Δ, ρ, I, σ, t, h, hr => by
-    by_cases hl : f = "let"
-    · subst hl
-      match arg, args with
-      | .expr bindings, [body] =>
-        simp only [readExpr, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-        obtain ⟨tbs, hbs, hbody⟩ := h
-        obtain ⟨es, hes, hrel⟩ := readBindings_agrees L bindings hbs hr
-        simp only [SmtLib.denote, hes, Option.bind_eq_bind, Option.bind_some]
-        exact readExpr_agrees L body hbody (hrel hr)
-      | .atom _, _ => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
-      | .expr _, [] => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
-      | .expr _, _ :: _ :: _ => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
-    by_cases hq : f = "forall" ∨ f = "exists"
-    · rcases hq with rfl | rfl
-      all_goals
-        match arg, args with
-        | .expr vars, [body] =>
-          simp only [readExpr] at h
-          simp only [SmtLib.denote]
-          first
-          | exact quant_agrees L "forall" true L.forall_eq h hr fun h' hr' => readExpr_agrees L body h' hr'
-          | exact quant_agrees L "exists" false L.exists_eq h hr fun h' hr' => readExpr_agrees L body h' hr'
-        | .atom _, _ => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
-        | .expr _, [] => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
-        | .expr _, _ :: _ :: _ => simp [readExpr, SmtLib.symbolName, SmtLib.reservedWords] at h
-    · rw [readExpr.eq_5 _ _ _ _ _ (by intros; simp_all) (by intros; simp_all)
-        (by intros; simp_all)] at h
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-      obtain ⟨x, hx, ts, hts, h⟩ := h
-      rw [denote_app hx, readExprs_agrees L (arg :: args) hts hr]
-      have hne : ts ≠ [] := by
-        rintro rfl
-        simp [readExprs, Option.bind_eq_bind, Option.bind_eq_some_iff] at hts
-      cases hΔ : Δ x with
-      | none =>
-        simp only [hΔ] at h
-        have happ : SmtLib.applyName L.smt ρ f = fun vs => (L.op x).bind (· vs) := by
+  | .letE bindings body, Δ, ρ, I, σ, t, h, hr => by
+    simp only [readExpr, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨tbs, hbs, hbody⟩ := h
+    obtain ⟨es, hes, hrel⟩ := readBindings_agrees L bindings hbs hr
+    simp only [SmtLib.denote, hes, Option.bind_eq_bind, Option.bind_some]
+    exact readExpr_agrees L body hbody (hrel hr)
+  | .forallE vars body, Δ, ρ, I, σ, t, h, hr =>
+    quant_agrees L "forall" true L.forall_eq h hr fun h' hr' => readExpr_agrees L body h' hr'
+  | .existsE vars body, Δ, ρ, I, σ, t, h, hr =>
+    quant_agrees L "exists" false L.exists_eq h hr fun h' hr' => readExpr_agrees L body h' hr'
+  | .app _ [], _, _, _, _, _, h, _ => by simp [readExpr] at h
+  | .app f (arg :: args), Δ, ρ, I, σ, t, h, hr => by
+    simp only [readExpr, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨x, hx, ts, hts, h⟩ := h
+    simp only [SmtLib.denote, Option.bind_eq_bind, readExprs_agrees L (arg :: args) hts hr]
+    cases hΔ : Δ x with
+    | none =>
+      simp only [hΔ] at h
+      have happ : SmtLib.applyName L.smt ρ f = fun vs => (L.op x).bind (· vs) := by
+        funext vs
+        simp [SmtLib.applyName, hx, hr.unbound x hΔ]
+      rw [happ, sigApply_agrees L hr.sigFree h]
+    | some l =>
+      have spine_apply : ∀ (hd : Term) (v : N.Val), Spine sig hd →
+          Model.value N sig I σ hd = some v →
+          (allSome (ts.map (Model.value N sig I σ))).bind (L.smt.apply v) =
+            Model.value N sig I σ (applyAll hd ts) := by
+        intro hd v hs hv
+        rw [value_applyAll ts hs, hv, applyAllO_strict]
+        cases has : allSome (ts.map (Model.value N sig I σ)) with
+        | none => rfl
+        | some vs => simp only [Option.bind_some, applyAllV]
+      cases l with
+      | const =>
+        simp only [hΔ, Option.some.injEq] at h
+        subst h
+        obtain ⟨⟨v, hρ, hI⟩, hfind, hvar⟩ := hr.declared x hΔ
+        have happ : SmtLib.applyName L.smt ρ f = L.smt.apply v := by
           funext vs
-          simp [SmtLib.applyName, hx, hr.unbound x hΔ]
-        rw [happ, sigApply_agrees L hr.sigFree h]
-      | some l =>
-        have spine_apply : ∀ (hd : Term) (v : N.Val), Spine sig hd →
-            Model.value N sig I σ hd = some v →
-            (allSome (ts.map (Model.value N sig I σ))).bind (L.smt.apply v) =
-              Model.value N sig I σ (applyAll hd ts) := by
-          intro hd v hs hv
-          rw [value_applyAll ts hs, hv, applyAllO_strict]
-          cases has : allSome (ts.map (Model.value N sig I σ)) with
-          | none => rfl
-          | some vs => simp only [Option.bind_some, applyAllV]
-        cases l with
-        | const =>
-          simp only [hΔ, Option.some.injEq] at h
-          subst h
-          obtain ⟨⟨v, hρ, hI⟩, hfind, hvar⟩ := hr.declared x hΔ
-          have happ : SmtLib.applyName L.smt ρ f = L.smt.apply v := by
-            funext vs
-            simp [SmtLib.applyName, hx, hρ]
-          rw [happ]
-          exact spine_apply _ v ⟨by simp [binderShape, hfind], hvar⟩
-            (by simp [Model.value, Model.constValue, hI])
-        | var ty =>
-          simp only [hΔ, Option.some.injEq] at h
-          subst h
-          obtain ⟨v, hρ, hσ⟩ := hr.bound x ty hΔ
-          have happ : SmtLib.applyName L.smt ρ f = L.smt.apply v := by
-            funext vs
-            simp [SmtLib.applyName, hx, hρ]
-          rw [happ]
-          exact spine_apply _ v trivial (by simp [Model.value, hσ])
-        | term _ => simp [hΔ] at h
-        | captured => simp [hΔ] at h
-  | .expr [], _, _, _, _, _, h, _ => by simp [readExpr] at h
-  | .expr [.atom _], _, _, _, _, _, h, _ => by simp [readExpr] at h
-  | .expr (.expr _ :: _), _, _, _, _, _, h, _ => by simp [readExpr] at h
+          simp [SmtLib.applyName, hx, hρ]
+        rw [happ]
+        exact spine_apply _ v ⟨by simp [binderShape, hfind], hvar⟩
+          (by simp [Model.value, Model.constValue, hI])
+      | var ty =>
+        simp only [hΔ, Option.some.injEq] at h
+        subst h
+        obtain ⟨v, hρ, hσ⟩ := hr.bound x ty hΔ
+        have happ : SmtLib.applyName L.smt ρ f = L.smt.apply v := by
+          funext vs
+          simp [SmtLib.applyName, hx, hρ]
+        rw [happ]
+        exact spine_apply _ v trivial (by simp [Model.value, hσ])
+      | term _ => simp [hΔ] at h
+      | captured => simp [hΔ] at h
 
 /-- A `let`'s bindings: each name stands, in both, for the value of its term. -/
-theorem readBindings_agrees (L : Link N sig) : ∀ (bs : List Sexp) {Δ : Locals}
+theorem readBindings_agrees (L : Link N sig) : ∀ (bs : List (String × Expr)) {Δ : Locals}
     {ρ : SmtLib.Env L.smt} {I : String → Option N.Val} {σ : Model.Assignment N}
     {tbs : List (String × Term)},
     readBindings sig Δ bs = some tbs → Rel L Δ ρ I σ →
@@ -862,7 +824,7 @@ theorem readBindings_agrees (L : Link N sig) : ∀ (bs : List Sexp) {Δ : Locals
     simp only [readBindings, Option.some.injEq] at h
     subst h
     exact ⟨[], rfl, fun hr' => hr'⟩
-  | .expr [.atom y, e] :: rest, Δ, ρ, I, σ, tbs, h, hr => by
+  | (y, e) :: rest, Δ, ρ, I, σ, tbs, h, hr => by
     simp only [readBindings, Option.bind_eq_bind, Option.bind_eq_some_iff,
       Option.some.injEq] at h
     obtain ⟨name, hy, t, ht, tbs', hrest, rfl⟩ := h
@@ -871,11 +833,6 @@ theorem readBindings_agrees (L : Link N sig) : ∀ (bs : List Sexp) {Δ : Locals
     · simp [SmtLib.letBindings, hy, hes]
     · intro Δ' ρ' hr'
       exact hrel (hr'.bindTerm name t _ (readExpr_agrees L e ht hr))
-  | .atom _ :: _, _, _, _, _, _, h, _ => by simp [readBindings] at h
-  | .expr [] :: _, _, _, _, _, _, h, _ => by simp [readBindings] at h
-  | .expr [_] :: _, _, _, _, _, _, h, _ => by simp [readBindings] at h
-  | .expr [.expr _, _] :: _, _, _, _, _, _, h, _ => by simp [readBindings] at h
-  | .expr (_ :: _ :: _ :: _) :: _, _, _, _, _, _, h, _ => by simp [readBindings] at h
 
 end
 
@@ -942,7 +899,7 @@ theorem allSome_cons_isSome {α : Type} (o : Option α) (os : List (Option α)) 
   | some v => cases h : allSome os <;> simp [allSome, h]
 
 /-- Each sort of a `declare-fun`'s arguments is the sort its term denotes. -/
-theorem sorts_eq (L : Link N sig) : ∀ {args : List Sexp} {tys : List Term},
+theorem sorts_eq (L : Link N sig) : ∀ {args : List SortExpr} {tys : List Term},
     readSorts sig args = some tys → SmtLib.sorts L.smt args = allSome (tys.map N.sort)
   | [], tys, h => by
     simp only [readSorts, Option.some.injEq] at h
@@ -1097,19 +1054,19 @@ A declaration, as both definitions read it. `K` is what SMT-LIB reads of its
 sorts, and `P k` says that the symbol has them.
 -/
 theorem declare_agrees (L : Link N sig) (J : String → N.Val) {I : String → Option N.Val}
-    {ρ : SmtLib.Env L.smt} {name : String} {ty : Term} {p : Query} {rest : List Sexp}
+    {ρ : SmtLib.Env L.smt} {name : String} {ty : Term} {p : Query} {rest : List Command}
     {α : Type} (K : Option α) (P : α → Prop)
     (hK : K.isSome ↔ (N.sort ty).isSome)
     (hP : ∀ k S, K = some k → N.sort ty = some S → (P k ↔ N.inSort S (J name)))
-    (ih : ((SmtLib.problemMeaning L.smt J (ρ.bind name (.val (J name))) rest).isSome ↔
+    (ih : ((SmtLib.meaning L.smt J (ρ.bind name (.val (J name))) rest).isSome ↔
         ∀ c ∈ p.consts, (N.sort c.2).isSome) ∧
-      ∀ r, SmtLib.problemMeaning L.smt J (ρ.bind name (.val (J name))) rest = some r →
+      ∀ r, SmtLib.meaning L.smt J (ρ.bind name (.val (J name))) rest = some r →
         (r.sorted ↔ Model.Sorted N p.consts J) ∧
         r.assertions = p.formulas.map (Model.value N sig I .empty))
     (m : Option (SmtLib.Reading L.smt))
     (hm : m = (do
       let k ← K
-      let r ← SmtLib.problemMeaning L.smt J (ρ.bind name (.val (J name))) rest
+      let r ← SmtLib.meaning L.smt J (ρ.bind name (.val (J name))) rest
       some { r with sorted := P k ∧ r.sorted })) :
     (m.isSome ↔ ∀ c ∈ (name, ty) :: p.consts, (N.sort c.2).isSome) ∧
       ∀ r, m = some r →
@@ -1122,12 +1079,12 @@ theorem declare_agrees (L : Link N sig) (J : String → N.Val) {I : String → O
   refine ⟨?_, ?_⟩
   · rw [hiff, ← ih.1, ← hK]
     cases K <;>
-      cases SmtLib.problemMeaning L.smt J (ρ.bind name (.val (J name))) rest <;> simp
+      cases SmtLib.meaning L.smt J (ρ.bind name (.val (J name))) rest <;> simp
   · intro r hr
     cases hk : K with
     | none => simp [hk] at hr
     | some k =>
-      cases hrest : SmtLib.problemMeaning L.smt J (ρ.bind name (.val (J name))) rest with
+      cases hrest : SmtLib.meaning L.smt J (ρ.bind name (.val (J name))) rest with
       | none => simp [hk, hrest] at hr
       | some r' =>
         simp only [hk, hrest, Option.bind_eq_bind, Option.bind_some, Option.some.injEq] at hr
@@ -1145,11 +1102,11 @@ when the sorts of its declarations denote, and then its symbols are sorted, and
 its assertions have values, exactly as the reading's are.
 -/
 theorem readProblemIn_agrees (L : Link N sig) (J : String → N.Val) {I : String → Option N.Val} :
-    ∀ (cmds : List Sexp) {Δ : Locals} {ρ : SmtLib.Env L.smt} {p : Query},
+    ∀ (cmds : List Command) {Δ : Locals} {ρ : SmtLib.Env L.smt} {p : Query},
       readProblemIn sig Δ cmds = some p → Rel L Δ ρ I .empty →
       (∀ c ∈ p.consts, I c.1 = some (J c.1)) →
-      ((SmtLib.problemMeaning L.smt J ρ cmds).isSome ↔ ∀ c ∈ p.consts, (N.sort c.2).isSome) ∧
-      ∀ r, SmtLib.problemMeaning L.smt J ρ cmds = some r →
+      ((SmtLib.meaning L.smt J ρ cmds).isSome ↔ ∀ c ∈ p.consts, (N.sort c.2).isSome) ∧
+      ∀ r, SmtLib.meaning L.smt J ρ cmds = some r →
         (r.sorted ↔ Model.Sorted N p.consts J) ∧
         r.assertions = p.formulas.map (Model.value N sig I .empty) := by
   intro cmds
@@ -1157,18 +1114,16 @@ theorem readProblemIn_agrees (L : Link N sig) (J : String → N.Val) {I : String
   | nil => intro _ _ _ h; simp [readProblemIn] at h
   | cons cmd rest ih =>
     intro Δ ρ p h hr hJ
-    unfold readProblemIn at h
-    split at h
-    · simp at h
-    · rename_i heq
-      simp only [List.cons.injEq] at heq
-      obtain ⟨rfl, -⟩ := heq
+    cases cmd with
+    | exit | defineFun => simp [readProblemIn] at h
+    | setLogic | setInfo | setOption => exact ih h hr hJ
+    | checkSat =>
+      simp only [readProblemIn] at h
       simp only [Option.some.injEq] at h
       subst h
-      simp [SmtLib.problemMeaning, Model.Sorted]
-    · rename_i x s rest' heq
-      simp only [List.cons.injEq] at heq
-      obtain ⟨rfl, rfl⟩ := heq
+      simp [SmtLib.meaning, Model.Sorted]
+    | declareConst x s =>
+      simp only [readProblemIn] at h
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨⟨name, ty⟩, hd, p', hp', h⟩ := h
       simp only [Option.some.injEq] at h
@@ -1182,10 +1137,9 @@ theorem readProblemIn_agrees (L : Link N sig) (J : String → N.Val) {I : String
           subst hk
           rfl)
         (ih hp' (hr.bindConst hfind hvar hI) fun c hc => hJ c (by simp [hc])) _
-        (by simp [SmtLib.problemMeaning, hx, hr.unbound name hΔ])
-    · rename_i x args s rest' heq
-      simp only [List.cons.injEq] at heq
-      obtain ⟨rfl, rfl⟩ := heq
+        (by simp [SmtLib.meaning, hx, hr.unbound name hΔ])
+    | declareFun x args s =>
+      simp only [readProblemIn] at h
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨⟨name, ty⟩, hd, p', hp', h⟩ := h
       simp only [Option.some.injEq] at h
@@ -1221,76 +1175,52 @@ theorem readProblemIn_agrees (L : Link N sig) (J : String → N.Val) {I : String
               simp [curried_nil]
             · simp only [hnil, ite_false]
               exact hasFunctionSort_iff L
-      · simp only [SmtLib.problemMeaning, hx, hr.unbound name hΔ, Option.bind_eq_bind,
+      · simp only [SmtLib.meaning, hx, hr.unbound name hΔ, Option.bind_eq_bind,
           Option.bind_some, Option.isSome_none, Bool.false_eq_true, ite_false]
-        cases SmtLib.sorts L.smt args <;> cases (sig.readSort s).bind N.sort <;> rfl
-    · rename_i F rest' heq
-      simp only [List.cons.injEq] at heq
-      obtain ⟨rfl, rfl⟩ := heq
+        cases SmtLib.sorts L.smt args <;> cases (sig.readSort s.toSexp).bind N.sort <;> rfl
+    | assertion F =>
+      simp only [readProblemIn] at h
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨t, ht, p', hp', h⟩ := h
       simp only [Option.some.injEq] at h
       subst h
       obtain ⟨hsome, hr'⟩ := ih hp' hr hJ
-      simp only [SmtLib.problemMeaning, Option.bind_eq_bind]
+      simp only [SmtLib.meaning, Option.bind_eq_bind]
       refine ⟨?_, ?_⟩
       · rw [← hsome]
-        cases SmtLib.problemMeaning L.smt J ρ rest <;> simp
+        cases SmtLib.meaning L.smt J ρ rest <;> simp
       · intro r hr''
-        cases hm : SmtLib.problemMeaning L.smt J ρ rest with
+        cases hm : SmtLib.meaning L.smt J ρ rest with
         | none => simp [hm] at hr''
         | some r' =>
           simp only [hm, Option.bind_some, Option.some.injEq] at hr''
           subst hr''
           obtain ⟨hsorted, hass⟩ := hr' r' hm
           exact ⟨hsorted, by simp [hass, readExpr_agrees L F ht hr]⟩
-    · rename_i c tail rest' h1 h2 h3 h4 heq
-      simp only [List.cons.injEq] at heq
-      obtain ⟨rfl, rfl⟩ := heq
-      split at h
-      · rename_i hc
-        have hmeaning : SmtLib.problemMeaning L.smt J ρ (.expr (.atom c :: tail) :: rest) =
-            SmtLib.problemMeaning L.smt J ρ rest := by
-          simp only [SmtLib.skippedCommands, List.mem_cons, List.not_mem_nil, or_false] at hc
-          rcases hc with rfl | rfl | rfl <;> simp [SmtLib.problemMeaning, SmtLib.skippedCommands]
-        rw [hmeaning]
-        exact ih h hr hJ
-      · simp at h
-    · simp at h
 
 /-- The reader declares no symbol that the signature has. -/
-theorem readProblemIn_fresh : ∀ (cmds : List Sexp) {Δ : Locals} {p : Query},
+theorem readProblemIn_fresh : ∀ (cmds : List Command) {Δ : Locals} {p : Query},
     readProblemIn sig Δ cmds = some p → ∀ c ∈ p.consts, sig.find c.1 = none := by
   intro cmds
   induction cmds with
   | nil => intro _ _ h; simp [readProblemIn] at h
   | cons cmd rest ih =>
     intro Δ p h
-    unfold readProblemIn at h
-    split at h
-    · simp at h
-    · simp only [Option.some.injEq] at h
-      subst h
-      simp
-    all_goals
-      first
-      | (simp at h; done)
-      | (rename_i heq
-         simp only [List.cons.injEq] at heq
-         obtain ⟨rfl, rfl⟩ := heq
-         first
-         | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-            obtain ⟨⟨name, ty⟩, hd, p', hp', rfl⟩ := h
-            intro c hc
-            rcases List.mem_cons.mp hc with rfl | hc
-            · exact (declared_some hd).2.2.1
-            · exact ih hp' c hc)
-         | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-            obtain ⟨_, _, p', hp', rfl⟩ := h
-            exact fun c hc => ih hp' c hc)
-         | (split at h
-            · exact ih h
-            · simp at h))
+    cases cmd with
+    | exit | defineFun => simp [readProblemIn] at h
+    | checkSat => simp [readProblemIn] at h; subst h; simp
+    | setLogic | setInfo | setOption => exact ih h
+    | declareConst | declareFun =>
+      simp only [readProblemIn, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨⟨name, ty⟩, hd, p', hp', rfl⟩ := h
+      intro c hc
+      rcases List.mem_cons.mp hc with rfl | hc
+      · exact (declared_some hd).2.2.1
+      · exact ih hp' c hc
+    | assertion =>
+      simp only [readProblemIn, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨_, _, p', hp', rfl⟩ := h
+      exact fun c hc => ih hp' c hc
 
 /-! ## The theorems -/
 
@@ -1307,8 +1237,10 @@ theorem readProblem_agrees (L : Link N sig) {problem : List Sexp} {p : Query}
       ∀ r, SmtLib.problemMeaning L.smt J .empty problem = some r →
         (r.sorted ↔ Model.Sorted N p.consts J) ∧
         r.assertions = p.formulas.map (Model.value N sig (Model.interp N p.consts J) .empty) := by
-  have hfresh := readProblemIn_fresh problem hp
-  refine readProblemIn_agrees L J problem hp ⟨?_, ?_, ?_, ?_, ?_⟩ ?_
+  obtain ⟨cmds, hsyntax, hp⟩ := Option.bind_eq_some_iff.mp hp
+  simp only [SmtLib.problemMeaning, hsyntax, Option.bind_some]
+  have hfresh := readProblemIn_fresh cmds hp
+  refine readProblemIn_agrees L J cmds hp ⟨?_, ?_, ?_, ?_, ?_⟩ ?_
   · intro _ _
     rfl
   · intro _ h
@@ -1393,5 +1325,22 @@ theorem unsatisfiable_of_refuted_assumptions (L : Link N sig)
   refine ⟨hrefuted.1, hdefined, ?_⟩
   rintro ⟨J, hJ, htrue⟩
   exact hrefuted.2.2 ⟨J, hJ, fun t ht => htrue t (hsubset t ht)⟩
+
+/-! ## From problem text to refutation of the query -/
+
+theorem readText_iff {text : String} {p : Query} :
+    readText sig text = some p ↔
+      ∃ xs, Lexer.Reads .proof text.toList xs ∧ readProblem sig xs = some p := by
+  simp only [readText, SmtLib.Syntax.readProblem, Option.bind_assoc, readProblem,
+    Option.bind_eq_some_iff, Lexer.readText_iff]
+
+/-- For a successful read, refutation of the query is equivalent to
+unsatisfiability of the first problem written in the original text. -/
+theorem unsatisfiableText_iff (L : Link N sig) {text : String} {p : Query}
+    (hp : readText sig text = some p) :
+    SmtLib.UnsatisfiableText L.smt text ↔ Model.RefutedTerms N sig p.consts p.formulas := by
+  obtain ⟨xs, hl, hr⟩ := readText_iff.mp hp
+  rw [← unsatisfiable_iff L hr]
+  exact ⟨fun ⟨ys, hy, hu⟩ => hy.unique hl ▸ hu, fun hu => ⟨xs, hl, hu⟩⟩
 
 end Noesis.Problem

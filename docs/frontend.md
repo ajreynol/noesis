@@ -15,13 +15,13 @@ terms it parsed, so the claim reaches the file only through a parser. Noesis
 defines what the files mean, so that a parser can be proved, or tested, to agree
 with that meaning.
 
-There are three definitions. Each is a Lean function or proposition on the
-s-expressions of a file, read with one lexical grammar.
+There are three definitions. They share a lexical grammar. Each has a
+concrete grammar for the shapes of expressions and commands (§3.1).
 
 - **(A) SMT-LIB problems.** When the assertions of a problem file are
-  unsatisfiable. The definition holds for any signature. The symbols a problem
-  may use and their sorts come from a signature given as Eunoia declarations and
-  programs, such as cvc5's `Cpc.eo`.
+  unsatisfiable. A structure supplies values, sorts and operators. This can
+  come from a model of a signature such as cvc5's `Cpc.eo` or be given
+  directly, as in the Boolean and integer reference checker.
 - **(B) Eunoia proofs.** When the assumptions of a proof are refuted: the
   proof means something, and no interpretation of its declared constants makes
   every assumption true. The definition holds for any signature.
@@ -30,32 +30,35 @@ s-expressions of a file, read with one lexical grammar.
   the programs and native operators that evaluation runs. It also gives the term
   that each expression of a signature or a proof stands for.
 
-The three share one set of definitions. Text is read by one grammar into one
-type of s-expressions. Terms are Eunoia's `Term`, read by (C). One notion of a
-model of a signature gives values to the terms of (B) and to the text of (A).
-The problem reader returns the same type as the proof reader, a `Query`, and
-the two theorems about a checker's `correct` meet in `Model.RefutedTerms`.
+The concrete grammars produce trees before any name is looked up. (A)
+interprets these trees directly. (C) builds Eunoia terms that (B) uses.
+A signature model can give values to both (A) and (B). The generic problem
+and proof readers each return a `Query`. Both paths to a theorem about
+`correct` use `Model.RefutedTerms`.
 
 ```
-          text ── Lexer.Reads ──► List Sexp
-                                    │
-   ┌────────────────────────────────┼─────────────────────────────┐
-   (A) SmtLib                (C) Eunoia                     (B) Proof
-   Structure, denote,        Term, Scope, readTerm,         elaborate : … → Query
-   Unsatisfiable             elabSignature, typeOf, eval    Refuted, RefutedText
-   │ Structure.ofSignature          │                             │
-   └──────────────────► Model of a signature ◄────────────────────┘
-                        value, RefutedTerms
+                  text ── Lexer.Reads ──► List Sexp
+                                             │
+           ┌─────────────────────────┬───────┴───────────────────┐
+     (A) SMT-LIB              (C) Signature                 (B) Proof
+  SmtLib.Syntax.problem   Eunoia.Syntax.signature     Eunoia.Syntax.proof
+      List Command            List Declaration            List Command
+           │                         │                           │
+    meaning, denote            elabDeclarations              elaborateIn
+           │                         │                           │
+    Reading, given a                 Scope ── supplies names ──► Query
+    structure and values                                         │
+    UnsatisfiableText                                    RefutedText
 ```
 
 ### 1.1 What the definitions leave open, and where they depart from the languages
 
-**Every definition is relative to a model.** No definition fixes a domain of
-values. A model of the signature supplies the values, the sorts, and the
-meaning of every constant. Logos's SMT-LIB semantics is the intended model, and
-each checker that uses Noesis supplies its own and a correspondence with it. A
-claim therefore holds in every model the caller supplies. It is not a claim
-about SMT-LIB 2.7's models unless the caller's model is one.
+**The generic definitions take a structure or model.** The model fixes the
+values, sorts and interpretation of the operators. Claims about SMT-LIB
+depend on how accurately the structure represents the intended language.
+For the [Kairos reference theorem](spec.md#kairos-reference-checking),
+[`SmtLib.BoolInt.smt`](../Noesis/SmtLib/BoolInt.lean) fixes the values to
+Booleans and mathematical integers and defines each operator directly.
 
 **SMT-LIB's n-ary operators are a parameter.** In the structure of a signature
 (`SmtLib.Structure.ofSignature`), the signature gives sorts, declared functions
@@ -82,9 +85,9 @@ every declared sort to denote one.
 
 **Only the commands that bear on the verdict have a meaning.** A problem's
 meaning ends at its first `check-sat`. A `define-fun` is a definition, where
-ethos's reference reader makes it an assertion. A proof's `step`,
-`assume-push` and `step-pop` are skipped: if a step is misread, the checker
-checks a different proof of the same assumptions.
+ethos's reference reader makes it an assertion. The grammar checks `step`,
+`assume-push` and `step-pop`. They contribute no top-level assumptions.
+The proof checker decides whether the inferences are valid.
 
 **One lexical grammar.** All three files are read with ethos's grammar, as
 ethos reads them, with one difference: `:` continues a symbol in a signature
@@ -100,6 +103,8 @@ atoms no meaning, so the difference reaches no theorem.
 | --- | --- | --- |
 | `Sexp` | an atom, kept as written, or a list of s-expressions | [`Sexp.lean`](../Noesis/Sexp.lean) |
 | `Lexer.Lexicon` | whether `:` continues a symbol: a signature, or a proof or problem | [`Lexer.lean`](../Noesis/Lexer.lean) |
+| `SmtLib.Syntax.SortExpr`, `Expr`, `Command` | SMT-LIB sorts, expressions and commands before interpretation | [`SmtLib/Syntax.lean`](../Noesis/SmtLib/Syntax.lean) |
+| `Eunoia.Syntax.Expr`, `Declaration`, `Command` | Eunoia expressions, signature declarations and proof commands before elaboration | [`Eunoia/Syntax.lean`](../Noesis/Eunoia/Syntax.lean) |
 | `Eunoia.Term` | a Eunoia term or type: a constant, a variable (a name and a type), a parameter of a `define`, a curried application, or a literal | [`Eunoia.lean`](../Noesis/Eunoia.lean) |
 | `Eunoia.Scope` | an elaborated signature: what each name stands for, the types of constants, literal types, programs and native operators | [`Eunoia.lean`](../Noesis/Eunoia.lean) |
 | `Eunoia.Query` | declared constants with their types, and the Boolean terms asked to hold together: a problem's assertions or a proof's assumptions | [`Eunoia.lean`](../Noesis/Eunoia.lean) |
@@ -113,12 +118,13 @@ declarations included, as [`probes/trust/Measure.lean`](../probes/trust/Measure.
 measures them (§10). The footprints overlap: each counts everything it depends
 on.
 
-**Text (91 lines).**
+**Text and concrete grammars (367 lines).**
 
-- `Lexer.Reads : Lexicon → List Char → List Sexp → Prop`. The grammar: the
-  characters read as these s-expressions.
+- `Lexer.Reads : Lexicon → List Char → List Sexp → Prop` relates characters to s-expressions.
+- `SmtLib.Syntax.problem`, `Eunoia.Syntax.signature` and `Eunoia.Syntax.proof`
+  recognize the productions in §3.1.
 
-**(C) Eunoia signatures (843 lines).**
+**(C) Eunoia signatures (926 lines).**
 
 - `Eunoia.elabSignature : Scope → List Sexp → Option Scope`. The scope a
   signature's commands leave, read from an initial scope.
@@ -138,7 +144,7 @@ on.
   The terms mean something, and no sorted interpretation of the constants makes
   them all true.
 
-**(B) Eunoia proofs (915 lines).**
+**(B) Eunoia proofs (993 lines).**
 
 - `Proof.elaborate : Scope → List Sexp → Option Query`. A proof's declarations
   and assumptions, as terms.
@@ -147,10 +153,10 @@ on.
 - `Proof.RefutedText : Model → Scope → String → Prop`. The same, of standalone
   proof text.
 
-**(A) SMT-LIB problems (237 lines over any structure, 884 over a signature).**
+**(A) SMT-LIB problems (306 lines over any structure, 969 over a signature).**
 
-- `SmtLib.denote : (S : Structure) → Env S → Sexp → Option S.Val`. The value of
-  an expression in an environment. It builds no term.
+- `SmtLib.denote : (S : Structure) → Env S → Syntax.Expr → Option S.Val`. The value of
+  a concrete expression in an environment.
 - `SmtLib.problemMeaning : (S : Structure) → (String → S.Val) → Env S → List Sexp → Option (Reading S)`.
   What a problem file says under one interpretation of its declared symbols.
 - `SmtLib.Unsatisfiable : Structure → List Sexp → Prop`. The file means
@@ -163,11 +169,17 @@ on.
 Write `Σ` for the scope `elabSignature Scope.builtin sigCmds` gives a signature
 file, `M` for a model of it, and `op` for SMT-LIB's operators in `M`.
 
-- **(A), given the problem:** `SmtLib.Unsatisfiable (SmtLib.Structure.ofSignature M Σ op) cmds`,
-  where `Lexer.Reads .proof text.toList cmds`.
-- **(B), without the problem:** `Proof.RefutedText M Σ text`.
-- **(C):** the scope `Σ`, and the term `readTerm Σ e` of each expression `e`.
-  (A) and (B) are stated with it.
+- **(A)** With the problem, the claim is
+  `SmtLib.UnsatisfiableText (SmtLib.Structure.ofSignature M Σ op) text`.
+- **(B)** With a standalone proof, the claim is `Proof.RefutedText M Σ text`.
+- **(C)** For the signature-based readings, `Σ` supplies the names and
+  declarations used in elaboration.
+
+The [Kairos reference theorem](../probes/kairos/Reference.lean) specializes
+(A) to `SmtLib.UnsatisfiableText SmtLib.BoolInt.smt problem`. Its only
+premise is `checkReference sig problem proof = .ok ()`. The scope and CPC
+proof occur only in the check. A successful check establishes the same
+claim about the problem for any choice of scope.
 
 ## 3. Text
 
@@ -192,6 +204,42 @@ separate tokens. An atom is kept as written, bars included. Whether `|x|` and
 executable lexer and bracket matcher. `readChars_iff` proves that it returns
 exactly the readings the grammar allows, and `Reads.unique` that a text has at
 most one. UTF-8 decoding into `String` is Lean's.
+
+### 3.1 Concrete grammars
+
+Start at the BNF blocks in [SMT-LIB](../Noesis/SmtLib/Syntax.lean) and
+[Eunoia](../Noesis/Eunoia/Syntax.lean). Parentheses are literal. A suffix
+`+` means one or more, `*` means zero or more, and `?` or brackets mean
+optional. **The Lean equations are the specification.** The BNF comments
+summarize them for comparison with the language references. Each module
+imports only [`Sexp`](../Noesis/Sexp.lean) from Noesis.
+
+| Input | Grammar on `List Sexp` | Reader on `String` | Consumer of the parsed trees |
+| --- | --- | --- | --- |
+| SMT-LIB problem | `SmtLib.Syntax.problem` | `SmtLib.Syntax.readProblem` | `SmtLib.meaning` |
+| Flattened signature | `Eunoia.Syntax.signature` | `Eunoia.Syntax.readSignature` | `Eunoia.elabDeclarations` |
+| Proof | `Eunoia.Syntax.proof` | `Eunoia.Syntax.readProof` | `Proof.elaborateIn` |
+
+For example, follow `(assert (let ((x 0)) (= x 0))) (check-sat)`.
+`Lexer.Reads` fixes tokens and parentheses. `Syntax.problem` finds the
+first query. `command` requires a single argument to `assert`. `term`
+requires at least one `(symbol term)` binding and produces a `letE` tree.
+Only `denote` gives `x` a value and asks the structure what `=` means.
+With `(let () false)`, parsing fails before any model is consulted. The
+tree constructors alone cannot enforce the grammar because they use ordinary
+lists and strings. Look at the equations that build the trees as well.
+
+In a proof, `(step s :rule r :premises (p))` retains the label, rule and
+premise even if `r` is unknown. `(step)` fails the grammar. In
+`(forall ((x T)) body)`, the group `((x T))` becomes a `compound` expression.
+The declaration of `forall` determines whether it binds variables. That
+decision belongs to `elabTerm` and needs the scope.
+
+The [syntax readers](../Noesis/Proof/SyntaxReader.lean) compose these equations
+with the verified lexer. The [examples](../Noesis/Proof/SyntaxExamples.lean)
+check shape, rejection and the distinction between syntax and elaboration.
+The agreement theorems use the same equations as the specification. Matching
+those equations to SMT-LIB or the Ethos manual remains a review obligation.
 
 ## 4. (C) Eunoia signatures
 
@@ -228,8 +276,11 @@ structure Scope where
   nativeOperator : String → Option NativeOperator
   programCount : Nat
 
-def readTerm (Γ : Scope) : Sexp → Option Term
-def elabSignature (Γ : Scope) : List Sexp → Option Scope
+def elabTerm (Γ : Scope) : Syntax.Expr → Option Term
+def elabDeclarations (Γ : Scope) : List Syntax.Declaration → Option Scope
+def readTerm (Γ : Scope) (s : Sexp) := (Syntax.term s).bind (elabTerm Γ)
+def elabSignature (Γ : Scope) (xs : List Sexp) :=
+  (Syntax.signature xs).bind (elabDeclarations Γ)
 def Scope.typeOf (Γ : Scope) : Term → Option (Option Term)
 def Scope.eval (Γ : Scope) : Nat → Term → Option Term
 ```
@@ -260,11 +311,11 @@ reduction. [`Eunoia/Ethos.lean`](../Noesis/Eunoia/Ethos.lean) defines
 `Scope.builtin`, the initial scope with ethos's `eo::requires`, `eo::to_bin`,
 `eo::not`, `eo::len`, `eo::neg`, `eo::add`, `eo::mul` and `eo::gt`.
 
-**What is outside gives nothing.** A declaration the fragment cannot read makes
-its name `outside`, and an expression that uses it has no term. Where typing or
-evaluation needs what the fragment leaves out, the definition gives no term
-rather than another one. The [specification](spec.md#eunoia-signatures) lists
-the fragment.
+**The grammar and elaborator can refuse different inputs.** A command outside
+the grammar fails the whole signature read. A recognized declaration can bind
+its name as `outside` when the elaborator lacks a feature it uses. For example,
+the grammar recognizes `(as seq.empty T)` but `elabTerm` cannot elaborate it.
+The [specification](spec.md#eunoia-signatures) lists the fragment.
 
 ## 5. Models of a signature
 
@@ -322,7 +373,7 @@ when it holds of the terms a problem is read into (§8).
 structure Structure where
   Val : Type
   Ty : Type
-  sort : Sexp → Option Ty                         -- the sort a sort expression denotes
+  sort : Syntax.SortExpr → Option Ty             -- the sort a sort expression denotes
   inSort : Ty → Val → Prop
   bool : Prop → Val
   numeral : Nat → Option Val
@@ -335,8 +386,10 @@ inductive Entry where
 
 def Env := String → Option (Entry M)
 
-def denote : Env M → Sexp → Option M.Val
-def problemMeaning (I : String → M.Val) : Env M → List Sexp → Option (Reading M)
+def denote : Env M → Syntax.Expr → Option M.Val
+def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (Reading M)
+def problemMeaning (I : String → M.Val) (ρ : Env M) (problem : List Sexp) :=
+  (Syntax.problem problem).bind (meaning M I ρ)
 
 def Satisfiable (problem : List Sexp) : Prop :=
   ∃ I r, problemMeaning M I .empty problem = some r ∧ r.sorted ∧
@@ -347,11 +400,14 @@ def Unsatisfiable (problem : List Sexp) : Prop :=
     (r.sorted → ∀ v ∈ r.assertions, v.isSome)) ∧
   ¬ Satisfiable M problem
 
+def UnsatisfiableText (text : String) : Prop :=
+  ∃ xs, Lexer.Reads .proof text.toList xs ∧ Unsatisfiable M xs
+
 abbrev Structure.ofSignature (M : Model) (sig : Scope)
     (op : String → Option (List M.Val → Option M.Val)) : Structure where
   Val := M.Val
   Ty := M.Ty
-  sort s := (sig.readSort s).bind M.sort
+  sort s := (sig.readSort s.toSexp).bind M.sort
   inSort := M.inSort
   bool := M.bool
   numeral n := M.numeral n
@@ -359,19 +415,21 @@ abbrev Structure.ofSignature (M : Model) (sig : Scope)
   apply := M.applyAllV
 ```
 
-**The meaning is defined on the text.** `denote` looks each name up in an
+**The meaning is defined on the parsed trees.** `denote` looks each name up in an
 environment and substitutes nothing, so nothing can capture. A quantifier binds
 a name to each value of its sort. A `let` is parallel: its bindings are read in
 the outer environment, and each is worked out where its name is used. A
 `define-fun` names a function of its arguments, read where it is written.
-`problemMeaning` reads `declare-const`, `declare-fun`, `define-fun`, `assert`
-and `check-sat`, skips `set-logic`, `set-info` and `set-option`, and ends at the
-first `check-sat`. A name is declared at most once.
+`Syntax.problem` stops at the first `check-sat`. The remaining text must
+still form s-expressions. The cvc5 reader checks the entire script.
+`meaning` interprets declarations, definitions and assertions. It ignores
+metadata after the grammar checks its shape. A name is declared at most once.
 
 **The signature supplies the symbols and their sorts.** In the structure of a
 signature, a sort expression such as `Int` or `(Array Int Int)` denotes the sort
-of the type term the signature reads it as (`Scope.readSort`, `readTerm` as a
-proof reads it). A declared function of sort `(-> S1 … Sn S)` is applied one
+of the type term the signature reads it as. `SortExpr.toSexp` passes the
+written sort to `Scope.readSort`, which uses Eunoia's proof reading.
+A declared function of sort `(-> S1 … Sn S)` is applied one
 argument at a time, as the signature applies it. Values, sorts and Booleans are
 the model's. So (A) depends on (C) for sort expressions, and on the model for
 values.
@@ -397,13 +455,35 @@ structure Link (N : Model) (sig : Scope) where
 abbrev Link.smt (L : Link N sig) : SmtLib.Structure := SmtLib.Structure.ofSignature N sig L.op
 ```
 
-A `Link` is not part of any definition. It holds the hypotheses of the problem
-reader's theorem, which each model proves. `op_eq` is the fact about
-operators: an operator applied to values at once has the value of the term the
-signature's sugar builds from them. For CPC's `or`, this says that `or` is
+A `Link` collects the model hypotheses of the generic problem reader's
+theorem. The field `op_eq` states that an operator applied to values at
+once has the value of the term the signature's sugar builds from them.
+For CPC's `or`, this says that `or` is
 associative with `false` as its identity. The remaining fields say that the
 model gives sorts and function sorts their usual meaning, and its quantifiers
 theirs.
+
+### 6.2 Boolean and integer reference checking
+
+The [Kairos model](../probes/kairos/KairosBridge.lean) uses helper values
+for partially applied operators. For example, `.unary (fun _ => .Boolean true)`
+maps every Boolean to a Boolean. The reverse implication of `arrow_inSort`
+would therefore put it in the function sort from Bool to Bool. Yet
+`sortedValue` admits only wrapped Logos values of the form `.smt v`.
+The generic `Link` would impose this impossible obligation even for a script
+that declares only constants.
+
+For the restricted reader, [`Cvc5.Reference.Embedding`](../Noesis/Proof/BoolInt.lean)
+asks how to represent a Boolean or integer, how truth and sorts are preserved,
+and how the [primitive operations](../Noesis/Proof/BoolIntOps.lean) evaluate.
+[The Noesis integration proves these properties](../probes/kairos/Reference.lean)
+for the supplied scope after checking that declared names leave the
+operators available. Given any satisfying assignment to the source constants,
+the proof encodes it in a well-formed Logos model and obtains the same
+Boolean values for the lowered assertions. This direction alone carries
+a refutation back to the source. The [reader](../Noesis/Proof/BoolInt.lean)
+excludes functions with arguments because the source structure contains
+no function values.
 
 ## 7. (B) Eunoia proofs
 
@@ -412,15 +492,16 @@ structure Query where
   consts : List (String × Term)
   formulas : List Term
 
-def Proof.step (Γ : Scope) : Sexp → Option (Scope × Step)
+def Proof.step (Γ : Scope) : Eunoia.Syntax.Command → Option (Scope × Step)
 def Proof.elaborate (sig : Scope) (proof : List Sexp) : Option Query :=
-  elaborateIn { sig with inProof := true } proof
+  (Syntax.proof proof).bind (elaborateIn { sig with inProof := true })
 
 def Proof.Refuted (sig : Scope) (proof : List Sexp) : Prop :=
   ∃ p, elaborate sig proof = some p ∧ M.RefutedTerms sig p.consts p.formulas
 
 def Proof.RefutedText (sig : Scope) (text : String) : Prop :=
-  ∃ cmds, Lexer.Reads .proof text.toList cmds ∧ standalone cmds = true ∧ Refuted M sig cmds
+  ∃ xs cmds, Lexer.Reads .proof text.toList xs ∧ Syntax.proof xs = some cmds ∧
+    Syntax.standalone cmds = true ∧ Refuted M sig xs
 ```
 
 A proof is a Eunoia file over a signature. `Proof.step` reads one command with
@@ -431,8 +512,9 @@ contributes the term its formula stands for. `step`, `assume-push`, `step-pop`,
 name an `eo::` operator. A binder gets its variable-list shape from the
 signature's `:binder`, so nothing in (B) is particular to CPC.
 
-`Proof.readText` is the all-or-nothing reader. It lexes the text, refuses an
-`include` or `reference`, and elaborates the rest. `Proof.readText_iff` proves
+`Proof.readText` is the all-or-nothing reader. It parses every command,
+refuses any `include` or `reference`, and elaborates the assumptions and
+declarations. `Proof.readText_iff` proves
 it returns exactly what the grammar and `elaborate` give. `Proof.refutedText_iff`
 reduces `RefutedText` to `RefutedTerms` of the terms the reader returns, which
 is what a checker proves about the terms it checked.
@@ -446,11 +528,17 @@ standard axioms: `propext`, `Classical.choice` and `Quot.sound`.
 | theorem | file | what it says |
 | --- | --- | --- |
 | `Lexer.readChars_iff` | [`Proof/Lexer.lean`](../Noesis/Proof/Lexer.lean) | the lexer returns exactly the grammar's reading |
+| `SmtLib.Syntax.readProblem_iff`, `Eunoia.Syntax.readSignature_iff`, `Eunoia.Syntax.readProof_iff` | [`Proof/SyntaxReader.lean`](../Noesis/Proof/SyntaxReader.lean) | each text reader succeeds exactly when the lexical and concrete grammars give that tree |
+| `Eunoia.readSignatureText_iff` | [`Proof/SyntaxReader.lean`](../Noesis/Proof/SyntaxReader.lean) | a signature text read gives exactly the scope specified by `Lexer.Reads` and `elabSignature` |
+| `Problem.readText_iff`, `Problem.unsatisfiableText_iff` | [`ProblemAgrees.lean`](../Noesis/Proof/ProblemAgrees.lean) | given a successful read and a `Link`, the first query in the text is unsatisfiable exactly when the returned terms are refuted |
 | `Proof.readText_iff`, `Proof.refutedText_iff` | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) | the standalone proof reader is the definition, and refutation of the text is refutation of its terms |
 | `Problem.readProblem_agrees`, `Problem.unsatisfiable_iff` | [`ProblemAgrees.lean`](../Noesis/Proof/ProblemAgrees.lean) | given a `Link`, each assertion the problem reader reads has the value `SmtLib.denote` gives it in `L.smt`, and the problem is `Unsatisfiable` exactly when its `Query` is refuted |
 | `Problem.unsatisfiable_of_refuted_assumptions` | [`ProblemAgrees.lean`](../Noesis/Proof/ProblemAgrees.lean) | refuting proof assumptions that are among the problem's assertions refutes the problem |
 | `Cvc5.readExpr_sound`, `Cvc5.lowerReadExpr_sound` | [`Cvc5Agrees.lean`](../Noesis/Proof/Cvc5Agrees.lean) | cvc5's typed tree, and its CPC lowering, have the value `SmtLib.denote` gives the expression, in the signature's structure with cvc5's arity rules as `op` |
-| `Probes.*` | [`Probes.lean`](../Noesis/Proof/Probes.lean) | the Eunoia definition gives the term ethos builds on each probe, or refuses what ethos refuses |
+| `Cvc5.Reference.readText_typed`, `Cvc5.Reference.readText_agrees` | [`BoolInt.lean`](../Noesis/Proof/BoolInt.lean) | the restricted reader agrees with the full typed read and gives every assertion its source Boolean value under sorted assignments |
+| `Cvc5.Reference.unsatisfiableText_of_refuted` | [`BoolInt.lean`](../Noesis/Proof/BoolInt.lean) | given an embedding and successful read and lowering, refutation of the lowered terms implies unsatisfiability of the original problem |
+| `KairosReference.correct_reference` | [`Reference.lean`](../probes/kairos/Reference.lean) | successful integrated reference checking implies unsatisfiability in `BoolInt.smt` |
+| `Probes.*` | [`Probes.lean`](../Noesis/Proof/Probes.lean) | expected terms and refusals, including cases where Ethos can elaborate more terms |
 
 With the problem, the parser to verify is the SMT-LIB one. A misread proof
 assumption must still be one of the problem's assertions
@@ -464,7 +552,7 @@ what the parser returns to the definition. For a parser that returns
 a signature's terms, the theorem has the shape of `Problem.unsatisfiable_iff`
 or `Proof.refutedText_iff`. For a parser with its own terms, it is a
 correspondence of values in corresponding models, as Cvc5 and Kairos have.
-The tools' status is as of 2026-12-14.
+The Noesis entries reflect the grammar changes of 2026-12-19.
 
 | | parser | how it reads | status in Noesis |
 | --- | --- | --- | --- |
@@ -472,58 +560,97 @@ The tools' status is as of 2026-12-14.
 | (A) | [telos](https://github.com/ajreynol/telos)'s SMT-LIB front end | a symbol table generated from Logos's parser; telos lists the front end as unverified | none yet |
 | (A) | [ethos](https://github.com/cvc5/ethos)'s `reference` reader | the problem read with the signature in scope; `define-fun` becomes an assertion | [`probes/problems/`](../probes/problems/) compares assumption membership with Noesis's readers |
 | (A) | [pathos](https://github.com/daniel-larraz/pathos)'s reference reader | | none yet |
-| (A) | [kairos](https://github.com/ajreynol/kairos)'s `--reference` | the problem translated into Eunoia commands and read by Logos's parser | `Problem.unsatisfiable_of_refuted_assumptions` is the theorem the integration needs. Instantiating `Link` in Kairos's model comes first ([spec](spec.md#what-comes-next)) |
-| (A) | Noesis's `Problem.readProblem` | the problem read into the signature's terms, as a proof writes them | proved: `Problem.unsatisfiable_iff` |
+| (A) | [Kairos](https://github.com/ajreynol/kairos) with a reference | Kairos supplies its input store and Noesis reads the problem independently | [`correct_reference`](spec.md#kairos-reference-checking) uses a checked comparison with the reference assertions and the Kairos store soundness theorem |
+| (A) | Noesis's `Problem.readText` | the first query read into the signature's terms, as a proof writes them | `Problem.unsatisfiableText_iff` under a `Link` and a successful read |
 | (B) | ethos's proof reader | | [`probes/terms/`](../probes/terms/) compares assumption terms |
 | (B) | [Logos](https://github.com/cvc5/logos)'s `Logos.Parser.parseProof`, which kairos also uses | a shared parser with a configuration generated from the calculus; Logos lists it as unverified | [`probes/kairos/Assumptions.lean`](../probes/kairos/Assumptions.lean) compares Noesis's assumptions with Logos's. [`probes/kairos/Standalone.lean`](../probes/kairos/Standalone.lean) composes Kairos's soundness with `Proof.refutedText_iff` for the first fragment |
 | (B) | pathos's proof reader | tested rather than verified, per [kanon's glossary](https://github.com/ajreynol/kanon/blob/main/docs/glossary.md#pathos) | none yet |
 | (B) | Noesis's `Proof.readText` | | proved: `Proof.readText_iff` |
-| (C) | ethos's signature reader | | [`Probes.lean`](../Noesis/Proof/Probes.lean) proves the definition builds ethos's term on each probe. [`probes/lexer/`](../probes/lexer/) compares the grammar with ethos's lexer. `noesis signature` reads CPC's flattened signature whole |
+| (C) | ethos's signature reader | | [`Probes.lean`](../Noesis/Proof/Probes.lean) checks individual examples. [`probes/lexer/`](../probes/lexer/) compares the grammar with ethos's lexer. `noesis signature` reads CPC's flattened signature whole |
 
 For (B), kairos reads proofs with Logos's parser, so kairos and Logos are one
 instantiation.
 
 ## 10. What has to be trusted
 
-The definitions are the trusted base. No reader appears in any definition's
-footprint, and the readers' theorems are checked by Lean. The files directly in
-[`Noesis/`](../Noesis/) and in [`Noesis/Eunoia/`](../Noesis/Eunoia/) hold the
-definitions and import nothing else from Noesis. The readers and every theorem
-are in [`Noesis/Proof/`](../Noesis/Proof/), and the `noesis` command's printing
-is in [`Noesis/Tool/`](../Noesis/Tool/). The counts are from
-`lake env lean probes/trust/Measure.lean` at the revision of this document,
-after `lake build Noesis`.
+**To review the claim about a file**, start with `Lexer.Reads`, the concrete
+grammar (§3.1), and the definition of meaning for that language. The
+executable `Syntax` equations are trusted. If a production is wrong, agreement
+with that production can still be proved. Review the supported fragment,
+the signature and the interpretation of its operators against the intended
+language and checker.
+
+**To review the proof**, check the statement, its hypotheses and the axioms
+it uses. Lean checks the agreement proofs for the readers in
+[`Noesis/Proof/`](../Noesis/Proof/). The module [`Noesis/Proof.lean`](../Noesis/Proof.lean)
+defines proof meaning and belongs to the specification. The diagnostic CLI
+in [`Noesis/Tool/`](../Noesis/Tool/) can skip rejected commands and supplies
+no verdict.
+
+Reproduce the counts with [the trust probe](../probes/trust/Measure.lean).
+
+```sh
+lake build Noesis
+lake env lean probes/trust/Measure.lean
+```
+
+The probe follows declaration types and definition bodies within Noesis.
+It counts each source line in Lean's recorded ranges once per row. It omits
+theorem proof bodies and reports declarations without ranges separately.
+It rejects dependencies from either concrete grammar into any other Noesis
+module except `Sexp`, and from the specification into `Noesis.Proof.*` or
+`Noesis.Tool`. For the reference conclusion the only permitted local
+dependencies are `Noesis.Sexp`, `Noesis.Lexer` and the `Noesis.SmtLib` modules.
+The axiom audit follows proof bodies separately. It checks 15 local theorems
+and fails on any axiom outside `propext`, `Classical.choice` and `Quot.sound`.
+The optional [reference test](../probes/kairos/ReferenceTests.lean) enforces
+the same limit on `correct_reference`, including the Kairos and Logos proofs.
 
 | part | root | source lines |
 | --- | --- | ---: |
 | lexical grammar | `Lexer.Reads` | 91 |
-| (C) term elaboration | `Eunoia.readTerm` | 589 |
-| (C) signature elaboration | `Eunoia.elabSignature` | 843 |
+| (A) concrete grammar | `SmtLib.Syntax.problem` | 103 |
+| (B) concrete grammar and standalone policy | `Eunoia.Syntax.proof`, `Eunoia.Syntax.standalone` | 118 |
+| (C) concrete grammar | `Eunoia.Syntax.signature` | 135 |
+| all three concrete grammars | | 280 |
+| lexical and concrete grammars | | 367 |
+| (C) term elaboration | `Eunoia.readTerm` | 601 |
+| (C) signature elaboration | `Eunoia.elabSignature` | 926 |
 | refuted terms in a model | `Model.RefutedTerms` | 251 |
-| (B) proof refutation | `Proof.RefutedText` | 915 |
-| (A) over any structure | `SmtLib.Unsatisfiable` | 237 |
-| (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 884 |
-| all of the above | | 1,400 |
-| with ethos's native operators | `Eunoia.Scope.builtin` | 1,484 |
+| (B) proof refutation over an elaborated signature | `Proof.RefutedText` | 993 |
+| (A) over any structure | `SmtLib.Unsatisfiable` | 306 |
+| (A) from text over any structure | `SmtLib.UnsatisfiableText` | 398 |
+| (A) Boolean and integer reference conclusion | `SmtLib.UnsatisfiableText`, `SmtLib.BoolInt.smt` | **455** |
+| (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 969 |
+| combined generic specification | | **1,599** |
+| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **1,683** |
+| combined with Ethos and the Boolean and integer structure | | **1,740** |
 
-Of the 1,400 lines, 871 are the Eunoia definition, 247 SMT-LIB, 122 models,
-89 the grammar, 67 proofs and 4 s-expressions. (A) over a signature includes
-590 lines of the Eunoia definition, because sort expressions are read as the
-signature's terms.
+**The reference conclusion depends on 455 local source lines** by this
+measure. These are 206 lines of SMT-LIB semantics, 99 of concrete grammar,
+89 of the lexer, 57 of Boolean and integer semantics and four of s-expressions.
+The 57 lines are the increment over the generic 398-line claim from text.
+The count excludes the success condition, readers, checker and proof bodies.
+Review the success condition to see which inputs the checker accepts. Lean
+checks the proof connecting that condition to the conclusion.
 
-Outside the Lean code, a guarantee also rests on:
+The rows overlap. The combined generic count grew by 199 lines from 1,400
+at `ec96b96`, including the new `UnsatisfiableText` definition. Some syntax
+checks moved out of semantics and others are new. The two concrete grammar
+modules contribute 177 Eunoia lines and 103 SMT-LIB lines, including four
+lines to pass sorts to Eunoia. The rest comprises 825 lines of Eunoia, 220 of
+SMT-LIB, 122 of models, 89 of lexical definitions, 59 of proof semantics and
+four of s-expressions. Sort interpretation alone pulls in Eunoia elaboration
+when using `Structure.ofSignature`.
 
-- **the signature file**, such as `Cpc.eo`, whose declarations and programs the
-  definitions read;
-- **the model** a checker supplies, its correspondence with Logos's SMT-LIB
-  semantics, and SMT-LIB's operators `op`;
-- **the language references.** Whether the grammar is ethos's, and the Eunoia
-  definition ethos's reading, is tested, not proved. The
-  [specification](spec.md#how-far-the-code-is-from-this) records the probes;
-- **UTF-8 decoding and Lean's kernel.**
-
-A `Link`'s facts are hypotheses, not trusted assumptions. Each model has to
-prove them.
+These local counts exclude Lean's kernel and standard library. The language
+definitions still need review against the intended standards.
+[Differential tests](spec.md#how-far-the-code-is-from-this) provide evidence
+for that match. For the signature-based problem theorem the caller must
+also supply the model and prove `Link`. For the reference theorem the
+operator and model obligations are discharged in Lean. Applying either
+result to files via a CLI also relies on faithful UTF-8 decoding, file
+selection and execution of the checked function by the Lean toolchain.
 
 ## 11. What is not yet unified or covered
 
@@ -538,7 +665,6 @@ prove them.
 - **Sorts and datatypes.** Neither (A) nor (B) gives `declare-sort` or datatype
   declarations a meaning yet, and the problem reader refuses `define-fun`. The
   [specification](spec.md#how-far-the-code-is-from-this) lists the gaps.
-- **Proof steps.** A syntax-only reader of proof commands could have the type
-  `String → Option (List ProofCommand)`, keeping step labels, rule names and
-  premises, which `Proof.elaborate` skips. Resolving names in their terms needs
-  the scope, as `Proof.step` does.
+- **Proof steps.** `Eunoia.Syntax.readProof` preserves labels, rule names,
+  premises, arguments and optional conclusions. Name resolution in steps and
+  validation of inferences remain the proof checker's responsibility.

@@ -137,7 +137,7 @@ where
   go (Γ : Scope) : List Sexp → List ProofLine
     | [] => []
     | cmd :: rest =>
-      match Proof.step Γ cmd with
+      match (Syntax.command cmd).bind (Proof.step Γ) with
       | some (Γ', step) =>
         let line := match step with
           | .assumes t => [ProofLine.assume (commandName cmd) t]
@@ -162,20 +162,22 @@ def readProblem (sig : Scope) (cmds : List Sexp) : List ProblemLine :=
 where
   go (Δ : Problem.Locals) : List Sexp → List ProblemLine
     | [] => []
-    | .expr [.atom "check-sat"] :: _ => []
-    | cmd@(.expr [.atom "declare-const", .atom x, s]) :: rest =>
-      match Problem.declared sig Δ x (sig.readSort s) with
-      | some (name, _) => go (Δ.bind name .const) rest
-      | none => .refused cmd :: go Δ rest
-    | cmd@(.expr [.atom "declare-fun", .atom x, .expr args, s]) :: rest =>
-      match Problem.declared sig Δ x (Problem.funSort sig args s) with
-      | some (name, _) => go (Δ.bind name .const) rest
-      | none => .refused cmd :: go Δ rest
-    | cmd@(.expr [.atom "assert", F]) :: rest =>
-      match Problem.readExpr sig Δ F with
-      | some t => .assert t :: go Δ rest
-      | none => .refused cmd :: go Δ rest
     | cmd :: rest =>
-      if commandHead cmd ∈ SmtLib.skippedCommands then go Δ rest else .refused cmd :: go Δ rest
+      match SmtLib.Syntax.command cmd with
+      | some .checkSat => []
+      | some (.declareConst x s) =>
+        match Problem.declared sig Δ x (sig.readSort s.toSexp) with
+        | some (name, _) => go (Δ.bind name .const) rest
+        | none => .refused cmd :: go Δ rest
+      | some (.declareFun x args s) =>
+        match Problem.declared sig Δ x (Problem.funSort sig args s) with
+        | some (name, _) => go (Δ.bind name .const) rest
+        | none => .refused cmd :: go Δ rest
+      | some (.assertion f) =>
+        match Problem.readExpr sig Δ f with
+        | some t => .assert t :: go Δ rest
+        | none => .refused cmd :: go Δ rest
+      | some (.setLogic _) | some (.setInfo ..) | some (.setOption ..) => go Δ rest
+      | _ => .refused cmd :: go Δ rest
 
 end Noesis.Show
