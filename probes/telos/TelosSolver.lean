@@ -99,8 +99,9 @@ def certify (sig : Eunoia.Scope) (text : String) (sc : Script)
     match hl : Cvc5.lowerScript sig p with
     | none => throw "could not lower the problem assertions to CPC"
     | some q => do
-      let some ⟨ds, hd, hc⟩ := allocate (fun _ => constantId) 1 q.consts
+      let some decls := allocate (fun _ => constantId) 1 q.consts
         | throw "unsupported declaration"
+      let ⟨ds, hd, hc⟩ := decls
       if hh : headsOk sig q then
         match hn : inputAssertions sc with
         | .error msg => throw msg
@@ -135,5 +136,37 @@ theorem solve_unsat_correct {sig text u viaSat} (h : solve sig text u viaSat = .
 theorem solve_sat_correct {sig text u viaSat} (h : solve sig text u viaSat = .ok .sat) :
     SmtLib.SatisfiableText SmtLib.BoolInt.smt text :=
   solve_correct h
+
+private theorem inputAssertions_read {sc : Script} {ns : List Node}
+    (h : inputAssertions sc = .ok ns) :
+    ∀ a ∈ sc.assertions, ∃ n, a.node = .ok n := by
+  intro a ha
+  cases he : a.node with
+  | ok n => exact ⟨n, rfl⟩
+  | error e =>
+    obtain ⟨xs, ys, hx⟩ := List.append_of_mem ha
+    unfold inputAssertions at h
+    simp only [hx, List.mapM_append, List.mapM_cons, he, bind_assoc] at h
+    simp only [bind, Except.bind] at h
+    split at h <;> contradiction
+
+/-- Telos can record a capture error on an assertion and continue reading
+the script. Every answer, including unknown, requires all assertions to parse. -/
+theorem solve_assertions_ok {sig text u viaSat a} (h : solve sig text u viaSat = .ok a) :
+    ∃ sc, Telos.Frontend.readScript text = .ok sc ∧
+      ∀ assertion ∈ sc.assertions, ∃ n, assertion.node = .ok n := by
+  unfold solve verify at h
+  cases hr : Telos.Frontend.readScript text with
+  | error msg => rw [hr] at h; contradiction
+  | ok sc =>
+    refine ⟨sc, rfl, ?_⟩
+    cases hn : inputAssertions sc with
+    | ok ns => exact inputAssertions_read hn
+    | error msg =>
+      rw [hr] at h
+      change (certify sig text sc u viaSat).map Subtype.val = .ok a at h
+      unfold certify at h
+      repeat' first | contradiction | split at h
+      grind only
 
 end Noesis.TelosSolver

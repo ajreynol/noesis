@@ -559,6 +559,7 @@ standard axioms: `propext`, `Classical.choice` and `Quot.sound`.
 | `Cvc5.Reference.unsatisfiableText_of_refuted` | [`BoolInt.lean`](../Noesis/Proof/BoolInt.lean) | given an embedding and successful read and lowering, refutation of the lowered terms implies unsatisfiability of the original problem |
 | `Cvc5.Reference.ground_of_lower`, `Cvc5.Reference.satisfiableText_of_model` | [`BoolInt.lean`](../Noesis/Proof/BoolInt.lean) | names are distinct and declarations are ground, and a correctly typed satisfying assignment of the lowered terms gives a model of the text |
 | `TelosSolver.solve_sat_correct`, `TelosSolver.solve_unsat_correct` | [`TelosSolver.lean`](../probes/telos/TelosSolver.lean) | both definite solver answers hold for the original problem in `BoolInt.smt` |
+| `TelosSolver.solve_assertions_ok` | [`TelosSolver.lean`](../probes/telos/TelosSolver.lean) | every successful call requires a node for every assertion in the parsed Telos script, including when the answer is `unknown` |
 | `KairosReference.correct_reference` | [`Reference.lean`](../probes/kairos/Reference.lean) | successful integrated reference checking implies unsatisfiability in `BoolInt.smt` |
 | `Probes.*` | [`Probes.lean`](../Noesis/Proof/Probes.lean) | expected terms and refusals, including cases where Ethos can elaborate more terms |
 
@@ -635,7 +636,8 @@ The axiom audit follows proof bodies separately. It checks 17 local theorems
 and fails on any axiom outside `propext`, `Classical.choice` and `Quot.sound`.
 The [Kairos tests](../probes/kairos/ReferenceTests.lean) and
 [Telos tests](../probes/telos/SolverTests.lean) enforce the same limit on
-the three end-to-end theorems, including their external proof dependencies.
+the three end-to-end soundness theorems and `solve_assertions_ok`, including
+their external proof dependencies.
 
 | part | root | source lines |
 | --- | --- | ---: |

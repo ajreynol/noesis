@@ -3,7 +3,7 @@ import TelosSolver
 open Noesis Noesis.TelosSolver
 
 run_cmd Lean.Elab.Command.liftCoreM do
-  for thm in #[``solve_unsat_correct, ``solve_sat_correct] do
+  for thm in #[``solve_unsat_correct, ``solve_sat_correct, ``solve_assertions_ok] do
     let axioms ← Lean.collectAxioms thm
     for ax in axioms do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -139,6 +139,40 @@ private def mismatch (sig : Eunoia.Scope) (name text other : String) : IO Unit :
   | .error msg => throw (IO.userError s!"{name}: unexpected error {msg}")
   | .ok _ => throw (IO.userError s!"{name}: accepted unrelated input")
 
+/-- Quantifiers are outside the solver fragment. Exercise the readers directly
+so a blanket rejection by the fragment check cannot make these tests pass. -/
+private def checkBinders (sig : Eunoia.Scope) : IO Unit := do
+  let script := fun body => s!"(set-logic LIA)
+    (assert (forall ((x Int)) {body})) (assert false) (check-sat)"
+  for (name, body, genericAccepts) in [
+      ("capture", "(let ((y x)) (forall ((x Int)) (= y x)))", false),
+      ("unused binding", "(let ((y x)) (forall ((x Int)) (= x x)))", true)] do
+    let text := script body
+    unless (Problem.readText sig text).isSome == genericAccepts do
+      throw (IO.userError s!"{name}: unexpected generic reader result")
+    let .ok sc := Telos.Frontend.readScript text | throw (IO.userError s!"{name}: bad script")
+    let [.error _, .ok _] := sc.assertions.map Telos.Frontend.Assertion.node
+      | throw (IO.userError s!"{name}: expected a failed assertion followed by false")
+    let .error msg := Telos.Frontend.inputAssertions sc
+      | throw (IO.userError s!"{name}: accepted a potential capture")
+    unless msg.contains "would capture" do
+      throw (IO.userError s!"{name}: expected capture rejection, got {msg}")
+    IO.println s!"{name}: capture rejected"
+  let shadow := "(let ((y 0)) (forall ((x Int)) (= x y)))"
+  let renamed := "(let ((y 0)) (forall ((z Int)) (= z y)))"
+  let different := "(let ((y x)) (forall ((x Bool)) (= y 0)))"
+  for (name, source, parsed, expected) in [
+      ("harmless shadowing", shadow, shadow, true),
+      ("different sort", different, different, true),
+      ("renamed binder", shadow, renamed, false)] do
+    let some q := Problem.readText sig (script source) | throw (IO.userError s!"{name}: bad source")
+    let .ok sc := Telos.Frontend.readScript (script parsed) | throw (IO.userError s!"{name}: bad script")
+    let .ok ns := Telos.Frontend.inputAssertions sc | throw (IO.userError s!"{name}: bad assertions")
+    let agreement := LogosBridge.checkFormulas sig [] q.formulas (ns.map Telos.Node.toEo)
+    unless agreement.isSome == expected do
+      throw (IO.userError s!"{name}: unexpected binder comparison")
+    IO.println s!"{name}: {if expected then "terms agree" else "disagreement detected"}"
+
 def main (args : List String) : IO Unit := do
   let [sigFile] := args | throw (IO.userError "usage: SolverTests.lean SIGNATURE")
   let some sig := Eunoia.readSignatureText Eunoia.Scope.builtin (← IO.FS.readFile sigFile)
@@ -159,3 +193,4 @@ def main (args : List String) : IO Unit := do
   mismatch sig "other variable" (query "(not q)") (query "(not p)")
   mismatch sig "missing assertion" (query "(not p)")
     "(set-logic QF_UF) (declare-const p Bool) (assert p) (check-sat)"
+  checkBinders sig

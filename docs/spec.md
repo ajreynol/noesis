@@ -565,11 +565,12 @@ stands for its expression's term. A variable is a name and a type, so in
 `(exists ((x Int)) (let ((y x)) (exists ((x Int)) (not (= y x)))))`, putting
 `(eo::var "x" Int)` in place of `y` would make it the inner `x`. The reader
 refuses a name whose term mentions a variable that a quantifier has bound again
-since the `let`. Ethos refuses the same `let`, at the inner binder, whether or
-not the name is used; the reader refuses only when it is, and otherwise
-substitutes nothing that could be captured. Neither refuses when the inner `x`
-has another type, which makes it another variable. The proof rests on a lemma
-that a term's value depends only on the variables it mentions.
+since the `let`. This generic reader refuses the substitution only when the
+body actually uses the name. Ethos, [Kairos](https://github.com/ajreynol/kairos/blob/4c5fc3dd04365243395bc76b9ff902c9f7ba0232/Kairos/Reference.lean#L261-L296)
+and [Telos](https://github.com/ajreynol/telos/blob/819001aef844cbbc0989fc1c0cc8d78b07b7b2d3/Telos/Frontend/README.md#bound-variables)
+reject the potential capture at the inner binder even when `y` goes unused.
+An inner `x` of a different sort is a different variable. The proof rests on
+a lemma that a term's value depends only on the variables it mentions.
 
 The reader refuses `define-fun`, and operators declared `:pairwise` or
 `:arg-list`, or with a nil terminator that is neither a constant nor a literal.
@@ -754,9 +755,9 @@ errors. The API uses the same [single-query Boolean and integer fragment](#share
 as the Kairos integration. The two tools can accept different subsets of it.
 
 **Why the result reaches the source.** The
-[Telos theorems](https://github.com/ajreynol/telos/blob/7550f7624f899dddee5142092bf0fb26e882de44/verification/TelosFull/Main.lean#L176-L186)
+[Telos theorems](https://github.com/ajreynol/telos/blob/819001aef844cbbc0989fc1c0cc8d78b07b7b2d3/verification/TelosFull/Main.lean#L176-L186)
 establish `sc.satisfiability` on a parsed script. They concern the
-[conjunction of the input nodes](https://github.com/ajreynol/telos/blob/7550f7624f899dddee5142092bf0fb26e882de44/verification/TelosProofs/Solver/Correct.lean#L31-L36)
+[conjunction of the input nodes](https://github.com/ajreynol/telos/blob/819001aef844cbbc0989fc1c0cc8d78b07b7b2d3/verification/TelosProofs/Solver/Correct.lean#L31-L36)
 translated to Logos. Noesis checks the missing step from the text.
 
 1. Noesis reads the entire problem independently and lowers it to CPC.
@@ -781,7 +782,15 @@ They certify the existence or absence of a model. Model printing, proof
 printing and the output of the upstream executable alone remain outside
 these theorems.
 
-**Reproduction.** Build [Telos's verification project](https://github.com/ajreynol/telos/blob/7550f7624f899dddee5142092bf0fb26e882de44/verification/README.md#checking-the-proofs)
+**Assertion errors.** Telos can record a capture error on an assertion
+and continue reading the script. Even if a later `(assert false)` suffices
+to refute the problem, Noesis must reject that script.
+[`solve_assertions_ok`](../probes/telos/TelosSolver.lean#L155) proves that
+any successful call, including one returning `unknown`, requires a successful
+read of every assertion in the Telos script. The separate comparison with
+the source protects against an assertion missing from the script altogether.
+
+**Reproduction.** Build [Telos's verification project](https://github.com/ajreynol/telos/blob/819001aef844cbbc0989fc1c0cc8d78b07b7b2d3/verification/README.md#checking-the-proofs)
 through `TelosFull`. Use its `verification` directory and the
 [flattened CPC signature](#safe-mode-baseline). Run from the Noesis root.
 
@@ -795,12 +804,19 @@ probes/telos/run.sh "$telos" test "$sig"
 
 The [runner](../probes/telos/run.sh) builds the shared Logos module and
 the solver integration in a temporary directory. It needs no Kairos build.
-The [tests](../probes/telos/SolverTests.lean) audit the axioms of both
+The [tests](../probes/telos/SolverTests.lean) audit the axioms of all three
 theorems and allow only `propext`, `Classical.choice` and `Quot.sound`.
-On 2026-12-19, all 37 cases passed against the local Telos verification
-build at `7550f76` with Logos `0da292a9`. They cover 14 `unsat` answers,
+On 2026-12-19, all 42 cases passed against the Telos verification
+build at `819001a` with Logos `0da292a9`. The 37 solver tests cover 14 `unsat` answers,
 10 `sat` answers, one `unknown` under a resource limit, nine rejected
 problems and three deliberate mismatches between text and parsed script.
+
+Five additional tests exercise the [generic problem reader](#problem-reader-and-agreement)
+and Telos directly. They check rejection of capture, the difference for an
+unused binding, agreement on harmless shadowing and different sorts, and
+rejection of a comparison where only the inner binder's name changes.
+The comparison checks binder names and sorts exactly. Quantifiers remain
+outside the shared solver fragment.
 
 ### Standalone CPC reader
 

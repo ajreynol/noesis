@@ -10,8 +10,8 @@ each successful Noesis call means.
 
 | Input to Noesis | Result | What Lean proves |
 | --- | --- | --- |
-| SMT-LIB problem | [Telos `sat`](probes/telos/TelosSolver.lean#L135) | Some assignment gives each constant a value of its declared sort and makes every assertion true. |
-| SMT-LIB problem | [Telos `unsat`](probes/telos/TelosSolver.lean#L131) | Every assertion has a value under every assignment of the declared sorts, and no such assignment satisfies them all. |
+| SMT-LIB problem | [Telos `sat`](probes/telos/TelosSolver.lean#L136) | Some assignment gives each constant a value of its declared sort and makes every assertion true. |
+| SMT-LIB problem | [Telos `unsat`](probes/telos/TelosSolver.lean#L132) | Every assertion has a value under every assignment of the declared sorts, and no such assignment satisfies them all. |
 | SMT-LIB problem and reference CPC proof | [Kairos accepts](probes/kairos/Reference.lean) | The same `unsat` conclusion holds for the problem, even if the proof uses only some assertions. |
 | Standalone CPC proof | [Kairos accepts](probes/kairos/Standalone.lean) | The assumptions written in the proof cannot all hold in any well-formed Logos model of the supplied signature. |
 
