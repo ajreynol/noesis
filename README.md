@@ -2,21 +2,23 @@
 
 **Noesis is still in development.**
 
-Noesis develops verified readers in Lean for SMT-LIB problem files and the
-CPC proofs that cvc5 emits in safe mode. For supported inputs, Lean theorems
-relate the terms returned by the readers to the meaning of the original text.
+Noesis connects solver and proof checker answers to the **original input
+text**. It targets SMT-LIB problems and the CPC proofs that cvc5 emits in
+safe mode. Telos and Kairos prove results about parsed terms. Noesis reads
+the input independently and checks that the terms agree. Lean proves what
+each successful Noesis call means.
 
-The [Noesis integration with Telos](docs/spec.md#telos-solving) solves
-a problem directly. For a single query over Boolean and integer constants,
-Lean proves that `sat` means the original problem has a satisfying assignment
-and `unsat` means it has none.
+| Input to Noesis | Result | What Lean proves |
+| --- | --- | --- |
+| SMT-LIB problem | [Telos `sat`](probes/telos/TelosSolver.lean#L135) | Some assignment gives each constant a value of its declared sort and makes every assertion true. |
+| SMT-LIB problem | [Telos `unsat`](probes/telos/TelosSolver.lean#L131) | Every assertion has a value under every assignment of the declared sorts, and no such assignment satisfies them all. |
+| SMT-LIB problem and reference CPC proof | [Kairos accepts](probes/kairos/Reference.lean) | The same `unsat` conclusion holds for the problem, even if the proof uses only some assertions. |
+| Standalone CPC proof | [Kairos accepts](probes/kairos/Standalone.lean) | The assumptions written in the proof cannot all hold in any well-formed Logos model of the supplied signature. |
 
-Given a CPC proof for a problem in the same fragment, the
-[Noesis integration with Kairos](docs/spec.md#kairos-reference-checking)
-proves that a successful check implies the original problem has no satisfying
-assignment. The
-[standalone checker](docs/spec.md#standalone-cpc-reader) proves that the
-assumptions written in the proof cannot all hold.
+The problem results cover [one query over Boolean and integer constants](docs/spec.md#shared-problem-fragment).
+An error or `unknown` gives no verdict. The [standalone proof reader](docs/spec.md#standalone-cpc-reader)
+has its own scope. These guarantees require the Noesis checks in addition
+to the upstream solver or checker verdict.
 
 ## Where the languages are defined
 
@@ -28,34 +30,55 @@ through elaboration and semantics to the [trusted base](docs/frontend.md#10-what
 
 ## Build and run
 
-Build the Lean library and diagnostic CLI from the repository root with the
-version pinned in [`lean-toolchain`](lean-toolchain).
+From the repository root, build the library and diagnostic CLI with the
+Lean version pinned in [`lean-toolchain`](lean-toolchain).
 
 ```sh
 lake build Noesis noesis
 ```
 
-Inspect the typed assertions of a supported SMT-LIB problem with the `cvc5`
-subcommand.
+To inspect the typed assertions of an example problem, run
 
 ```sh
-.lake/build/bin/noesis cvc5 path/to/problem.smt2
+.lake/build/bin/noesis cvc5 docs/examples/sat.smt2
 ```
 
-To solve a problem with Telos, build its verification project including
-`TelosFull` and use the [flattened CPC signature](docs/spec.md#safe-mode-baseline).
+### Try both solver answers
+
+The [two example problems](docs/spec.md#why-the-input-text-matters) differ
+by one symbol. Both assert `p`. The first also asserts `(not q)`, so
+`p = true` and `q = false` work. The second asserts `(not p)`, making
+the assertions contradictory.
+
+Build [Telos's verification project](docs/spec.md#telos-solving) through
+`TelosFull` and set the paths to its verification directory and the
+[flattened CPC signature](docs/spec.md#safe-mode-baseline).
 
 ```sh
-probes/telos/run.sh /path/to/telos/verification solve /path/to/Cpc.eo problem.smt2
+telos=/path/to/telos/verification
+sig=/path/to/Cpc.eo
+probes/telos/run.sh "$telos" solve "$sig" docs/examples/sat.smt2 docs/examples/unsat.smt2
 ```
 
-To check a problem against a proof, build Kairos's verification project as
-well. Use the flattened CPC signature and a proof produced with
-[`--proof-print-reference`](docs/upstream-requests.md#generating-a-proof-for-reference-checking).
+```text
+docs/examples/sat.smt2: sat
+docs/examples/unsat.smt2: unsat
+```
+
+### Check the contradiction with Kairos
+
+The [Kairos integration](docs/spec.md#kairos-reference-checking) requires
+Kairos's verification build and the same signature. The included proof was
+generated with [`--proof-print-reference`](docs/upstream-requests.md#generating-a-proof-for-reference-checking).
 
 ```sh
-probes/kairos/run.sh /path/to/kairos/verification reference /path/to/Cpc.eo problem.smt2 proof.cpc
+kairos=/path/to/kairos/verification
+sig=/path/to/Cpc.eo
+probes/kairos/run.sh "$kairos" reference "$sig" docs/examples/unsat.smt2 docs/examples/unsat-reference.cpc
 ```
+
+This verifies that `unsat.smt2` is unsatisfiable. Replacing it with
+`sat.smt2` makes the check fail because the proof assumes `(not p)`.
 
 ## The name
 

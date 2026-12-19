@@ -57,9 +57,9 @@ The [Noesis reference checker](spec.md#kairos-reference-checking) uses this proo
 ## Logos: expose the proof parser's declarations for term comparison
 
 **Design request.** Offer an API that returns the source name and actual typed
-term of each declaration alongside the parsed assumptions and commands. Both
-Noesis integrations currently reconstruct and check the numbering of fresh
-constants. For broader CPC coverage, a caller should be able to compare
+term of each declaration alongside the parsed assumptions and commands.
+Both Kairos integrations in Noesis currently reconstruct and check the numbering
+of fresh constants. For broader CPC coverage, a caller should be able to compare
 assumptions in the same declaration environment without reconstructing parser
 state. Ordered declarations would also preserve the identities of shadowed
 names. The current APIs provide the assumptions and commands. A useful first

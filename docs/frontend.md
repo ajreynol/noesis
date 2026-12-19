@@ -595,6 +595,14 @@ instantiation.
 
 ## 10. What has to be trusted
 
+For the [Telos and Kairos problem examples](spec.md#why-the-input-text-matters),
+start at [`SatisfiableText` and `UnsatisfiableText`](../Noesis/SmtLib.lean#L296).
+Follow [`Lexer.Reads`](../Noesis/Lexer.lean) for the characters,
+[`Syntax.problem`](../Noesis/SmtLib/Syntax.lean) for the first query and
+[`BoolInt.smt`](../Noesis/SmtLib/BoolInt.lean) for the meanings of the
+operators. The two conclusions together depend on **458 local source lines**.
+The table below explains what that count covers.
+
 **To review the claim about a file**, start with `Lexer.Reads`, the concrete
 grammar (§3.1), and the definition of meaning for that language. The
 executable `Syntax` equations are trusted. If a production is wrong, agreement

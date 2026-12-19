@@ -1,9 +1,24 @@
 # Documentation
 
-The specification describes the [target scope](spec.md#scope),
-[trust assumptions](spec.md#trust-and-checker-integration),
-[coverage](spec.md#safe-mode-baseline) and
-[next milestones](spec.md#what-comes-next).
+## Results and how to check them
+
+Start with [two problems that differ by one symbol](spec.md#why-the-input-text-matters)
+or [run them locally](../README.md#try-both-solver-answers).
+
+- [Telos](spec.md#telos-solving) proves both `sat` and `unsat` answers sound for
+  the original SMT-LIB text.
+- [Kairos with a reference](spec.md#kairos-reference-checking) proves the
+  same `unsat` claim for a problem in the [shared fragment](spec.md#shared-problem-fragment).
+- [Kairos with a standalone proof](spec.md#standalone-cpc-reader) proves
+  refutation of the assumptions written in the proof.
+- The [trust review](frontend.md#10-what-has-to-be-trusted) shows which
+  definitions to read and how to reproduce the line counts and axiom checks.
+
+The [safe-mode baseline](spec.md#safe-mode-baseline) measures earlier reader
+coverage. Measuring corpus coverage of the integrated checks is a
+[next milestone](spec.md#what-comes-next).
+
+## Code and document index
 
 The Lean files directly in [`Noesis/`](../Noesis/), [`Noesis/SmtLib/`](../Noesis/SmtLib/)
 and [`Noesis/Eunoia/`](../Noesis/Eunoia/) are the definitions, the trusted base
@@ -59,14 +74,9 @@ tooling for the `noesis` command.
 | [`../probes/kairos/Assumptions.lean`](../probes/kairos/Assumptions.lean) | translates Noesis's standalone assumptions, compares them with Logos's, and runs both Kairos checks on the translated terms |
 | [`../Main.lean`](../Main.lean) | the `noesis` command: `tokens` prints a file's tokens, `signature` what the definition makes of each command of a signature, `proof` the term of each assumption of a proof, `problem` the term of each assertion, and `cvc5` the typed trees or explicit CPC lowering |
 
-`lake build` from the repository root checks the Lean, on logos's Lean (4.36.0).
-`lake build noesis` builds the command. The lexer, SMT-LIB reader and standalone
-CPC reader have agreement theorems for their fragments. The `noesis proof`
-command shows assumptions for diagnosis. The optional integrations require
-each project's verification build. See [Telos solving](spec.md#telos-solving)
-for the two theorems about solver answers. Kairos users can run
-[reference checking](spec.md#kairos-reference-checking) for `UnsatisfiableText`
-or the [standalone CPC reader](spec.md#standalone-cpc-reader) for `RefutedText`.
+`lake build Noesis noesis` from the repository root checks the library and
+builds the diagnostic command. The optional integrations require each
+project's verification build.
 
 **`define` is hygienic for symbols and captures variables.** The Eunoia manual
 says both, at lines 170 and 635 of ethos `e13c7a42`, and ethos does both: a

@@ -1,4 +1,4 @@
-# The target
+# What Noesis proves
 
 Noesis is building Lean definitions and verified readers for **the SMT-LIB
 problems and CPC proofs of cvc5's safe mode**. Each format has a different role.
@@ -29,6 +29,69 @@ definition.
 Reader agreement applies to accepted texts from any producer. Record the cvc5
 revision, invocation and signature snapshot when measuring safe-mode coverage.
 [Safe-mode baseline](#safe-mode-baseline)
+
+## Why the input text matters
+
+[Run the examples](../README.md#try-both-solver-answers) with two problems
+that declare the same Boolean constants and differ in one occurrence of a name.
+
+| Problem | Assertions | Reason for the answer |
+| --- | --- | --- |
+| [`sat.smt2`](examples/sat.smt2) | `p`, `(not q)` | Setting `p` to true and `q` to false satisfies both. |
+| [`unsat.smt2`](examples/unsat.smt2) | `p`, `(not p)` | Either value of `p` falsifies one assertion. |
+
+A solver that read `q` as `p` in the first problem could correctly refute the
+terms it saw and still give the wrong answer for the file. The
+[Telos test called “other variable”](../probes/telos/SolverTests.lean#L159)
+simulates exactly that error. It gives Noesis the first problem's text and
+the second problem's parsed assertions. Noesis detects the mismatch before
+calling the solver.
+
+The [CPC proof](examples/unsat-reference.cpc) derives `false` from `p` and
+`(not p)`. [Kairos reference checking](#kairos-reference-checking) succeeds
+for `unsat.smt2`. For `sat.smt2`, the problem readers agree, but Kairos
+rejects the proof because `(not p)` is absent from the problem. A
+[standalone proof](#standalone-cpc-reader) has to supply its own declarations.
+Its conclusion concerns the assumptions in the proof itself.
+
+Both integrations read the problem independently of the upstream parser.
+Noesis uses [`Cpc.eo`](#safe-mode-baseline) to type-check the translation of
+the assertions, even when [Telos](#telos-solving) runs without a proof file.
+Lean proves that each pair of matching assertions has the same value under
+corresponding assignments. The direction of the argument depends on the answer.
+
+- For `sat`, a model of the solver's terms gives a value of the right sort
+  for each declared constant and satisfies every source assertion. This
+  proves existence. Checking a printed model would require a separate theorem.
+- For `unsat`, any satisfying assignment for the text would give a model
+  of the refuted terms, a contradiction. Lean also proves that every
+  assertion has a value under every assignment of the declared sorts.
+
+These implications hold for every successful integrated call with a definite
+answer. The examples exercise particular calls. The [trust review](frontend.md#10-what-has-to-be-trusted)
+explains how to inspect the definitions and audit the proofs.
+
+## Shared problem fragment
+
+[Telos solving](#telos-solving) and [Kairos reference checking](#kairos-reference-checking)
+use [`Cvc5.Reference.readText`](../Noesis/Proof/BoolInt.lean). Its fragment is
+narrower than the [typed parser model](#cvc5-parser-model) used by `noesis cvc5`.
+
+Start with `set-logic` for `QF_UF`, `QF_LIA`, `QF_NIA`,
+`QF_UFLIA` or `QF_UFNIA`. Use `declare-const` or empty-domain `declare-fun`,
+`assert` and optionally `set-info :status` with `sat`, `unsat` or `unknown`.
+End with one `check-sat` and optionally `exit`. The reader checks
+the suffix even though the SMT-LIB definition concerns the first query.
+
+The fragment includes Boolean and integer constants, numerals, `true`,
+`false`, parallel and nested `let`, `not`, unary and binary `-`, binary
+`=>`, `=`, `<`, `<=`, `>`, `>=` and applications of `and`, `or`, `+` and `*`
+to at least two arguments. It excludes functions with arguments, quantifiers,
+`define-fun`, `distinct`, chained comparisons and `check-sat-assuming`.
+
+These are soundness theorems. A script within these limits can still fail
+translation, comparison or a checker step. Telos can also return `unknown`.
+None of these outcomes gives a verdict about the problem.
 
 ## cvc5 parser model
 
@@ -92,10 +155,10 @@ refinement proof for the C++ implementation remains a separate milestone.
 
 ## The theorems they are for
 
-For a [solver such as Telos](#telos-solving), `sat` should mean that some
-sorted assignment satisfies the assertions of the problem text. An `unsat`
-answer should mean that the problem text is unsatisfiable. This second
-claim is also what a proof checker establishes when given the problem.
+The [Telos integration](#telos-solving) proves
+[`SatisfiableText` for `sat` and `UnsatisfiableText` for `unsat`](#smt-lib-problem-files).
+The [Kairos reference integration](#kairos-reference-checking) proves the
+same `UnsatisfiableText` conclusion when it accepts a proof.
 
 **With the problem**, as ethos's `reference` and kairos's `--reference` give it:
 
@@ -376,7 +439,7 @@ The optional Kairos and Telos integrations use their respective verification bui
 | --- | --- | --- |
 | characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs. [`Proof/Lexer.lean`](../Noesis/Proof/Lexer.lean): a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
 | concrete grammars | all three [syntax readers](../Noesis/Proof/SyntaxReader.lean) have agreement theorems and [kernel-checked examples](../Noesis/Proof/SyntaxExamples.lean) | full language coverage and external conformance proofs |
-| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. Extend it to quantified safe-mode inputs |
+| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `SatisfiableText` and `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. Extend it to quantified safe-mode inputs |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
 | CPC | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
 | Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text | broader inputs and validation of printed models |
@@ -640,33 +703,22 @@ The extra checks in steps 1 and 2 are essential. A verdict from the upstream
 terms. The Noesis theorem reaches the problem string. It makes no claim that
 the proof parser preserves the meaning of standalone CPC text.
 
-**Supported input.** Start with `set-logic` for `QF_UF`, `QF_LIA`, `QF_NIA`,
-`QF_UFLIA` or `QF_UFNIA`. Use `declare-const` or empty-domain `declare-fun`,
-`assert` and optionally `set-info :status` with `sat`, `unsat` or `unknown`.
-End with one `check-sat` and optionally `exit`. The reference reader checks
-the suffix even though the SMT-LIB definition concerns the first query.
-
-The fragment includes Boolean and integer constants, numerals, `true`,
-`false`, parallel and nested `let`, `not`, unary and binary `-`, binary
-`=>`, `=`, `<`, `<=`, `>`, `>=` and applications of `and`, `or`, `+` and `*`
-to at least two arguments. It excludes functions with arguments, quantifiers,
-`define-fun`, `distinct`, chained comparisons and `check-sat-assuming`.
-A script within these limits can still fail lowering, comparison or a Kairos
-check. This is a soundness result for accepted inputs.
-
 **Reproduction.** Build Kairos's verification project including
 `KairosVerification.Soundness`. Use the [flattened signature](#safe-mode-baseline)
-and [generate a reference proof](upstream-requests.md#generating-a-proof-for-reference-checking)
-with `--proof-print-reference`. Save just the commands inside the outer
-parentheses following `unsat` as `proof.cpc`. From the Noesis root run
+and run the example and tests from the Noesis root.
 
 ```sh
 lake build Noesis noesis
 kairos=/path/to/kairos/verification
 sig=/path/to/Cpc.eo
-probes/kairos/run.sh "$kairos" reference "$sig" problem.smt2 proof.cpc
+probes/kairos/run.sh "$kairos" reference "$sig" docs/examples/unsat.smt2 docs/examples/unsat-reference.cpc
 probes/kairos/run.sh "$kairos" test "$sig"
 ```
+
+For another problem in the [shared fragment](#shared-problem-fragment),
+[generate a reference proof](upstream-requests.md#generating-a-proof-for-reference-checking)
+with `--proof-print-reference`. Save just the commands inside the outer
+parentheses following `unsat` and pass that file after the problem path.
 
 The [runner](../probes/kairos/run.sh) compiles the optional Lean integration
 in a temporary directory. It handles Logos builds that split the `Cpc`
@@ -698,7 +750,7 @@ The only premise in each case is the answer from the integrated call.
 The theorems hold for every supplied scope, Telos user options `u` and
 choice of `viaSat`. An `unknown` result supplies no claim about the problem.
 Unsupported scripts, translation failures and comparison failures produce
-errors. The API uses the same [single-query Boolean and integer fragment](#kairos-reference-checking)
+errors. The API uses the same [single-query Boolean and integer fragment](#shared-problem-fragment)
 as the Kairos integration. The two tools can accept different subsets of it.
 
 **Why the result reaches the source.** The
@@ -737,7 +789,7 @@ through `TelosFull`. Use its `verification` directory and the
 lake build Noesis noesis
 telos=/path/to/telos/verification
 sig=/path/to/Cpc.eo
-probes/telos/run.sh "$telos" solve "$sig" problem.smt2
+probes/telos/run.sh "$telos" solve "$sig" docs/examples/sat.smt2 docs/examples/unsat.smt2
 probes/telos/run.sh "$telos" test "$sig"
 ```
 
