@@ -15,7 +15,7 @@ tooling for the `noesis` command.
 | file | what it is |
 | --- | --- |
 | [`frontend.md`](frontend.md) | the three definitions (SMT-LIB problems, Eunoia proofs, Eunoia signatures): their shared types and key methods, the trusted base, and the parsers each is meant to be instantiated with |
-| [`spec.md`](spec.md) | the target: the three definitions, what is proved about each parser, the two theorems about a checker's `correct` they serve, and how far the code is from it |
+| [`spec.md`](spec.md) | the three definitions, parser agreement, solver and checker theorems, and current coverage |
 | [`upstream-requests.md`](upstream-requests.md) | requests and proposed interfaces for upstream tools |
 | [`../Noesis/Sexp.lean`](../Noesis/Sexp.lean) | s-expressions, in logos's shape |
 | [`../Noesis/Lexer.lean`](../Noesis/Lexer.lean) | ethos's lexical grammar, from characters to s-expressions |
@@ -24,8 +24,8 @@ tooling for the `noesis` command.
 | [`../Noesis/Eunoia.lean`](../Noesis/Eunoia.lean) | the Eunoia definition: the term an expression of a signature or a proof stands for, with the typing and evaluation that choose an overload and infer a nil terminator with parameters, and the `Query` a problem or a proof comes down to |
 | [`../Noesis/Eunoia/Ethos.lean`](../Noesis/Eunoia/Ethos.lean) | the native operator reductions supplied to the Eunoia definition for the CPC reader |
 | [`../Noesis/Model.lean`](../Noesis/Model.lean) | models of a signature: the value of a term, and `RefutedTerms`, shared by the SMT-LIB and proof definitions |
-| [`../Noesis/SmtLib.lean`](../Noesis/SmtLib.lean) | direct interpretation of the syntax trees in an SMT-LIB structure, the structure of a model of a Eunoia signature, and `UnsatisfiableText` |
-| [`../Noesis/SmtLib/BoolInt.lean`](../Noesis/SmtLib/BoolInt.lean) | the Boolean and integer structure used in the reference theorem |
+| [`../Noesis/SmtLib.lean`](../Noesis/SmtLib.lean) | direct interpretation of the syntax trees in an SMT-LIB structure, the structure of a signature model, `SatisfiableText` and `UnsatisfiableText` |
+| [`../Noesis/SmtLib/BoolInt.lean`](../Noesis/SmtLib/BoolInt.lean) | the Boolean and integer structure used in the Telos and Kairos theorems |
 | [`../Noesis/Proof.lean`](../Noesis/Proof.lean) | the proof definition: a proof's declarations and assumptions as terms, `Refuted`, and `RefutedText` of standalone proof text |
 | [`../Noesis/Proof/Lexer.lean`](../Noesis/Proof/Lexer.lean) | the lexer and bracket matcher, proved to return exactly what the grammar allows |
 | [`../Noesis/Proof/SyntaxReader.lean`](../Noesis/Proof/SyntaxReader.lean) | text readers for the three grammars, their agreement theorems and `Eunoia.readSignatureText` |
@@ -39,7 +39,7 @@ tooling for the `noesis` command.
 | [`../Noesis/Proof/Cvc5Agrees.lean`](../Noesis/Proof/Cvc5Agrees.lean) | agreement of supported expressions with the SMT-LIB definition, including parallel `let` |
 | [`../Noesis/Proof/BoolIntOps.lean`](../Noesis/Proof/BoolIntOps.lean) | primitive equations and arity checks for Boolean and integer operations |
 | [`../Noesis/Proof/BoolIntExpr.lean`](../Noesis/Proof/BoolIntExpr.lean) | definedness and agreement of typed expressions under corresponding assignments, including parallel `let` |
-| [`../Noesis/Proof/BoolInt.lean`](../Noesis/Proof/BoolInt.lean) | one-query reader and the transfer of a refutation of the lowered assertions to the original problem text |
+| [`../Noesis/Proof/BoolInt.lean`](../Noesis/Proof/BoolInt.lean) | one-query reader and the transfer of models and refutations of lowered assertions to the original problem text |
 | [`../Noesis/Proof/Examples.lean`](../Noesis/Proof/Examples.lean) | the three parser bugs of logos #552, written as problem files, each proved to change a satisfiable assertion into an unsatisfiable one |
 | [`../Noesis/Proof/Probes.lean`](../Noesis/Proof/Probes.lean) | the Eunoia definition against ethos: the binding probes, cases of sugar, overloads and nil terminators with parameters, each proved to give the term ethos builds; and the problem reader on the capture and quoting witnesses, `let` and functions |
 | [`../Noesis/Proof/Capture.lean`](../Noesis/Proof/Capture.lean) | one text that is a refuted CPC proof and a satisfiable SMT-LIB problem, because only Eunoia captures |
@@ -49,7 +49,10 @@ tooling for the `noesis` command.
 | [`../probes/terms/`](../probes/terms/) | compares how Noesis and Ethos read proof assumptions. `run.sh path/to/ethos SIGNATURE PROOF...` runs it. The safe-mode baseline documents the cvc5 invocation. `cvc5-proofs.sh` was used for the unrestricted run |
 | [`../probes/problems/`](../probes/problems/) | checks that each assumption of a proof is one of its problem's assertions, as the two readers give them. `compare.py path/to/noesis SIGNATURE PROOF...` runs it on proofs `cvc5-proofs.sh` made |
 | [`../probes/cvc5/`](../probes/cvc5/) | compares accepted and rejected scripts and typed trees against the pinned public cvc5 parser API |
-| [`../probes/kairos/KairosBridge.lean`](../probes/kairos/KairosBridge.lean) | shared Logos model, declaration allocation, term comparison and proof of correspondence |
+| [`../probes/logos/LogosBridge.lean`](../probes/logos/LogosBridge.lean) | shared Logos model, declaration keys, assertion comparison and transfer of models and refutations |
+| [`../probes/telos/TelosSolver.lean`](../probes/telos/TelosSolver.lean) | integrated solver and proofs that both definite answers hold for the SMT-LIB text |
+| [`../probes/telos/run.sh`](../probes/telos/run.sh) | builds the optional Telos integration and runs the [solver CLI](../probes/telos/Solve.lean) or [tests](../probes/telos/SolverTests.lean) |
+| [`../probes/kairos/KairosBridge.lean`](../probes/kairos/KairosBridge.lean) | translates Kairos's refutation of a conjunction to the shared model |
 | [`../probes/kairos/Reference.lean`](../probes/kairos/Reference.lean) | reference checker and `correct_reference` theorem about the original SMT-LIB problem |
 | [`../probes/kairos/run.sh`](../probes/kairos/run.sh) | builds the optional integrations and runs the [reference CLI](../probes/kairos/CheckReference.lean), [reference tests](../probes/kairos/ReferenceTests.lean) or standalone checks |
 | [`../probes/kairos/Standalone.lean`](../probes/kairos/Standalone.lean) | checks correspondence of assumptions and composes Kairos's verdict with the standalone CPC text theorem |
@@ -59,10 +62,11 @@ tooling for the `noesis` command.
 `lake build` from the repository root checks the Lean, on logos's Lean (4.36.0).
 `lake build noesis` builds the command. The lexer, SMT-LIB reader and standalone
 CPC reader have agreement theorems for their fragments. The `noesis proof`
-command shows assumptions for diagnosis. The optional Kairos checks require the Kairos verification
-build. See [reference checking](spec.md#kairos-reference-checking) for
-`UnsatisfiableText` and the [standalone CPC reader](spec.md#standalone-cpc-reader)
-for `RefutedText`.
+command shows assumptions for diagnosis. The optional integrations require
+each project's verification build. See [Telos solving](spec.md#telos-solving)
+for the two theorems about solver answers. Kairos users can run
+[reference checking](spec.md#kairos-reference-checking) for `UnsatisfiableText`
+or the [standalone CPC reader](spec.md#standalone-cpc-reader) for `RefutedText`.
 
 **`define` is hygienic for symbols and captures variables.** The Eunoia manual
 says both, at lines 170 and 635 of ethos `e13c7a42`, and ethos does both: a

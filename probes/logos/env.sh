@@ -1,0 +1,30 @@
+# Source from the optional checker runners. Use the verification project's
+# own dependencies and put temporary Lean modules outside the checkout.
+prepare_logos_build() {
+  local verification packages libs lib module
+  verification=$(cd "$1" && pwd)
+  root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+  libs=$(cd "$verification" && lake env printenv LEAN_PATH)
+  out=$(mktemp -d)
+  trap 'rm -rf -- "$out"' EXIT
+
+  # Lean resolves only the first Cpc directory. The definitions and proofs
+  # can live in different packages, or in two builds of the same checkout.
+  packages="$verification/.lake/packages"
+  mkdir "$out/Cpc"
+  for lib in "$packages/Cpc" "$packages/LogosVerification" "$packages/LogosVerification/verification"; do
+    if [[ -d "$lib/.lake/build/lib/lean/Cpc" ]]; then
+      local links=()
+      for module in "$lib"/.lake/build/lib/lean/Cpc/*; do
+        [[ -e "$out/Cpc/${module##*/}" ]] || links+=("$module")
+      done
+      if (( ${#links[@]} )); then ln -s "${links[@]}" "$out/Cpc/"; fi
+    fi
+  done
+  export LEAN_PATH="$root/.lake/build/lib/lean:$out:$libs"
+  export ELAN_TOOLCHAIN="$(cat "$root/lean-toolchain")"
+}
+
+build_logos_bridge() {
+  lean -R "$root/probes/logos" -o "$out/LogosBridge.olean" "$root/probes/logos/LogosBridge.lean"
+}

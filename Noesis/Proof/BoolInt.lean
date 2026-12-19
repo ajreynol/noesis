@@ -1,7 +1,7 @@
 import Noesis.Proof.BoolIntExpr
 
 /-!
-# From refuted CPC terms to an unsatisfiable Boolean and integer problem
+# Transferring models and refutations to Boolean and integer problems
 
 Use the typed cvc5 reader with the restrictions of the Boolean and integer
 model. An accepted script has one query and no positive-arity declarations.
@@ -110,7 +110,7 @@ variable {A : Algebra α} {e : Value → α}
 
 private theorem decl {logic env x s d} (h : declare logic env x [] s = some d) :
     SmtLib.symbolName x = some d.name ∧ env.lookup d.name = none ∧ d.domain = [] ∧
-    ∃ ty : Ty, smt.sort s = some ty ∧ ∀ v : Value, v.ty = ty → d.range = base v := by
+    ∃ ty : Ty, smt.sort s = some ty ∧ ∀ v : Value, v.ty = ty ↔ d.range = base v := by
   simp only [declare, Option.bind_eq_bind, Option.bind_eq_some_iff, List.mapM_nil] at h
   obtain ⟨name, hn, dom, hd, range, hs, h⟩ := h
   cases hd
@@ -125,7 +125,7 @@ private theorem decl {logic env x s d} (h : declare logic env x [] s = some d) :
     refine ⟨readSymbol_sound hn, fresh, rfl, ?_⟩
     unfold readSort at hs
     split at hs <;> cases hs
-    all_goals refine ⟨_, rfl, ?_⟩; intro v hv; cases v <;> first | rfl | contradiction
+    all_goals refine ⟨_, rfl, ?_⟩; intro v; cases v <;> simp [Value.ty, base]
 
 /-- A name fresh in the typed reader is also fresh in the source environment. -/
 private def Fresh (env : Env) (ρ : SmtLib.Env smt) : Prop :=
@@ -148,40 +148,77 @@ structure Agreement (A : Algebra α) (e : Value → α) (I : String → Value)
     r.assertions = bs.map (fun b => some (Value.bool b)) ∧
     p.assertions.map (interpret A) = bs.map (fun b => e (.bool b))
 
+/-- Declarations introduce fresh constants with no arguments. -/
+private structure Decls (env : Env) (ds : List Decl) : Prop where
+  fresh : ∀ d ∈ ds, env.lookup d.name = none
+  distinct : (ds.map Decl.name).Nodup
+  ground : ∀ d ∈ ds, d.domain = []
+
+private theorem Decls.cons {env : Env} {ds} {d : Decl} (hf : env.lookup d.name = none) (hd : d.domain = [])
+    (tail : Decls ((d.name, .global d) :: env) ds) : Decls env (d :: ds) := by
+  have neq : ∀ c ∈ ds, c.name ≠ d.name := by
+    intro c hc he
+    have h := tail.fresh c hc
+    simp [List.lookup, he] at h
+  constructor
+  · intro c hc
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact hf
+    · simpa [List.lookup, beq_eq_false_iff_ne.mpr (neq c hc)] using tail.fresh c hc
+  · rw [List.map_cons, List.nodup_cons]
+    refine ⟨?_, tail.distinct⟩
+    intro hm
+    obtain ⟨c, hc, he⟩ := List.mem_map.mp hm
+    exact neq c hc he
+  · intro c hc
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact hd
+    · exact tail.ground c hc
+
+private def Typed (I : String → Value) (p : Script) : Prop :=
+  ∀ d ∈ p.declarations, d.range = base (I d.name)
+
 private def Reads (A : Algebra α) (e : Value → α) (I : String → Value)
-    (ok : Prop) (p : Script) (m : Option (SmtLib.Reading smt)) : Prop :=
-  ∃ r, m = some r ∧ (ok → r.sorted → Agreement A e I p r)
+    (ok : Prop) (env : Env) (p : Script) (m : Option (SmtLib.Reading smt)) : Prop :=
+  Decls env p.declarations ∧
+    ∃ r, m = some r ∧ (Typed I p → r.sorted) ∧ (ok → r.sorted → Agreement A e I p r)
 
 private theorem commands (H : Operations A e) (I : String → Value) {logic : Logic} :
     ∀ cs {env ρ p} (ok : Prop), List.all cs allowed = true →
     readCommands logic env cs = some p → Fresh env ρ → (ok → EnvRel A e env ρ) →
     (∀ d ∈ p.declarations, A.atom d.name = e (I d.name)) →
-    Reads A e I ok p (SmtLib.meaning smt I ρ cs)
+    Reads A e I ok env p (SmtLib.meaning smt I ρ cs)
   | [], _, _, _, _, _, h, _, _, _ => by contradiction
   | .checkSat :: rest, _, _, _, _, _, h, _, _, _ => by
     rw [readCommands.eq_def] at h
     split at h <;> try (exfalso; simp_all only [List.cons.injEq, reduceCtorEq, false_and]; done)
-    all_goals cases h; exact ⟨_, rfl, fun _ _ => ⟨by simp, [], rfl, rfl⟩⟩
+    all_goals
+      cases h
+      exact ⟨⟨by simp, by simp, by simp⟩, _, rfl, fun _ => trivial,
+        fun _ _ => ⟨by simp, [], rfl, rfl⟩⟩
   | .declareConst x s :: rest, env, ρ, p, ok, ha, h, hf, hr, hc
   | .declareFun x [] s :: rest, env, ρ, p, ok, ha, h, hf, hr, hc => by
     simp only [readCommands, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨d, hd, p, hp, rfl⟩ := h
     obtain ⟨hn, henv, hdom, ty, hs, hty⟩ := decl hd
     have hρ := hf _ henv
-    obtain ⟨r, hm, hagree⟩ := commands H I rest (ok ∧ (I d.name).ty = ty)
+    obtain ⟨hds, r, hm, hsorted', hagree⟩ := commands H I rest (ok ∧ (I d.name).ty = ty)
       (Bool.and_eq_true_iff.mp ha).2 hp (hf.bind d (I d.name))
-      (fun h => (hr h.1).bind ⟨hdom, hty _ h.2, hc d (by simp)⟩)
+      (fun h => (hr h.1).bind ⟨hdom, (hty _).mp h.2, hc d (by simp)⟩)
       (fun d' hm => hc d' (List.mem_cons_of_mem _ hm))
-    refine ⟨{ r with sorted := (I d.name).ty = ty ∧ r.sorted }, ?_, ?_⟩
+    refine ⟨hds.cons henv hdom, { r with sorted := (I d.name).ty = ty ∧ r.sorted }, ?_, ?_, ?_⟩
     · simp only [SmtLib.meaning, hn, Option.bind_eq_bind, Option.bind_some, hρ, Option.isSome_none,
         Bool.false_eq_true, ↓reduceIte, SmtLib.sorts, hs, hm]
       rfl
+    · intro htyped
+      exact ⟨(hty _).mpr (htyped d (by simp)),
+        hsorted' (fun c hc => htyped c (List.mem_cons_of_mem _ hc))⟩
     · rintro hok ⟨ht, hs⟩
       have htail := hagree ⟨hok, ht⟩ hs
       refine ⟨?_, htail.assertions⟩
       intro d' hd'
       rcases List.mem_cons.mp hd' with rfl | hm
-      · exact ⟨hdom, hty _ ht⟩
+      · exact ⟨hdom, (hty _).mp ht⟩
       · exact htail.constants _ hm
   | .assertion s :: rest, env, ρ, p, ok, ha, h, hf, hr, hc => by
     simp only [readCommands, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -192,8 +229,8 @@ private theorem commands (H : Operations A e) (I : String → Value) {logic : Lo
     simp only [Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨p, hp, rfl⟩ := h
     obtain ⟨hs, ha⟩ := Bool.and_eq_true_iff.mp ha
-    obtain ⟨r, hm, hagree⟩ := commands H I rest ok ha hp hf hr hc
-    refine ⟨{ r with assertions := SmtLib.denote smt ρ s :: r.assertions }, ?_, ?_⟩
+    obtain ⟨hds, r, hm, hsorted', hagree⟩ := commands H I rest ok ha hp hf hr hc
+    refine ⟨hds, { r with assertions := SmtLib.denote smt ρ s :: r.assertions }, ?_, hsorted', ?_⟩
     · simp only [SmtLib.meaning, hm]; rfl
     · intro hok hsorted
       have htail := hagree hok hsorted
@@ -216,14 +253,12 @@ private theorem commands (H : Operations A e) (I : String → Value) {logic : Lo
   | .setOption .. :: _, _, _, _, _, ha, _, _, _, _
   | .exit :: _, _, _, _, _, ha, _, _, _, _ => by simp [allowed] at ha
 
-/-- The values of all assertions of a successful reference read, including
-the requirement that they are defined under every sorted interpretation. -/
-theorem readText_agrees {text p} (h : readText text = some p) :
+private theorem readText_spec {text p} (h : readText text = some p) :
     ∃ xs, Lexer.Reads .proof text.toList xs ∧
       ∀ (I : String → Value) (A : Algebra α) (e : Value → α), Operations A e →
       (∀ d ∈ p.declarations, A.atom d.name = e (I d.name)) →
-      ∃ r, SmtLib.problemMeaning smt I .empty xs = some r ∧
-        (r.sorted → Agreement A e I p r) := by
+      Decls [] p.declarations ∧ ∃ r, SmtLib.problemMeaning smt I .empty xs = some r ∧
+        (Typed I p → r.sorted) ∧ (r.sorted → Agreement A e I p r) := by
   simp only [readText, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨xs, hx, cs, hcs, h⟩ := h
   split at h
@@ -236,11 +271,25 @@ theorem readText_agrees {text p} (h : readText text = some p) :
   rename_i ha
   refine ⟨xs, Lexer.readText_iff.mp hx, ?_⟩
   intro I A e H hc
-  obtain ⟨r, hr, he⟩ := commands H I rest True ha h
+  obtain ⟨hd, r, hr, hs, he⟩ := commands H I rest True ha h
     (ρ := .empty) (fun _ _ => rfl) (fun _ _ => True.intro) hc
-  refine ⟨r, ?_, he trivial⟩
+  refine ⟨hd, r, ?_, hs, he trivial⟩
   simp only [SmtLib.problemMeaning, hcs]
   exact hr
+
+/-- Every source assertion is defined and agrees with its typed tree under
+every sorted interpretation. -/
+theorem readText_agrees {text p} (h : readText text = some p) :
+    ∃ xs, Lexer.Reads .proof text.toList xs ∧
+      ∀ (I : String → Value) (A : Algebra α) (e : Value → α), Operations A e →
+      (∀ d ∈ p.declarations, A.atom d.name = e (I d.name)) →
+      ∃ r, SmtLib.problemMeaning smt I .empty xs = some r ∧
+        (r.sorted → Agreement A e I p r) := by
+  obtain ⟨xs, hx, H⟩ := readText_spec (α := α) h
+  refine ⟨xs, hx, ?_⟩
+  intro I A e ops hc
+  obtain ⟨_, r, hr, _, ha⟩ := H I A e ops hc
+  exact ⟨r, hr, ha⟩
 
 /-- The interface to a particular proof checker. It suffices to embed ground
 values and prove the primitive equations with the declared constants in scope. -/
@@ -262,6 +311,75 @@ private theorem lower_declarations {sig p q} (hl : lowerScript sig p = some q) :
 private theorem truth : smt.true = Value.bool true := by
   simp [SmtLib.Structure.true, smt]
 
+/-- Declared names are distinct and each type is a Boolean or integer sort. -/
+structure Ground (q : Query) : Prop where
+  distinct : (q.consts.map Prod.fst).Nodup
+  types : ∀ c ∈ q.consts, ∃ s : BaseSort, c.2 = s.cpc
+
+private theorem atom_of_lower {N sig p q} (B : Embedding N sig q)
+    (hl : lowerScript sig p = some q) (I : String → Value) :
+    ∀ d ∈ p.declarations,
+      (semantics N sig (N.interp q.consts (B.encode ∘ I))).atom d.name =
+        some (B.encode (I d.name)) := by
+  intro d hd
+  have hm : d.name ∈ q.consts.map Prod.fst := by
+    rw [lower_declarations hl, List.map_map]
+    exact List.mem_map_of_mem hd
+  simp [semantics, Model.constValue, Model.interp, hm]
+
+/-- No assumption about a satisfying assignment is needed for the shape of
+the declarations. The reader checks freshness even for unused names. -/
+theorem ground_of_lower {sig text p q} (hp : readText text = some p)
+    (hl : lowerScript sig p = some q) : Ground q := by
+  -- The declaration invariant is independent of values. Project it from
+  -- the reader proof using the one-element algebra.
+  let A : Algebra Unit := ⟨fun _ => (), fun _ => (), fun _ _ => ()⟩
+  have ops : Operations A (fun _ => ()) := by constructor <;> intros <;> rfl
+  obtain ⟨_, _, hagree⟩ := readText_spec (α := Unit) hp
+  have hd := (hagree (fun _ => .bool true) A _ ops (fun _ _ => rfl)).1
+  constructor
+  · rw [lower_declarations hl, List.map_map]
+    exact hd.distinct
+  · intro c hc
+    rw [lower_declarations hl] at hc
+    obtain ⟨d, hm, rfl⟩ := List.mem_map.mp hc
+    exact ⟨d.range, by simp [Decl.cpcType, hd.ground d hm]⟩
+
+/-- A satisfying assignment for the lowered assertions gives a model of
+the problem text when its constants and truth values can be decoded. -/
+theorem satisfiableText_of_model {N sig text p q} (B : Embedding N sig q)
+    (hp : readText text = some p) (hl : lowerScript sig p = some q)
+    (hfalse : B.encode (.bool false) ≠ N.true)
+    (I : String → Value) (ht : ∀ c ∈ q.consts, c.2 = (base (I c.1)).cpc)
+    (hall : ∀ t ∈ q.formulas,
+      Model.value N sig (N.interp q.consts (B.encode ∘ I)) .empty t = some N.true) :
+    SmtLib.SatisfiableText smt text := by
+  obtain ⟨xs, hx, hagree⟩ := readText_spec (α := Option N.Val) hp
+  obtain ⟨hd, r, hr, hsorted, ha⟩ :=
+    hagree I _ _ (B.ops (B.encode ∘ I)) (atom_of_lower B hl I)
+  have hs : r.sorted := by
+    apply hsorted
+    intro d hm
+    have h := ht (d.name, d.cpcType) (by rw [lower_declarations hl]; exact List.mem_map_of_mem hm)
+    simp only [Decl.cpcType, hd.ground d hm, List.foldr_nil] at h
+    have hinj (a b : BaseSort) : a.cpc = b.cpc → a = b := by
+      cases a <;> cases b <;> decide
+    exact hinj _ _ h
+  refine ⟨xs, hx, I, r, hr, hs, ?_⟩
+  obtain ⟨bs, hb, he⟩ := (ha hs).assertions
+  rw [hb]
+  intro v hv
+  obtain ⟨b, hm, rfl⟩ := List.mem_map.mp hv
+  cases b with
+  | true => exact congrArg some truth.symm
+  | false =>
+    have hmem := List.mem_map_of_mem (f := fun b => some (B.encode (.bool b))) hm
+    have hvals := (lowerScript_sound N sig (N.interp q.consts (B.encode ∘ I)) hl).trans he
+    simp only [Function.comp_apply] at hvals
+    rw [← hvals] at hmem
+    obtain ⟨t, htm, heq⟩ := List.mem_map.mp hmem
+    exact False.elim (hfalse (Option.some.inj (heq.symm.trans (hall t htm))))
+
 /-- A refutation of the lowered assertions refutes the original text. -/
 theorem unsatisfiableText_of_refuted {N sig text p q} (B : Embedding N sig q)
     (hp : readText text = some p) (hl : lowerScript sig p = some q)
@@ -271,12 +389,7 @@ theorem unsatisfiableText_of_refuted {N sig text p q} (B : Embedding N sig q)
   have hc := lower_declarations hl
   let J (I : String → Value) := B.encode ∘ I
   let A (I : String → Value) := semantics N sig (N.interp q.consts (J I))
-  have hconst : ∀ I, ∀ d ∈ p.declarations, (A I).atom d.name = some (J I d.name) := by
-    intro I d hd
-    have hm : d.name ∈ q.consts.map Prod.fst := by
-      rw [hc, List.map_map]
-      exact List.mem_map_of_mem hd
-    simp [A, semantics, Model.constValue, Model.interp, hm]
+  have hconst := atom_of_lower B hl
   refine ⟨xs, hx, ?_, ?_⟩
   · intro I
     obtain ⟨r, hr, ha⟩ := hagree I _ _ (B.ops (J I)) (hconst I)

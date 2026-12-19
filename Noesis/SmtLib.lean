@@ -292,6 +292,10 @@ def Unsatisfiable (problem : List Sexp) : Prop :=
     (r.sorted → ∀ v ∈ r.assertions, v.isSome)) ∧
   ¬ Satisfiable M problem
 
+/-- A sorted assignment satisfies the first query in this problem text. -/
+def SatisfiableText (text : String) : Prop :=
+  ∃ xs, Lexer.Reads .proof text.toList xs ∧ Satisfiable M xs
+
 /-- The first query in this problem text has a meaning and is unsatisfiable. -/
 def UnsatisfiableText (text : String) : Prop :=
   ∃ xs, Lexer.Reads .proof text.toList xs ∧ Unsatisfiable M xs

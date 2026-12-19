@@ -1,10 +1,11 @@
+import Noesis.Proof.ProofReader
 import KairosBridge
 
 /-! # Checking the assumptions of standalone CPC text -/
 
 namespace Noesis.KairosStandalone
 
-open Eunoia SmtEval Smtm KairosBridge
+open Eunoia SmtEval Smtm LogosBridge KairosBridge
 
 /-- A Kairos verdict on corresponding assumptions refutes the standalone CPC text
     in every well-formed interpretation of the model's functions. -/
@@ -18,7 +19,7 @@ theorem refutedText_of_check {sig : Scope} {text : String} {p : Query}
   apply (Proof.refutedText_iff (model M)).mpr
   refine ⟨p, hread, ?_⟩
   rw [Kairos.Translate.kairos_check_translation_eq, Bool.and_eq_true] at ht
-  exact refutedTerms_of_agreement hd hc ha (Kairos.Soundness.correct___kairos_is_refutation _ _
+  exact refutedTerms_of_kairos hd hc ha (Kairos.Soundness.correct___kairos_is_refutation _ _
     (Eo.translatableAssumptionList_of_check _ ht.1) (Eo.cmdListTranslationOk_of_check _ ht.2) hk) M hM
 
 /-- Check the original proof text and return its refutation in the CPC text semantics. -/
@@ -28,7 +29,7 @@ def check (sig : Scope) (text : String) :
   | none => throw "Noesis could not read the proof"
   | some p =>
     let (assums, cmds) ← Eo.parseProof text
-    let some ⟨ds, hd, hc⟩ := allocate 1 p.consts
+    let some ⟨ds, hd, hc⟩ := allocate (fun i _ => i) 1 p.consts
       | throw "a declaration is outside the verified fragment"
     let some ⟨ha⟩ := checkFormulas sig ds p.formulas assums
       | throw "an assumption is outside the verified fragment or differs from Kairos's assumption"

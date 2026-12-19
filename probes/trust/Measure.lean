@@ -84,10 +84,11 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let signature := #[``Eunoia.elabSignature]
   let model := #[``Model.RefutedTerms]
   let proof := #[``Proof.RefutedText]
-  let specification := grammar ++ #[``SmtLib.UnsatisfiableText] ++ smtSignature ++ signature ++ proof
+  let text := #[``SmtLib.UnsatisfiableText, ``SmtLib.SatisfiableText]
+  let specification := grammar ++ text ++ smtSignature ++ signature ++ proof
   let ethos := #[``Eunoia.Scope.builtin]
   let boolInt := #[``SmtLib.BoolInt.smt]
-  let reference := #[``SmtLib.UnsatisfiableText] ++ boolInt
+  let reference := text ++ boolInt
   for (dep, _) in (← measure reference).toList do
     unless dep == `Noesis.Lexer || dep == `Noesis.Sexp || (`Noesis.SmtLib).isPrefixOf dep do
       throwError "Boolean/integer reference conclusion depends on {dep}"
@@ -109,7 +110,9 @@ run_cmd Lean.Elab.Command.liftCoreM do
   report "SMT-LIB unsatisfiability (A), over any structure" smt
   report "SMT-LIB unsatisfiability from text (A)" #[``SmtLib.UnsatisfiableText]
   report "Boolean and integer structure" boolInt
-  report "Boolean and integer reference conclusion" reference
+  report "Boolean and integer unsat conclusion" #[``SmtLib.UnsatisfiableText, ``SmtLib.BoolInt.smt]
+  report "Boolean and integer sat conclusion" #[``SmtLib.SatisfiableText, ``SmtLib.BoolInt.smt]
+  report "Both Boolean and integer conclusions" reference
   report "SMT-LIB structure of a signature (A)" smtSignature
   report "SMT-LIB unsatisfiability over a signature (A)" (smt ++ smtSignature)
   report "Eunoia typing and evaluation (C)" #[``Eunoia.Scope.typeOf, ``Eunoia.Scope.eval]
@@ -136,7 +139,8 @@ run_cmd Lean.Elab.Command.liftCoreM do
       ``Proof.readText_iff, ``Proof.refutedText_iff,
       ``Problem.unsatisfiable_of_refuted_assumptions, ``Cvc5.lowerReadExpr_sound,
       ``Cvc5.Reference.readText_typed, ``Cvc5.Reference.readText_agrees,
-      ``Cvc5.Reference.unsatisfiableText_of_refuted] do
+      ``Cvc5.Reference.unsatisfiableText_of_refuted, ``Cvc5.Reference.ground_of_lower,
+      ``Cvc5.Reference.satisfiableText_of_model] do
     let axioms ← collectAxioms theoremName
     for ax in axioms do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

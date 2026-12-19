@@ -68,7 +68,8 @@ uses the integer nil terminators `0` and `1` and distinguishes CPC's unary
 and binary minus declarations. The lowered `distinct` asserts disequality
 for every pair of distinct argument positions. The script lowerer checks the
 resulting assertion types against the Eunoia signature. The
-[Kairos reference checker](#kairos-reference-checking) uses this lowering for a narrower fragment over constants.
+[Kairos reference checker](#kairos-reference-checking) and [Telos solver](#telos-solving)
+use this lowering for a narrower fragment over constants.
 
 The [differential probe](../probes/cvc5/) queries cvc5's public Term API for
 kinds, sorts, and ordered children, and checks that the accepted cases also
@@ -91,8 +92,10 @@ refinement proof for the C++ implementation remains a separate milestone.
 
 ## The theorems they are for
 
-A checker's `correct` should mean one of two things, depending on whether the
-checker was given the problem.
+For a [solver such as Telos](#telos-solving), `sat` should mean that some
+sorted assignment satisfies the assertions of the problem text. An `unsat`
+answer should mean that the problem text is unsatisfiable. This second
+claim is also what a proof checker establishes when given the problem.
 
 **With the problem**, as ethos's `reference` and kairos's `--reference` give it:
 
@@ -199,8 +202,9 @@ a problem file's `let` does not capture, and ethos refuses one that would.
 
 ### SMT-LIB problem files
 
-**`Satisfiable problem`**: some interpretation of the declared symbols, each a
-value of its declared sort, makes every assertion true.
+**`Satisfiable problem`** means that some interpretation of the declared
+symbols, each a value of its declared sort, makes every assertion true.
+`SatisfiableText` additionally requires a lexical reading of the text.
 
 - **The meaning is defined directly on concrete trees.** A `let`
   binds a name to its expression, read where the `let` is written, a
@@ -342,9 +346,10 @@ the values correspond and establish soundness of the proof rules.
 
 The [standalone check](#standalone-cpc-reader) concludes refutation relative
 to a signature and a model. The [reference check](#kairos-reference-checking)
-fixes the meaning of Boolean and integer operators independently of the
-checker. For that result the correspondence with the checker model is proved
-inside Lean. The grammar and mathematical semantics still need human review.
+and [Telos solver](#telos-solving) fix the meaning of Boolean and integer
+operators independently of the checker. Lean checks the correspondence
+with the checker model in both integrations. The grammar and mathematical
+semantics still need human review.
 
 Independent implementations can use the definitions for differential testing.
 The probes compare the lexical grammar and Eunoia terms with Ethos and compare
@@ -365,7 +370,7 @@ gives the counts and the dependency checks enforced by the probe.
 ## How far the code is from this
 
 As of 2026-12-19, `lake build Noesis noesis` checks the Noesis library and CLI.
-Both Kairos integrations also use Kairos's verification build.
+The optional Kairos and Telos integrations use their respective verification builds.
 
 | part | exists | missing |
 | --- | --- | --- |
@@ -374,7 +379,8 @@ Both Kairos integrations also use Kairos's verification build.
 | SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. Extend it to quantified safe-mode inputs |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
 | CPC | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
-| the two theorems | [`correct_reference`](../probes/kairos/Reference.lean) for the original Boolean/integer problem and [`refutedText_of_check`](../probes/kairos/Standalone.lean) for the standalone proof | positive-arity functions on the reference path and broader coverage on both paths |
+| Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text | broader inputs and validation of printed models |
+| Kairos | [`correct_reference`](../probes/kairos/Reference.lean) for the original Boolean/integer problem and [`refutedText_of_check`](../probes/kairos/Standalone.lean) for the standalone proof | positive-arity functions on the reference path and broader coverage on both paths |
 
 **The lexical grammar is ethos's, as far as testing can show.** The theorem
 says the reader is the grammar. Whether the grammar is ethos's is checked by
@@ -617,7 +623,7 @@ of the problem in the conclusion.
    source interpretation, including assertions the proof never uses.
 2. Noesis lowers those typed assertions to CPC. It compares the full ordered
    list with `p.toLogos.assertions` from the input returned by
-   `Kairos.Parser.parseProof proof (some problem)`. The [shared comparison](../probes/kairos/KairosBridge.lean)
+   `Kairos.Parser.parseProof proof (some problem)`. The [shared comparison](../probes/logos/LogosBridge.lean)
    checks the correspondence of fresh constant identities, types and terms.
    An arbitrary parser result still has to pass this comparison.
 3. The input must contain a reference and pass `inReference`, `verdict` and
@@ -672,6 +678,78 @@ The test fails if `correct_reference` depends on any axiom outside
 `propext`, `Classical.choice` and `Quot.sound`. The [trust review](frontend.md#10-what-has-to-be-trusted)
 separates the conclusion from the executable checks.
 
+### Telos solving
+
+The [integrated solver](../probes/telos/TelosSolver.lean) takes the problem
+text and a CPC scope. Telos solves the problem internally. No proof file is
+required. In the namespace `Noesis.TelosSolver`, Lean checks both implications.
+
+```lean
+theorem solve_unsat_correct {sig text u viaSat}
+    (h : solve sig text u viaSat = .ok .unsat) :
+    SmtLib.UnsatisfiableText SmtLib.BoolInt.smt text
+
+theorem solve_sat_correct {sig text u viaSat}
+    (h : solve sig text u viaSat = .ok .sat) :
+    SmtLib.SatisfiableText SmtLib.BoolInt.smt text
+```
+
+The only premise in each case is the answer from the integrated call.
+The theorems hold for every supplied scope, Telos user options `u` and
+choice of `viaSat`. An `unknown` result supplies no claim about the problem.
+Unsupported scripts, translation failures and comparison failures produce
+errors. The API uses the same [single-query Boolean and integer fragment](#kairos-reference-checking)
+as the Kairos integration. The two tools can accept different subsets of it.
+
+**Why the result reaches the source.** The
+[Telos theorems](https://github.com/ajreynol/telos/blob/7550f7624f899dddee5142092bf0fb26e882de44/verification/TelosFull/Main.lean#L176-L186)
+establish `sc.satisfiability` on a parsed script. They concern the
+[conjunction of the input nodes](https://github.com/ajreynol/telos/blob/7550f7624f899dddee5142092bf0fb26e882de44/verification/TelosProofs/Solver/Correct.lean#L31-L36)
+translated to Logos. Noesis checks the missing step from the text.
+
+1. Noesis reads the entire problem independently and lowers it to CPC.
+   `certify` compares every assertion with `Node.toEo` on the exact list
+   returned by `Telos.Frontend.inputAssertions`, before preprocessing.
+   [The comparison](../probes/logos/LogosBridge.lean) checks typed constant
+   identities. Telos derives them from the symbol spelling, keeping the
+   bars for names such as `|a b|`. Kairos uses declaration order.
+2. `input_iff` proves that the conjunction is true exactly when every
+   compared term is true. It accounts for the two copies of `true` Telos
+   adds, including when the input has zero or one assertion.
+3. For `unsat`, a satisfying source assignment would give a well-formed
+   Logos model of that conjunction. This contradicts Telos's refutation.
+   For `sat`, Noesis takes Telos's existential model witness and recovers
+   a value of the declared type for every source constant. The
+   [reader theorem](../Noesis/Proof/BoolInt.lean) then proves all source
+   assertions true under that assignment.
+
+Thus the Telos parser and `Node.toEo` can affect which inputs succeed. The
+conclusions [depend only on the source semantics](frontend.md#10-what-has-to-be-trusted).
+They certify the existence or absence of a model. Model printing, proof
+printing and the output of the upstream executable alone remain outside
+these theorems.
+
+**Reproduction.** Build [Telos's verification project](https://github.com/ajreynol/telos/blob/7550f7624f899dddee5142092bf0fb26e882de44/verification/README.md#checking-the-proofs)
+through `TelosFull`. Use its `verification` directory and the
+[flattened CPC signature](#safe-mode-baseline). Run from the Noesis root.
+
+```sh
+lake build Noesis noesis
+telos=/path/to/telos/verification
+sig=/path/to/Cpc.eo
+probes/telos/run.sh "$telos" solve "$sig" problem.smt2
+probes/telos/run.sh "$telos" test "$sig"
+```
+
+The [runner](../probes/telos/run.sh) builds the shared Logos module and
+the solver integration in a temporary directory. It needs no Kairos build.
+The [tests](../probes/telos/SolverTests.lean) audit the axioms of both
+theorems and allow only `propext`, `Classical.choice` and `Quot.sound`.
+On 2026-12-19, all 37 cases passed against the local Telos verification
+build at `7550f76` with Logos `0da292a9`. They cover 14 `unsat` answers,
+10 `sat` answers, one `unknown` under a resource limit, nine rejected
+problems and three deliberate mismatches between text and parsed script.
+
 ### Standalone CPC reader
 
 `Proof.readText` reads a proof over an elaborated signature. It returns
@@ -724,12 +802,14 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
 
 ## What comes next
 
-1. **Measure coverage on both paths.** Make the corpus run repeatable, recording
-   the cvc5 revision, generation failures, whole reads, timeouts, assumption
-   matches and first unsupported constructs. Include relevant Ethos reference
+1. **Measure coverage for Telos and both Kairos checks.** Include satisfiable
+   problems for Telos and record `unknown` separately from reader errors.
+   Make the corpus run repeatable by recording the cvc5 revision, generation
+   failures, whole reads, timeouts, assumption matches and first unsupported
+   constructs. Include relevant Ethos reference
    opt-outs from [cvc5 #13333](https://github.com/cvc5/cvc5/pull/13333), and
    investigate printed-term mismatches before extending the claimed fragment.
-2. **Extend reference checking to functions with arguments.** Give source
+2. **Support functions with arguments in both integrations.** Give source
    functions a mathematical interpretation and prove how applications are
    represented in the checker model. The current model cannot satisfy
    [`Problem.Link.arrow_inSort`](frontend.md#62-boolean-and-integer-reference-checking).

@@ -1,7 +1,5 @@
-import Noesis.Proof.BoolInt
 import KairosBridge
 import Kairos.Parser
-import Cpc.Proofs.TypePreservation.Nonvacuity
 
 /-!
 # Reference checking from SMT-LIB text
@@ -13,59 +11,7 @@ output must pass the comparison with the independently read problem.
 
 namespace Noesis.KairosReference
 
-open Eunoia Smtm SmtEval KairosBridge
-open Cvc5.Reference (Embedding Operations)
-
-private def encode : SmtLib.BoolInt.Value → Value
-  | .bool b => .smt (.Boolean b)
-  | .int n => .smt (.Numeral n)
-
-/-- The primitive heads after lowering. A declaration cannot shadow one of
-these constants and the signature cannot treat one as a binder. -/
-private def heads : List String :=
-  ["true", "false", "not", "and", "or", "=>", "=", "+", "*", "-", "-|2", "<", "<=", ">", ">="]
-
-def headsOk (sig : Scope) (q : Query) : Bool :=
-  heads.all fun x => Cvc5.ordinaryHead sig x && decide (x ∉ q.consts.map Prod.fst)
-
-private theorem operations {sig q} (h : headsOk sig q) (M : SmtModel) (J : String → Value) :
-    Operations (Cvc5.semantics (model M) sig ((model M).interp q.consts J)) (some ∘ encode) := by
-  let A := Cvc5.semantics (model M) sig ((model M).interp q.consts J)
-  have atom (x : String) (hx : x ∈ heads) : A.atom x = signatureValue x := by
-    have hn := of_decide_eq_true (Bool.and_eq_true_iff.mp (List.all_eq_true.mp h x hx)).2
-    simp [A, Cvc5.semantics, Model.constValue, Model.interp, hn, model]
-  have app (x : String) (hx : x ∈ heads) (args : List (Option (model M).Val)) :
-      A.apply x args = (model M).applyAllO (signatureValue x) args := by
-    have ho := (Bool.and_eq_true_iff.mp (List.all_eq_true.mp h x hx)).1
-    change (if Cvc5.ordinaryHead sig x then (model M).applyAllO (A.atom x) args else none) = _
-    rw [ho, atom x hx]
-    rfl
-  change Operations A _
-  constructor
-  · exact atom "true" (by decide)
-  · exact atom "false" (by decide)
-  · intro n; rfl
-  all_goals
-    intros
-    refine (app _ ?_ _).trans ?_
-    · decide
-    try rfl
-  · rename_i x y
-    have he : native_veq (.Boolean x) (.Boolean y) = decide (x = y) := by simp [native_veq]
-    exact congrArg (fun b => some (Value.smt (.Boolean b))) he
-  · rename_i x y
-    have he : native_veq (.Numeral x) (.Numeral y) = decide (x = y) := by simp [native_veq]
-    exact congrArg (fun b => some (Value.smt (.Boolean b))) he
-
-private noncomputable def embedding {sig q} (h : headsOk sig q) (M : SmtModel) :
-    Embedding (model M) sig q where
-  encode := encode
-  truth := by simp [encode, Model.true, model]
-  sorted v := by
-    cases v with
-    | bool => exact ⟨.Bool, rfl, rfl, rfl⟩
-    | int => exact ⟨.Int, rfl, rfl, rfl⟩
-  ops := operations h M
+open Eunoia Smtm SmtEval LogosBridge KairosBridge
 
 theorem refutedTerms_of_reference {sig : Scope} {q : Query} {ds : Declarations} (p : Kairos.Input)
     (hd : ds.valid) (hc : q.consts = ds.constants)
@@ -76,7 +22,7 @@ theorem refutedTerms_of_reference {sig : Scope} {q : Query} {ds : Declarations} 
     Model.RefutedTerms (model M) sig q.consts q.formulas := by
   have hu := Kairos.Soundness.correct___kairos_input p hin hk ht
   simp only [hr, ↓reduceIte] at hu
-  exact refutedTerms_of_agreement hd hc ha hu M hM
+  exact refutedTerms_of_kairos hd hc ha hu M hM
 
 /-- Certify a reference input, including every assertion, even an unused one. -/
 def certify (sig : Scope) (problem : String) (p : Kairos.Input) :
@@ -87,7 +33,7 @@ def certify (sig : Scope) (problem : String) (p : Kairos.Input) :
     match hlower : Cvc5.lowerScript sig script with
     | none => throw "could not lower the reference assertions to CPC"
     | some q => do
-      let some ⟨ds, hd, hc⟩ := allocate 1 q.consts
+      let some ⟨ds, hd, hc⟩ := allocate (fun i _ => i) 1 q.consts
         | throw "unsupported declaration"
       let some ⟨ha⟩ := checkFormulas sig ds q.formulas p.toLogos.assertions
         | throw "unsupported assertion or disagreement with the Kairos reference"

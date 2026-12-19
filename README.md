@@ -6,10 +6,15 @@ Noesis develops verified readers in Lean for SMT-LIB problem files and the
 CPC proofs that cvc5 emits in safe mode. For supported inputs, Lean theorems
 relate the terms returned by the readers to the meaning of the original text.
 
-With an SMT-LIB problem and a CPC proof, the
+The [Noesis integration with Telos](docs/spec.md#telos-solving) solves
+a problem directly. For a single query over Boolean and integer constants,
+Lean proves that `sat` means the original problem has a satisfying assignment
+and `unsat` means it has none.
+
+Given a CPC proof for a problem in the same fragment, the
 [Noesis integration with Kairos](docs/spec.md#kairos-reference-checking)
 proves that a successful check implies the original problem has no satisfying
-assignment. This covers one query over Boolean and integer constants. The
+assignment. The
 [standalone checker](docs/spec.md#standalone-cpc-reader) proves that the
 assumptions written in the proof cannot all hold.
 
@@ -35,6 +40,13 @@ subcommand.
 
 ```sh
 .lake/build/bin/noesis cvc5 path/to/problem.smt2
+```
+
+To solve a problem with Telos, build its verification project including
+`TelosFull` and use the [flattened CPC signature](docs/spec.md#safe-mode-baseline).
+
+```sh
+probes/telos/run.sh /path/to/telos/verification solve /path/to/Cpc.eo problem.smt2
 ```
 
 To check a problem against a proof, build Kairos's verification project as
