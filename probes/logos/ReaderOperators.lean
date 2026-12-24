@@ -268,6 +268,7 @@ theorem operators_agree (M : SmtModel) : TablesAgree M operators builders := by
     | exact Builds.select
     | exact Builds.store
     | exact Builds.divide divide_eval (by sorts)
+    | exact tuple_agrees M
     | exact Builds.leftIn div_eval (by sorts)
     | exact Builds.binaryIn mod_eval (by sorts)
     | exact Builds.binaryIn nth_eval (by sorts)
@@ -329,10 +330,13 @@ theorem indexed_agrees {f : String} {is : List String} {g : Builder} (M : SmtMod
     rename_i hi
     obtain rfl := Option.some.inj h
     exact ⟨_, ite_eq_right hi, Builds.unary (fun _ _ => rfl) (by sorts)⟩
-  case h_12 =>
+  case h_12 | h_13 =>
+    obtain rfl := Option.some.inj h
+    exact ⟨_, rfl, ofTuple_agrees M _ _⟩
+  case h_14 =>
     obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.mp h
     exact ⟨_, by rw [hn]; rfl, Builds.constant fun _ => rfl⟩
-  case h_13 =>
+  case h_15 =>
     obtain ⟨⟨w, n⟩, hn, rfl⟩ := Option.map_eq_some_iff.mp h
     refine ⟨LogosTheories.constant (.Binary w n), ?_, Builds.constant fun _ => rfl⟩
     split <;> simp_all

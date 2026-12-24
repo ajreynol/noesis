@@ -29,10 +29,11 @@ build_logos_bridge() {
   lean -R "$root/probes/logos" -o "$out/LogosBridge.olean" "$root/probes/logos/LogosBridge.lean"
 }
 
-# The theories that Logos defines, and the reader of problem texts in them.
+# The theories that Logos defines, the reader of problem texts in them, and the search for the
+# instances of their sort symbols.
 build_logos_reader() {
   local module
-  for module in Theories ReaderTerms ReaderOperators Reader; do
+  for module in Theories ReaderTerms ReaderOperators Reader Instances; do
     lean -R "$root/probes/logos" -o "$out/$module.olean" "$root/probes/logos/$module.lean"
   done
 }

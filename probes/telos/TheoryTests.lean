@@ -12,6 +12,11 @@ run_cmd Lean.Elab.Command.liftCoreM do
 
 private def list := "(declare-datatypes ((Lst 0)) (((nil) (cons (head Int) (tail Lst)))))"
 
+private def lists := "(declare-datatypes ((List 1))
+  ((par (T) ((nil) (cons (head T) (tail (List T)))))))"
+private def pairs := "(declare-datatypes ((Pair 2)) ((par (X Y) ((pair (fst X) (snd Y))))))"
+private def boxes := "(declare-datatypes ((Box 1)) ((par (T) ((empty) (box (open T))))))"
+
 private def unsatCases : List (String × String) := [
   ("functions", "(declare-sort U 0) (declare-fun f (U) U) (declare-const a U)
     (assert (= (f a) a)) (assert (distinct (f (f a)) a))"),
@@ -44,7 +49,37 @@ private def unsatCases : List (String × String) := [
     (assert (= (twice 3) 7))"),
   ("numeral for a real", "(define-fun x () Real 7) (assert (distinct (to_int x) 7))"),
   ("numeral argument", "(define-fun f ((x Real)) Int (to_int x)) (assert (distinct (f 3) 3))"),
-  ("one argument", "(declare-const p Bool) (assert (and p)) (assert (not p))")]
+  ("one argument", "(declare-const p Bool) (assert (and p)) (assert (not p))"),
+  ("two instances", lists ++ " (declare-const x (List Int)) (declare-const y (List Bool))
+    (assert (= x (cons 1 (as nil (List Int))))) (assert (= y (cons true (as nil (List Bool)))))
+    (assert (= (head x) 2)) (assert (head y))"),
+  ("instance of an instance", lists ++ " (declare-const x (List (List Int)))
+    (assert (= x (cons (cons 1 (as nil (List Int))) (as nil (List (List Int))))))
+    (assert (= (head (head x)) 2))"),
+  ("instance that no sort mentions", pairs ++ " (assert (= (fst (pair 1 true)) 2))"),
+  ("tester and updater of an instance", lists ++ " (declare-const x (List Int))
+    (assert ((_ is cons) x)) (assert (= ((_ update head) x 1) (as nil (List Int))))"),
+  ("mutual datatypes with parameters", "(declare-datatypes ((Tree 1) (Forest 1))
+      ((par (T) ((node (label T) (children (Forest T)))))
+       (par (T) ((none) (more (first (Tree T)) (rest (Forest T)))))))
+    (declare-const t (Tree Int))
+    (assert (= t (node 1 (as none (Forest Int))))) (assert (= (label t) 2))"),
+  ("a parameter for one datatype of two", "(declare-datatypes ((A 1) (B 0))
+      ((par (T) ((a (val T)))) ((b (field (A Int))))))
+    (assert (= (val (field (b (a 1)))) 2))"),
+  ("defined sort of an instance", lists ++ " (define-sort Ints () (List Int))
+    (declare-const x Ints) (assert (= x (cons 1 x)))"),
+  ("quantifier over an instance", boxes ++ " (declare-fun p ((Box Int)) Bool)
+    (assert (forall ((b (Box Int))) (p b))) (assert (not (p (box 3))))"),
+  ("declared sort with arguments", "(declare-sort F 2) (declare-sort U 0)
+    (declare-const a (F Int U)) (declare-const b (F Int U)) (declare-fun f ((F Int U)) Int)
+    (assert (= a b)) (assert (distinct (f a) (f b)))"),
+  ("tuples", "(declare-const t (Tuple Int Bool))
+    (assert (= t (tuple 1 true))) (assert (= ((_ tuple.select 0) t) 2))"),
+  ("tuple update",
+    "(assert (= ((_ tuple.select 1) ((_ tuple.update 1) (tuple 1 2 3) 5)) 4))"),
+  ("empty tuple", "(declare-const t UnitTuple) (assert (distinct t tuple.unit))"),
+  ("instance for a tuple", boxes ++ " (assert (= (open (box (tuple 1 true))) (tuple 2 true)))")]
 
 private def satCases : List (String × String) := [
   ("bit-vector model", "(declare-const x (_ BitVec 4)) (assert (= (bvadd x #x1) #x0))"),
@@ -52,7 +87,9 @@ private def satCases : List (String × String) := [
   ("datatype model", list ++ " (declare-const x Lst) (assert ((_ is cons) x))"),
   -- The value of a selector for another constructor is the model's choice.
   ("wrong selector", list ++ " (assert (= (head nil) 7))"),
-  ("division by zero", "(declare-const x Int) (assert (= (div x 0) 5))")]
+  ("division by zero", "(declare-const x Int) (assert (= (div x 0) 5))"),
+  ("instance model", lists ++ " (declare-const x (List Int)) (assert ((_ is cons) x))"),
+  ("tuple model", "(declare-const t (Tuple Int Bool)) (assert ((_ tuple.select 1) t))")]
 
 private def refused : List (String × String) := [
   ("ill-sorted", "(assert (= #b01 #b001))"),
@@ -68,8 +105,15 @@ private def refused : List (String × String) := [
   ("ascribed to another sort", list ++ " (assert (= (as nil Int) nil)) (assert false)"),
   ("no value", "(declare-datatypes ((S 0)) (((s (next S))))) (assert false)"),
   ("repeated constructor", "(declare-datatypes ((A 0) (B 0)) (((c)) ((c)))) (assert false)"),
-  ("datatype with parameters", "(declare-datatypes ((L 1)) ((par (T) ((e) (c (h T))))))
-    (assert false)"),
+  ("no value with a parameter", "(declare-datatypes ((S 1)) ((par (T) ((s (next (S T)))))))
+    (declare-const x (S Int)) (assert false)"),
+  ("too many sorts", boxes ++ " (declare-const x (Box Int Int)) (assert false)"),
+  ("no sorts", boxes ++ " (declare-const x Box) (assert false)"),
+  ("constructor without as", boxes ++ " (assert (= empty empty)) (assert false)"),
+  ("field of another instance", lists ++ "
+    (assert (= (cons 1 (as nil (List Bool))) (as nil (List Int)))) (assert false)"),
+  ("two instances compared", boxes ++ " (assert (= (box 1) (box true))) (assert false)"),
+  ("missing component", "(assert (= ((_ tuple.select 2) (tuple 1 true)) 1)) (assert false)"),
   ("operator redeclared as tester", list ++ " (assert ((_ is head) nil)) (assert false)")]
 
 private def script (body : String) : String := s!"(set-logic ALL) {body} (check-sat)"
@@ -83,13 +127,14 @@ private def check (name body : String) (expected : Telos.Solver.Answer) : IO Uni
     IO.println s!"{name}: {repr a}"
 
 /-- Compare the text with the script of another text. -/
-private def mismatch (name body other : String) : IO Unit := do
+private def mismatch (name body other : String)
+    (expected := "Noesis and Telos read this problem differently") : IO Unit := do
   let .ok sc := Telos.Frontend.readScript (script other) | throw (IO.userError "bad fixture")
   match certify (script body) sc with
-  | .error "Noesis and Telos read this problem differently" =>
-    IO.println s!"{name}: disagreement detected"
-  | .error msg => throw (IO.userError s!"{name}: unexpected error {msg}")
   | .ok _ => throw (IO.userError s!"{name}: accepted another problem")
+  | .error msg =>
+    unless msg == expected do throw (IO.userError s!"{name}: unexpected error {msg}")
+    IO.println s!"{name}: disagreement detected"
 
 /-- `y_n` stands for `2 ^ n` additions. -/
 private def nested (n : Nat) : String :=
@@ -111,6 +156,17 @@ def main : IO Unit := do
     (list ++ "(assert (= (cons 1 nil) nil))")
   mismatch "other constructor order" (list ++ "(assert (= nil nil))")
     ("(declare-datatypes ((Lst 0)) (((cons (head Int) (tail Lst)) (nil))))" ++ "(assert (= nil nil))")
+  mismatch "other instance" (lists ++ "(assert (= (as nil (List Int)) (as nil (List Int))))")
+    (lists ++ "(assert (= (as nil (List Bool)) (as nil (List Bool))))")
+  mismatch "other component" "(assert (= ((_ tuple.select 0) (tuple 1 2)) 1))"
+    "(assert (= ((_ tuple.select 1) (tuple 1 2)) 1))"
+  -- The script supplies the instances, but it cannot make up for a missing `as`.
+  mismatch "ambiguous constructor" (boxes ++ "(assert (< 0.0 (open empty) 1.0))")
+    (boxes ++ "(assert (< 0.0 (open (as empty (Box Real))) 1.0))")
+    "Noesis cannot read this problem"
+  mismatch "missing instance" (pairs ++ "(assert (forall ((x Int)) (= (fst (pair x true)) x)))")
+    (pairs ++ "(assert (forall ((x Int)) (= (fst (pair x x)) x)))")
+    "Noesis cannot read this problem"
   mismatch "missing assertion" "(assert (= \"a\" \"b\")) (assert false)" "(assert (= \"a\" \"b\"))"
   match solve (script s!"(declare-const y0 Int) (assert {nested 40})") with
   | .error "this problem is too large to compare without sharing" => IO.println "nested lets: rejected"

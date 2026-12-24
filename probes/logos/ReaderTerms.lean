@@ -152,6 +152,68 @@ def emptySetTerm : SmtType → SmtTerm
 
 def chooseTerm (T : SmtType) (s : SmtTerm) : SmtTerm := .map_diff s (emptySetTerm T)
 
+/-- Read each field's term where its sort is needed. -/
+def castAll : List SmtType → List SmtType → List SmtTerm → List SmtTerm
+  | F :: Fs, T :: Ts, t :: ts => castTerm F T t :: castAll Fs Ts ts
+  | _, _, _ => []
+
+def ofSortTerm (T : SmtType) (f : SmtTerm → SmtTerm) : Builder := fun
+  | [A], [a] => if A = T then some (f a) else none
+  | _, _ => none
+
+def updateFields (x : native_String) (block : SmtDatatypeDecl) (i j : Nat) (t u : SmtTerm) :
+    List SmtTerm :=
+  (List.range (fieldSorts x block i).length).map fun k =>
+    if k = j then u else .Apply (.DtSel x block i k) t
+
+def updateTerm (x : native_String) (block : SmtDatatypeDecl) (i j : Nat) : Builder := fun
+  | [T, U], [t, u] =>
+    if T = .Datatype x block ∧ (fieldSorts x block i)[j]? = some U then
+      some (.ite (.Apply (.DtTester x block i) t)
+        ((updateFields x block i j t u).foldl .Apply (.DtCons x block i)) t)
+    else none
+  | _, _ => none
+
+def datatypeTerm : SmtType → SmtLib.DatatypeOp → Builder
+  | .Datatype x block, .constructor i => fun Ts ts =>
+    let sorts := fieldSorts x block i
+    if ts.length = sorts.length then
+      some ((castAll sorts Ts ts).foldl .Apply (.DtCons x block i))
+    else none
+  | .Datatype x block, .tester i => ofSortTerm (.Datatype x block) (.Apply (.DtTester x block i))
+  | .Datatype x block, .selector i j =>
+    ofSortTerm (.Datatype x block) (.Apply (.DtSel x block i j))
+  | .Datatype x block, .updater i j => updateTerm x block i j
+  | _, _ => fun _ _ => none
+
+def instanceTerm (Ts : List SmtType) (op : SmtLib.DatatypeOp) : Builder := fun Us ts =>
+  match Ts.filter (usable op Us) with
+  | [T] => datatypeTerm T op Us ts
+  | _ => none
+
+/-- Logos adds a component to a tuple at a time. The new tuple selects the others from the old
+one, so a tuple of `n` components has more than `(n - 1)!` terms. -/
+def tupleTerm : List SmtType → List SmtTerm → SmtTerm
+  | T :: Ts, t :: ts =>
+    let rest := tupleTerm Ts ts
+    ((List.range Ts.length).map fun k => .Apply (.DtSel tupleName (tupleBlock Ts) 0 k) rest).foldl
+      .Apply (.Apply (.DtCons tupleName (tupleBlock (T :: Ts)) 0) t)
+  | _, _ => .DtCons tupleName (tupleBlock []) 0
+
+/-- The most components that `(tuple ...)` is read with. -/
+def maxComponents : Nat := 9
+
+def newTupleTerm : Builder := fun Ts ts =>
+  if ts.isEmpty ∨ maxComponents < ts.length then none else some (tupleTerm Ts ts)
+
+def ofTupleTerm (i : Nat) (op : SmtLib.DatatypeOp) : Builder := fun Us ts =>
+  match Us.head? with
+  | some (.Datatype x block) =>
+    if x = tupleName ∧ i < (fieldSorts x block 0).length then
+      datatypeTerm (.Datatype x block) op Us ts
+    else none
+  | _ => none
+
 /-- The terms of `operators`, in the same order. -/
 def builders : List (String × Builder) := [
   ("true", constantTerm (.Boolean true)),
@@ -292,7 +354,9 @@ def builders : List (String × Builder) := [
   ("set.insert", rightTerm fun a => .set_union (.set_singleton a)),
   ("set.is_empty", sortedTerm fun T s => .eq s (emptySetTerm T)),
   ("set.choose", sortedTerm chooseTerm),
-  ("set.is_singleton", sortedTerm fun T s => .eq s (.set_singleton (chooseTerm T s)))]
+  ("set.is_singleton", sortedTerm fun T s => .eq s (.set_singleton (chooseTerm T s))),
+  ("tuple", newTupleTerm),
+  ("tuple.unit", constantTerm (.DtCons tupleName (tupleBlock []) 0))]
 
 def indexedTerm (f : String) (indices : List String) : Option Builder := do
   match ← symbolName f, numerals indices with
@@ -307,6 +371,8 @@ def indexedTerm (f : String) (indices : List String) : Option Builder := do
   | "divisible", some [i] => if i = 0 then none else some (unaryTerm (.divisible (.Numeral i)))
   | "re.^", some [i] => some (unaryTerm (.re_exp (.Numeral i)))
   | "re.loop", some [i, j] => some (unaryTerm (.re_loop (.Numeral i) (.Numeral j)))
+  | "tuple.select", some [i] => some (ofTupleTerm i.toNat (.selector 0 i.toNat))
+  | "tuple.update", some [i] => some (ofTupleTerm i.toNat (.updater 0 i.toNat))
   | "char", _ => (charConstant indices).map fun n => constantTerm (.String [n])
   | x, _ => (bvConstant x indices).map fun (w, n) => constantTerm (.Binary w n)
 
@@ -320,40 +386,6 @@ def literalTerm : Literal → Option SmtTerm
   | .decimal digits places => some (.Rational (mkRat digits (10 ^ places)))
   | .bits w n => some (.Binary w n)
   | .string codes => if native_string_valid codes then some (.String codes) else none
-
-/-- Read each field's term where its sort is needed. -/
-def castAll : List SmtType → List SmtType → List SmtTerm → List SmtTerm
-  | F :: Fs, T :: Ts, t :: ts => castTerm F T t :: castAll Fs Ts ts
-  | _, _, _ => []
-
-def ofSortTerm (T : SmtType) (f : SmtTerm → SmtTerm) : Builder := fun
-  | [A], [a] => if A = T then some (f a) else none
-  | _, _ => none
-
-def updateFields (x : native_String) (block : SmtDatatypeDecl) (i j : Nat) (t u : SmtTerm) :
-    List SmtTerm :=
-  (List.range (fieldSorts x block i).length).map fun k =>
-    if k = j then u else .Apply (.DtSel x block i k) t
-
-def updateTerm (x : native_String) (block : SmtDatatypeDecl) (i j : Nat) : Builder := fun
-  | [T, U], [t, u] =>
-    if T = .Datatype x block ∧ (fieldSorts x block i)[j]? = some U then
-      some (.ite (.Apply (.DtTester x block i) t)
-        ((updateFields x block i j t u).foldl .Apply (.DtCons x block i)) t)
-    else none
-  | _, _ => none
-
-def datatypeTerm : SmtType → SmtLib.DatatypeOp → Builder
-  | .Datatype x block, .constructor i => fun Ts ts =>
-    let sorts := fieldSorts x block i
-    if ts.length = sorts.length then
-      some ((castAll sorts Ts ts).foldl .Apply (.DtCons x block i))
-    else none
-  | .Datatype x block, .tester i => ofSortTerm (.Datatype x block) (.Apply (.DtTester x block i))
-  | .Datatype x block, .selector i j =>
-    ofSortTerm (.Datatype x block) (.Apply (.DtSel x block i j))
-  | .Datatype x block, .updater i j => updateTerm x block i j
-  | _, _ => fun _ _ => none
 
 /-! ## Models that differ only in what they give symbols -/
 
@@ -1225,5 +1257,170 @@ theorem datatype_agrees (M : SmtModel) (T : SmtType) (op : SmtLib.DatatypeOp) :
           · simp only [__smtx_typeof, ha]
         simp only [__smtx_typeof, fields_sort _ hcons, hfields, ha]
   | _ => exact none
+
+/-- The values that a constructor has been given. -/
+private theorem spine_eval (M : SmtModel) (x : native_String) (block : SmtDatatypeDecl) (i : Nat) :
+    ∀ vs : List SmtValue, (∀ v ∈ vs, v ≠ .NotValue) →
+      let f := vs.foldl (__smtx_model_eval_apply M) (.DtCons x block i)
+      (∀ v, v ≠ .NotValue → __smtx_model_eval_apply M f v = .Apply f v) ∧
+        __smtx_apply_head_value f = .DtCons x block i ∧
+        ∀ k < vs.length, __smtx_apply_arg_nth_value f k vs.length = vs[k]! := by
+  intro vs
+  induction vs using List.reverseRecOn with
+  | nil =>
+    intro _
+    refine ⟨fun v hv => ?_, rfl, by simp⟩
+    cases v <;> first | rfl | exact absurd rfl hv
+  | append_singleton vs v ih =>
+    intro h
+    obtain ⟨happly, hhead, hnth⟩ := ih fun w hw => h w (by simp [hw])
+    have hv := happly v (h v (by simp))
+    simp only [List.foldl_append, List.foldl_cons, List.foldl_nil, hv]
+    refine ⟨fun w hw => ?_, hhead, fun k hk => ?_⟩
+    · cases w <;> first | rfl | exact absurd rfl hw
+    · simp only [List.length_append, List.length_cons, List.length_nil, Nat.zero_add] at hk ⊢
+      by_cases hk' : k = vs.length
+      · subst hk'
+        simp [__smtx_apply_arg_nth_value, native_ite, native_nateq]
+      · have hlt : k < vs.length := by omega
+        have := hnth k hlt
+        simp only [__smtx_apply_arg_nth_value, native_ite, native_nateq, hk', decide_false,
+          Bool.false_eq_true, ↓reduceIte, this]
+        simp [hlt, List.getElem!_eq_getElem?_getD, List.getElem?_append_left hlt]
+
+private theorem tuple_sels (Ts : List SmtType) :
+    __smtx_dt_num_sels (__smtx_dd_lookup tupleName (tupleBlock Ts)) 0 = Ts.length := by
+  have : __smtx_dd_lookup tupleName (tupleBlock Ts) = .sum (Ts.foldr .cons .unit) .null := by
+    simp [tupleBlock, __smtx_dd_lookup, native_ite, native_streq]
+  rw [this]
+  show __smtx_dtc_num_sels _ = _
+  induction Ts with
+  | nil => rfl
+  | cons T Ts ih => exact congrArg Nat.succ (ih (by
+      simp [tupleBlock, __smtx_dd_lookup, native_ite, native_streq]))
+
+private theorem not_notValue (hW : model_wf W) {t : SmtTerm} (ht : typed t) :
+    __smtx_model_eval W t ≠ .NotValue := by
+  intro h
+  have := eval_type hW ht
+  rw [h] at this
+  simp [typed, ← this, __smtx_typeof_value] at ht
+
+theorem tupleTerm_eval (hW : Near M W) : ∀ ts : List SmtTerm, (∀ a ∈ ts, typed a) →
+    __smtx_model_eval W (tupleTerm (sortsOf ts) ts) =
+      (ts.map (__smtx_model_eval W)).foldl (__smtx_model_eval_apply M)
+        (.DtCons tupleName (tupleBlock (sortsOf ts)) 0)
+  | [], _ => rfl
+  | t :: ts, h => by
+    have hts : ∀ a ∈ ts, typed a := fun a ha => h a (by simp [ha])
+    have ih := tupleTerm_eval hW ts hts
+    have hlen : (sortsOf ts).length = ts.length := by simp [sortsOf]
+    obtain ⟨_, hhead, hnth⟩ := spine_eval M tupleName (tupleBlock (sortsOf ts)) 0
+      (ts.map (__smtx_model_eval W)) (by
+        intro v hv
+        obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hv
+        exact not_notValue hW.wf (hts a ha))
+    have hsel : ((List.range (sortsOf ts).length).map fun k =>
+        SmtTerm.Apply (.DtSel tupleName (tupleBlock (sortsOf ts)) 0 k)
+          (tupleTerm (sortsOf ts) ts)).map (__smtx_model_eval W) =
+        ts.map (__smtx_model_eval W) := by
+      refine List.ext_getElem (by simp [hlen]) fun k h1 h2 => ?_
+      have hk : k < ts.length := by simpa using h2
+      simp only [List.getElem_map, List.getElem_range]
+      rw [selector_eval _ _ _ _ hW, ih, __smtx_model_eval_dt_sel, hhead, tuple_sels, hlen]
+      have := hnth k (by simpa using hk)
+      rw [List.length_map] at this
+      simp only [native_veq, decide_true, native_ite, ↓reduceIte, this]
+      simp [hk]
+    show __smtx_model_eval W (List.foldl .Apply (.Apply (.DtCons ..) t) _) = _
+    rw [fields_eval hW _ (f := .Apply _ t) trivial, hsel, List.map_cons, List.foldl_cons]
+    congr 1
+    exact fields_eval hW [t] (f := .DtCons ..) trivial
+
+theorem tupleTerm_sort : ∀ {ts ts' : List SmtTerm}, sortsOf ts = sortsOf ts' →
+    __smtx_typeof (tupleTerm (sortsOf ts) ts) = __smtx_typeof (tupleTerm (sortsOf ts) ts')
+  | [], _, h => by rw [sortsOf_nil h]
+  | t :: ts, _, h => by
+    obtain ⟨t', ts', rfl, ht, hts⟩ := sortsOf_cons h
+    have ih := tupleTerm_sort hts
+    show __smtx_typeof (List.foldl .Apply (.Apply (.DtCons ..) t) _) =
+      __smtx_typeof (List.foldl .Apply (.Apply (.DtCons ..) t') _)
+    rw [fields_sort _ (f := .Apply _ t) trivial, fields_sort _ (f := .Apply _ t') trivial]
+    have hhead := (fields_sort [t] (f := .DtCons tupleName
+        (tupleBlock (__smtx_typeof t :: sortsOf ts)) 0) trivial).trans
+      ((congrArg (fun Ts => List.foldl __smtx_typeof_apply _ Ts)
+        (show sortsOf [t] = sortsOf [t'] by simp [sortsOf, ht])).trans
+        (fields_sort [t'] (f := .DtCons tupleName
+          (tupleBlock (__smtx_typeof t :: sortsOf ts)) 0) trivial).symm)
+    simp only [List.foldl_cons, List.foldl_nil] at hhead
+    rw [show __smtx_typeof (.Apply (.DtCons tupleName (tupleBlock (__smtx_typeof t :: sortsOf ts)) 0)
+      t) = _ from hhead]
+    congr 1
+    simp only [sortsOf, List.map_map]
+    refine List.map_congr_left fun k _ => ?_
+    simp only [sortsOf] at ih
+    simp only [Function.comp, __smtx_typeof, ih]
+
+theorem tuple_agrees (M : SmtModel) : Builds M tuple newTupleTerm where
+  eval {W ts t} hW hts ht := by
+    unfold newTupleTerm at ht
+    split at ht <;> try contradiction
+    rename_i hn
+    obtain rfl := Option.some.inj ht
+    have hne : (ts.map (__smtx_model_eval W)).isEmpty = false := by
+      cases ts <;> simp_all
+    have hsorts : (ts.map (__smtx_model_eval W)).map __smtx_typeof_value = sortsOf ts := by
+      rw [List.map_map, sortsOf]
+      exact List.map_congr_left fun a ha => eval_type hW.wf (hts a ha)
+    simp only [tuple, hne, Bool.false_eq_true, ↓reduceIte, hsorts, tupleTerm_eval hW ts hts]
+  sort {ts ts' t} hs ht := by
+    unfold newTupleTerm at ht ⊢
+    split at ht <;> try contradiction
+    rename_i hn
+    obtain rfl := Option.some.inj ht
+    have hlen : ts'.length = ts.length := by
+      simpa [sortsOf] using (congrArg List.length hs).symm
+    refine ⟨_, ite_eq_right ?_, (tupleTerm_sort hs).symm⟩
+    simpa only [List.isEmpty_iff_length_eq_zero, hlen] using hn
+
+/-- The sorts of the arguments' values are the sorts of the arguments. -/
+private theorem value_sorts (hW : model_wf W) {ts : List SmtTerm} (hts : ∀ a ∈ ts, typed a) :
+    (ts.map (__smtx_model_eval W)).map __smtx_typeof_value = sortsOf ts := by
+  rw [List.map_map, sortsOf]
+  exact List.map_congr_left fun a ha => eval_type hW (hts a ha)
+
+theorem instance_agrees (M : SmtModel) (Ts : List SmtType) (op : SmtLib.DatatypeOp) :
+    Builds M (instanceOp Ts op) (instanceTerm Ts op) where
+  eval {W ts t} hW hts ht := by
+    simp only [instanceOp, instanceTerm, value_sorts hW.wf hts] at ht ⊢
+    split at ht <;> try contradiction
+    rename_i h
+    simp only [h]
+    exact (datatype_agrees M _ op).eval hW hts ht
+  sort {ts ts' t} hs ht := by
+    simp only [instanceTerm] at ht ⊢
+    split at ht <;> try contradiction
+    exact (datatype_agrees M _ op).sort hs ht
+
+theorem ofTuple_agrees (M : SmtModel) (i : Nat) (op : SmtLib.DatatypeOp) :
+    Builds M (ofTuple i op) (ofTupleTerm i op) where
+  eval {W ts t} hW hts ht := by
+    have hhead : (ts.map (__smtx_model_eval W)).head?.map __smtx_typeof_value =
+        (sortsOf ts).head? := by
+      rw [← value_sorts hW.wf hts, List.head?_map, List.head?_map, List.head?_map]
+    simp only [ofTuple, ofTupleTerm, hhead] at ht ⊢
+    split at ht <;> try contradiction
+    rename_i hT
+    split at ht <;> try contradiction
+    rename_i hc
+    simp only [hT, ite_eq_left hc]
+    exact (datatype_agrees M _ op).eval hW hts ht
+  sort {ts ts' t} hs ht := by
+    simp only [ofTupleTerm] at ht ⊢
+    split at ht <;> try contradiction
+    split at ht <;> try contradiction
+    rename_i hc
+    simp only [ite_eq_left hc]
+    exact (datatype_agrees M _ op).sort hs ht
 
 end Noesis.LogosTheories

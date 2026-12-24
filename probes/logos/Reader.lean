@@ -28,7 +28,7 @@ set_option linter.unusedSectionVars false
 
 open Smtm SmtEval
 open SmtLib (symbolName numeralValue literalValue Env Entry Reading)
-open SmtLib.Syntax (Expr Command SortedVar Constructor Datatype)
+open SmtLib.Syntax (Expr Command SortedVar Constructor Datatype Instance)
 
 /-! ## The reader -/
 
@@ -74,15 +74,23 @@ def sizeOf (rs : List Read) : Nat := rs.foldl (· + ·.size) 1
 def sample (T : SmtType) : SmtTerm := .UConst [] T
 
 /-- Apply an operator. Its sort depends only on the sorts of the arguments, so it is worked
-out from samples, which are small. -/
-def build (g : Builder) (args : List Read) : Option Read := do
+out from samples, which are small. Its term repeats the arguments up to `copies` times. -/
+def build (g : Builder) (args : List Read) (copies : Nat := 1) : Option Read := do
   let Ts := args.map (·.sort)
   let t ← g Ts (args.map (·.term))
   let samples := Ts.map sample
   if sortsOf samples = Ts then
     let T := __smtx_typeof (← g Ts samples)
-    if T = .None then none else some ⟨t, T, freeOf args, sizeOf args⟩
+    if T = .None then none else some ⟨t, T, freeOf args, copies * sizeOf args⟩
   else none
+
+/-- How often Logos's term for an operator of a datatype repeats its arguments. -/
+def copies : SmtLib.DatatypeOp → List Read → Nat
+  | .updater i _, r :: _ =>
+    match r.sort with
+    | .Datatype x block => (fieldSorts x block i).length + 2
+    | _ => 1
+  | _, _ => 1
 
 /-- Terms that Logos applies as functions. -/
 def applicable : SmtTerm → Bool
@@ -127,7 +135,9 @@ def readApplication (scope : Scope) (f : String) (args : List Read) : Option Rea
   let x ← symbolName f
   match scope.items.lookup x with
   | some i => i.applyTo scope.binders args
-  | none => build (← builders.lookup x) args
+  | none =>
+    let copies := if x = "tuple" then (List.range args.length).foldl (fun n i => n * (i + 1)) 1 else 1
+    build (← builders.lookup x) args copies
 
 /-- The variable for a quantifier of `x`. It is `x`, unless an enclosing quantifier has the
 same variable and a name here is replaced by a term that uses it. -/
@@ -187,7 +197,9 @@ def read : Scope → Expr → Option Read
     let rs ← readAll scope args
     match (SmtLib.declaredIndexed f indices).bind (scope.items.lookup ·) with
     | some i => i.applyTo scope.binders rs
-    | none => build (← indexedTerm f indices) rs
+    | none =>
+      let copies := if f = "tuple.update" then copies (.updater 0 0) rs else 1
+      build (← indexedTerm f indices) rs copies
   | scope, .qualified f s args => do
     let rs ← readAll scope args
     match (SmtLib.declaredQualified f s).bind (scope.items.lookup ·) with
@@ -264,33 +276,47 @@ def readFunction (items : List (String × Item)) (params : List String) (Ts : Li
       some (.function params.length (applyDefined items params Ts T body))
     else none
 
-/-- An operator with `n` arguments of the datatype `T`. -/
-def operatorItem (T : SmtType) (n : Nat) (op : SmtLib.DatatypeOp) : Item :=
-  .function n fun _ args => build (datatypeTerm T op) args
+/-- The operator `op` of a datatype, with `n` arguments. `g` builds the datatype's terms. -/
+def operatorItem (g : SmtLib.DatatypeOp → Builder) (n : Nat) (op : SmtLib.DatatypeOp) : Item :=
+  .function n fun _ args => build (g op) args (copies op args)
 
-/-- Constructor `i`, which has `n` fields. With none, it is a name for its value. -/
-def constructorItem (T : SmtType) (n i : Nat) : Option Item :=
-  if n = 0 then (build (datatypeTerm T (.constructor i)) []).map .term
-  else some (operatorItem T n (.constructor i))
+/-- Constructor `i`, which has `n` fields. With none, it is a name for its value, if it is
+known which sort it is of. -/
+def constructorItem (g : SmtLib.DatatypeOp → Builder) (n i : Nat) : Item :=
+  match if n = 0 then build (g (.constructor i)) [] else none with
+  | some r => .term r
+  | none => operatorItem g n (.constructor i)
 
 /-- What `SmtLib.constructorEntries` brings into scope. -/
-def constructorItems (x : String) (T : SmtType) (c : Constructor) (i : Nat) :
-    Option (List (String × Item)) := do
+def constructorItems (g : SmtLib.DatatypeOp → Builder) (sorts : List (String × SmtType))
+    (c : Constructor) (i : Nat) : Option (List (String × Item)) := do
   let name ← symbolName c.name
   let selectors ← SmtLib.paramNames c.fields
-  let make ← constructorItem T c.fields.length i
-  some ((name, make) :: (SmtLib.ascribedName name x, make) ::
-    (SmtLib.testerName name, operatorItem T 1 (.tester i)) ::
+  let ascribed := sorts.map fun (x, T) =>
+    (SmtLib.ascribedName name x, constructorItem (datatypeTerm T) c.fields.length i)
+  let make := if c.inferred then constructorItem g c.fields.length i
+    else .function c.fields.length fun _ _ => none
+  some ((name, make) :: ascribed ++
+    (SmtLib.testerName name, operatorItem g 1 (.tester i)) ::
     selectors.zipIdx.flatMap fun (s, j) =>
-      [(s, operatorItem T 1 (.selector i j)),
-        (SmtLib.updaterName s, operatorItem T 2 (.updater i j))])
+      [(s, operatorItem g 1 (.selector i j)),
+        (SmtLib.updaterName s, operatorItem g 2 (.updater i j))])
 
 def datatypeItems (block : List Datatype) : Option (List (String × Item)) := do
   let sorts ← SmtLib.Syntax.blockSorts block
   let items ← block.mapM fun d => do
     let x ← symbolName d.name
     let T ← sort (.datatype x sorts)
-    let items ← d.constructors.zipIdx.mapM fun (c, i) => constructorItems x T c i
+    let items ← d.constructors.zipIdx.mapM fun (c, i) =>
+      constructorItems (datatypeTerm T) [(x, T)] c i
+    some items.flatten
+  some items.flatten
+
+def instanceItems (block : List (Datatype × List Instance)) : Option (List (String × Item)) := do
+  let items ← block.mapM fun (d, is) => do
+    let Ts ← (is.map (·.sort)).mapM sort
+    let items ← d.constructors.zipIdx.mapM fun (c, i) =>
+      constructorItems (instanceTerm Ts) ((is.map (·.name)).zip Ts) c i
     some items.flatten
   some items.flatten
 
@@ -322,6 +348,11 @@ def readCommands (number : Nat → String → Nat) :
     let names := new.map (·.1)
     if names.any (fun x => (items.lookup x).isSome) ∨ ¬ names.Nodup then none else
     readCommands number n (new.foldl (fun items i => i :: items) items) rest
+  | n, items, .declareInstances block :: rest => do
+    let new ← instanceItems block
+    let names := new.map (·.1)
+    if names.any (fun x => (items.lookup x).isSome) ∨ ¬ names.Nodup then none else
+    readCommands number n (new.foldl (fun items i => i :: items) items) rest
   | n, items, .assertion F :: rest => do
     let r ← read { items } F
     if r.sort ≠ .Bool then none else
@@ -337,11 +368,13 @@ def Distinct (cs : List Constant) : Prop :=
 
 instance (cs : List Constant) : Decidable (Distinct cs) := by unfold Distinct; infer_instance
 
-/-- Read the first query of a file. -/
-def readProblem (number : Nat → String → Nat) (text : String) : Option Problem := do
+/-- Read the first query of a file, given the instances of its datatypes with parameters and of
+its declared sorts that take sorts. -/
+def readProblem (number : Nat → String → Nat) (text : String) (instances : List Instance := []) :
+    Option Problem := do
   let xs ← Lexer.readText .proof text
   let cs ← SmtLib.Syntax.problem xs
-  let p ← readCommands number 0 [] (← SmtLib.Syntax.expandSorts cs)
+  let p ← readCommands number 0 [] (← SmtLib.Syntax.expandSorts cs instances)
   if Distinct p.constants then some p else none
 
 /-- How large a problem may be, with every `let` written out, for a checker to compare its
@@ -445,7 +478,7 @@ theorem Read.Ok.isTyped {r : Read} (h : r.Ok M I D) : typed r.term := by
 /-! ## Operators and functions -/
 
 theorem build_ok {f : Meaning} {g : Builder} (hfg : Builds M f g) {args : List Read} {r : Read}
-    (hargs : ∀ a ∈ args, a.Ok M I D) (h : build g args = some r) :
+    {copies : Nat} (hargs : ∀ a ∈ args, a.Ok M I D) (h : build g args copies = some r) :
     r.Ok M I D ∧ ∀ {W}, World M I D W →
       f.inModel M (valuesOf W args) = some (__smtx_model_eval W r.term) := by
   simp only [build, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -810,14 +843,20 @@ theorem readQuantifier_ok {universal : Bool} {body : Scope → Option Read}
           exact ⟨fun h => by injection h with h; injection h, fun h => h ▸ rfl⟩
         rw [hb]
         cases b <;> cases universal <;> simp
+      -- The body has a value, whatever the value of the variable.
+      have hvalue : ¬(smt M).requires (∀ v, (smt M).inSort T v →
+          (SmtLib.quantify (smt M) universal value (ρ.bind x' (.val v)) rest).isSome) = false := by
+        refine fun h => @of_decide_eq_false _ (Classical.propDecidable _) h fun v hv => ?_
+        obtain ⟨_, _, b, hq, _⟩ := step hv
+        exact hq ▸ rfl
       simp only [inner]
       cases universal with
       | false =>
-        refine ⟨_, rfl, bool_iff.mpr ?_⟩
+        refine ⟨_, (ite_eq_right hvalue).trans rfl, bool_iff.mpr ?_⟩
         simp
         exact Iff.rfl
       | true =>
-        refine ⟨_, rfl, bool_iff.mpr ?_⟩
+        refine ⟨_, (ite_eq_right hvalue).trans rfl, bool_iff.mpr ?_⟩
         simp
         exact Iff.rfl
 
@@ -1167,40 +1206,81 @@ private theorem mapM_brings {α : Type} {f : α → Option (List (String × Item
     obtain ⟨ess, hes, hbs⟩ := mapM_brings h as his
     exact ⟨es :: ess, by simp [List.mapM_cons, he, hes], hb.append hbs⟩
 
-private theorem operator_ok {T : SmtType} {op : SmtLib.DatatypeOp} {n : Nat} {W : SmtModel} :
-    ItemOk M I D W (operatorItem T n op) (.fn n ((smt M).datatypeOp T op)) :=
-  .function fun _ hargs h => build_ok (datatype_agrees M T op) hargs h
+/-- What a datatype's operators mean, and how their terms are built. -/
+private abbrev OpsOk (M : SmtModel) (op : SmtLib.DatatypeOp → List (smt M).Val → Option (smt M).Val)
+    (g : SmtLib.DatatypeOp → Builder) : Prop :=
+  ∀ o, ∃ f : Meaning, op o = f.inModel M ∧ Builds M f (g o)
 
-private theorem selectors_bring {T : SmtType} {i : Nat} : ∀ ss : List (String × Nat),
-    Brings M I D (ss.flatMap fun (s, j) => [(s, operatorItem T 1 (.selector i j)),
-        (SmtLib.updaterName s, operatorItem T 2 (.updater i j))])
-      (ss.flatMap fun (s, j) => [(s, .fn 1 ((smt M).datatypeOp T (.selector i j))),
-        (SmtLib.updaterName s, .fn 2 ((smt M).datatypeOp T (.updater i j)))])
+private theorem datatype_ops (T : SmtType) : OpsOk M ((smt M).datatypeOp T) (datatypeTerm T) :=
+  fun o => ⟨_, rfl, datatype_agrees M T o⟩
+
+private theorem instance_ops (Ts : List SmtType) :
+    OpsOk M ((smt M).instanceOp Ts) (instanceTerm Ts) :=
+  fun o => ⟨_, rfl, instance_agrees M Ts o⟩
+
+variable {op : SmtLib.DatatypeOp → List (smt M).Val → Option (smt M).Val}
+  {g : SmtLib.DatatypeOp → Builder}
+
+private theorem operator_ok (h : OpsOk M op g) {o : SmtLib.DatatypeOp} {n : Nat} {W : SmtModel} :
+    ItemOk M I D W (operatorItem g n o) (.fn n (op o)) := by
+  obtain ⟨f, hf, hfg⟩ := h o
+  rw [hf]
+  exact .function fun _ hargs h => build_ok hfg hargs h
+
+private theorem make_ok (h : OpsOk M op g) {n i : Nat} {W : SmtModel} (hW : World M I D W) :
+    ItemOk M I D W (constructorItem g n i) (.fn n (op (.constructor i))) := by
+  unfold constructorItem
+  split
+  · rename_i r hr
+    split at hr <;> try contradiction
+    rename_i hn
+    obtain ⟨f, hf, hfg⟩ := h (.constructor i)
+    obtain ⟨hok, hv⟩ := build_ok hfg (by simp) hr
+    rw [hn, hf]
+    exact .term hok (hv hW)
+  · exact operator_ok h
+
+private theorem selectors_bring (h : OpsOk M op g) {i : Nat} : ∀ ss : List (String × Nat),
+    Brings M I D (ss.flatMap fun (s, j) => [(s, operatorItem g 1 (.selector i j)),
+        (SmtLib.updaterName s, operatorItem g 2 (.updater i j))])
+      (ss.flatMap fun (s, j) => [(s, .fn 1 (op (.selector i j))),
+        (SmtLib.updaterName s, .fn 2 (op (.updater i j)))])
   | [] => .nil
-  | _ :: ss => .cons ⟨rfl, fun _ => operator_ok⟩
-      (.cons ⟨rfl, fun _ => operator_ok⟩ (selectors_bring ss))
+  | _ :: ss => .cons ⟨rfl, fun _ => operator_ok h⟩
+      (.cons ⟨rfl, fun _ => operator_ok h⟩ (selectors_bring h ss))
 
-private theorem constructor_brings {x : String} {T : SmtType} {c : Constructor} {i : Nat}
-    {is : List (String × Item)} (h : constructorItems x T c i = some is) :
-    ∃ es, SmtLib.constructorEntries (smt M) x T c i = some es ∧ Brings M I D is es := by
+private theorem ascribed_bring {name : String} {n i : Nat} : ∀ sorts : List (String × SmtType),
+    Brings M I D (sorts.map fun (x, T) =>
+        (SmtLib.ascribedName name x, constructorItem (datatypeTerm T) n i))
+      (sorts.map fun (x, T) =>
+        (SmtLib.ascribedName name x, .fn n ((smt M).datatypeOp T (.constructor i))))
+  | [] => .nil
+  | (_, T) :: sorts => .cons ⟨rfl, make_ok (datatype_ops T)⟩ (ascribed_bring sorts)
+
+private theorem constructor_brings (hop : OpsOk M op g) {sorts : List (String × SmtType)}
+    {c : Constructor} {i : Nat} {is : List (String × Item)}
+    (h : constructorItems g sorts c i = some is) :
+    ∃ es, SmtLib.constructorEntries (smt M) op sorts c i = some es ∧ Brings M I D is es := by
   simp only [constructorItems, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨name, hname, selectors, hsel, make, hmake, h⟩ := h
+  obtain ⟨name, hname, selectors, hsel, h⟩ := h
   obtain rfl := Option.some.inj h
-  have hmake : ∀ {W}, World M I D W → ItemOk M I D W make
-      (.fn c.fields.length ((smt M).datatypeOp T (.constructor i))) := by
-    intro W hW
-    unfold constructorItem at hmake
-    split at hmake
-    · rename_i hn
-      obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hmake
-      obtain ⟨hok, hv⟩ := build_ok (datatype_agrees M T (.constructor i)) (by simp) hr
-      rw [hn]
-      exact .term hok (hv hW)
-    · obtain rfl := Option.some.inj hmake
-      exact operator_ok
   simp only [SmtLib.constructorEntries, hname, hsel, Option.bind_eq_bind, Option.bind_some]
-  exact ⟨_, rfl, .cons ⟨rfl, hmake⟩ (.cons ⟨rfl, hmake⟩ (.cons ⟨rfl, fun _ => operator_ok⟩
-    (selectors_bring (i := i) selectors.zipIdx)))⟩
+  have make {W : SmtModel} (hW : World M I D W) :
+      ItemOk M I D W (if c.inferred then constructorItem g c.fields.length i
+        else .function c.fields.length fun _ _ => none)
+        (.fn c.fields.length (if c.inferred then op (.constructor i) else fun _ => none)) := by
+    split
+    · exact make_ok hop hW
+    · exact .function fun _ _ h => nomatch h
+  exact ⟨_, rfl, (Brings.append (.cons ⟨rfl, make⟩ (ascribed_bring sorts))
+    (.cons ⟨rfl, fun _ => operator_ok hop⟩ (selectors_bring hop selectors.zipIdx)))⟩
+
+private theorem constructors_bring (hop : OpsOk M op g) {sorts : List (String × SmtType)}
+    (cs : List (Constructor × Nat)) {iss : List (List (String × Item))}
+    (h : cs.mapM (fun (c, i) => constructorItems g sorts c i) = some iss) :
+    ∃ ess, cs.mapM (fun (c, i) => SmtLib.constructorEntries (smt M) op sorts c i) = some ess ∧
+      Brings M I D iss.flatten ess.flatten :=
+  mapM_brings (fun _ _ h => constructor_brings hop h) cs h
 
 private theorem datatype_brings {block : List Datatype} {is : List (String × Item)}
     (h : datatypeItems block = some is) :
@@ -1213,21 +1293,44 @@ private theorem datatype_brings {block : List Datatype} {is : List (String × It
       let x ← symbolName d.name
       let ty ← (smt M).sort (.datatype x sorts)
       let entries ← d.constructors.zipIdx.mapM fun (c, i) =>
-        SmtLib.constructorEntries (smt M) x ty c i
+        SmtLib.constructorEntries (smt M) ((smt M).datatypeOp ty) [(x, ty)] c i
       some entries.flatten) (by
     intro d is h
     simp only [Option.bind_eq_some_iff] at h
     obtain ⟨x, hx, T, hT, iss, his, h⟩ := h
     obtain rfl := Option.some.inj h
-    obtain ⟨ess, hes, hb⟩ := mapM_brings (M := M) (I := I) (D := D)
-      (g := fun (c, i) => SmtLib.constructorEntries (smt M) x T c i)
-      (fun _ _ h => constructor_brings h) _ his
+    obtain ⟨ess, hes, hb⟩ := constructors_bring (M := M) (I := I) (D := D) (datatype_ops T) _ his
     refine ⟨ess.flatten, ?_, hb⟩
     simp only [hx, show (smt M).sort (.datatype x sorts) = some T from hT, Option.bind_eq_bind,
       Option.bind_some]
     exact (congrArg (·.bind fun es => some (List.flatten es)) hes).trans rfl) _ his
   refine ⟨ess.flatten, ?_, hb⟩
   simp only [SmtLib.datatypeEntries, hsorts, Option.bind_eq_bind, Option.bind_some]
+  exact (congrArg (·.bind fun es => some (List.flatten es)) hes).trans rfl
+
+private theorem instance_brings {block : List (Datatype × List Instance)}
+    {is : List (String × Item)} (h : instanceItems block = some is) :
+    ∃ es, SmtLib.instanceEntries (smt M) block = some es ∧ Brings M I D is es := by
+  simp only [instanceItems, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨iss, his, h⟩ := h
+  obtain rfl := Option.some.inj h
+  obtain ⟨ess, hes, hb⟩ := mapM_brings (M := M) (I := I) (D := D)
+    (g := fun (d, is) => do
+      let tys ← SmtLib.sorts (smt M) (is.map (·.sort))
+      let entries ← d.constructors.zipIdx.mapM fun (c, i) =>
+        SmtLib.constructorEntries (smt M) ((smt M).instanceOp tys) ((is.map (·.name)).zip tys) c i
+      some entries.flatten) (by
+    rintro ⟨d, is⟩ items h
+    simp only [Option.bind_eq_some_iff] at h
+    obtain ⟨Ts, hTs, iss, his, h⟩ := h
+    obtain rfl := Option.some.inj h
+    obtain ⟨ess, hes, hb⟩ := constructors_bring (M := M) (I := I) (D := D) (instance_ops Ts) _ his
+    refine ⟨ess.flatten, ?_, hb⟩
+    rw [← sorts_mapM (M := M)] at hTs
+    simp only [hTs, Option.bind_eq_bind]
+    exact (congrArg (·.bind fun es => some (List.flatten es)) hes).trans rfl) _ his
+  refine ⟨ess.flatten, ?_, hb⟩
+  simp only [SmtLib.instanceEntries, Option.bind_eq_bind]
   exact (congrArg (·.bind fun es => some (List.flatten es)) hes).trans rfl
 
 private theorem Brings.names {is : List (String × Item)} {es : List (String × Entry (smt M))}
@@ -1401,6 +1504,20 @@ theorem readCommands_ok {number : Nat → String → Nat} (cs : List Command) :
       simp only [SmtLib.meaning, hes, Option.bind_eq_bind, Option.bind_some]
       rw [ite_eq_right hfree]
       exact hr
+    | declareInstances block =>
+      simp only [readCommands, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨new, hnew, h⟩ := h
+      split at h <;> try contradiction
+      rename_i hfree
+      obtain ⟨es, hes, hb⟩ := instance_brings (M := M) (I := I) (D := D) hnew
+      obtain ⟨r, hr, hcs⟩ := ih (P := P) h (hb.same hnames)
+        fun hP W hW => hb.related hW (hρ hP hW)
+      refine ⟨r, ?_, hcs.sorted, hcs.ids, fun c hc => bindEntries_none (hcs.fresh c hc),
+        hcs.names, hcs.assertions⟩
+      simp only [hnames _, hb.names] at hfree
+      simp only [SmtLib.meaning, hes, Option.bind_eq_bind, Option.bind_some]
+      rw [ite_eq_right hfree]
+      exact hr
     | assertion F =>
       simp only [readCommands, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨t, ht, h⟩ := h
@@ -1484,11 +1601,11 @@ theorem withConstants_world (hM : model_wf M) (hD : Distinct D)
       simp at this
 
 /-- What `readProblem` returns, given a model and values for the constants. -/
-theorem readProblem_ok {number : Nat → String → Nat} {text : String} {p : Problem}
-    (h : readProblem number text = some p) :
+theorem readProblem_ok {number : Nat → String → Nat} {text : String} {instances : List Instance}
+    {p : Problem} (h : readProblem number text instances = some p) :
     Distinct p.constants ∧ ∃ xs, Lexer.Reads .proof text.toList xs ∧
       ∀ (M : SmtModel) (I : String → SmtValue),
-        ∃ r, SmtLib.problemMeaning (smt M) I .empty xs = some r ∧
+        ∃ r, SmtLib.problemMeaning (smt M) I .empty xs instances = some r ∧
           CommandsOk M I p.constants .empty True p r := by
   simp only [readProblem, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨xs, hxs, cs, hcs, cs', hcs', p', hp, h⟩ := h
@@ -1514,8 +1631,8 @@ private theorem names_eq : ∀ {cs : List Constant}, cs.Pairwise (·.name ≠ ·
     · exact ih hc' hd' hn
 
 /-- If a model makes every assertion true, the text is satisfiable. -/
-theorem satisfiableText {number : Nat → String → Nat} {text : String} {p : Problem}
-    (h : readProblem number text = some p) (hM : model_wf M)
+theorem satisfiableText {number : Nat → String → Nat} {text : String} {instances : List Instance}
+    {p : Problem} (h : readProblem number text instances = some p) (hM : model_wf M)
     (ht : ∀ t ∈ p.assertions, __smtx_model_eval M t = .Boolean true) : SatisfiableText text := by
   obtain ⟨hd, xs, hxs, hp⟩ := readProblem_ok h
   -- Each symbol has the value that the model gives its constant.
@@ -1534,7 +1651,7 @@ theorem satisfiableText {number : Nat → String → Nat} {text : String} {p : P
     · rename_i h
       simpa using List.find?_eq_none.mp h c hc
   have hW : World M I p.constants M := ⟨⟨hM, rfl, rfl, fun _ _ _ => rfl⟩, hI⟩
-  refine ⟨xs, hxs, M, hM, I, r, hr, hok.sorted.mpr fun c hc => ?_, fun v hv => ?_⟩
+  refine ⟨xs, instances, hxs, M, hM, I, r, hr, hok.sorted.mpr fun c hc => ?_, fun v hv => ?_⟩
   · rw [← hI c hc]
     exact ⟨hM.1 _ _ _ (hok.ids c hc).2, hM.2.1 _ _ _ (hok.ids c hc).2⟩
   · rw [hok.assertions trivial (List.Subset.refl _) hW] at hv
@@ -1543,12 +1660,12 @@ theorem satisfiableText {number : Nat → String → Nat} {text : String} {p : P
     exact congrArg some (bool_iff.mpr (by simp)).symm
 
 /-- If no model makes every assertion true, the text is unsatisfiable. -/
-theorem unsatisfiableText {number : Nat → String → Nat} {text : String} {p : Problem}
-    (h : readProblem number text = some p)
+theorem unsatisfiableText {number : Nat → String → Nat} {text : String} {instances : List Instance}
+    {p : Problem} (h : readProblem number text instances = some p)
     (hf : ∀ W, model_wf W → ¬∀ t ∈ p.assertions, __smtx_model_eval W t = .Boolean true) :
     UnsatisfiableText text := by
   obtain ⟨hd, xs, hxs, hp⟩ := readProblem_ok h
-  refine ⟨xs, hxs, fun M hM => ⟨fun I => ?_, ?_⟩⟩
+  refine ⟨xs, instances, hxs, fun M hM => ⟨fun I => ?_, ?_⟩⟩
   · obtain ⟨r, hr, hok⟩ := hp M I
     refine ⟨r, hr, fun hs v hv => ?_⟩
     have hW := withConstants_world hM hd hok.ids (hok.sorted.mp hs)

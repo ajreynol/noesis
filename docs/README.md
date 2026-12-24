@@ -67,6 +67,7 @@ tooling for the `noesis` command.
 | [`../probes/logos/LogosBridge.lean`](../probes/logos/LogosBridge.lean) | shared Logos model, declaration keys, assertion comparison and transfer of models and refutations |
 | [`../probes/logos/Theories.lean`](../probes/logos/Theories.lean) | the SMT-LIB structure of a Logos model: which Logos operator each SMT-LIB name is. The results on more theories trust it |
 | [`../probes/logos/Reader.lean`](../probes/logos/Reader.lean) | reads a problem text as Logos terms, with proofs that they have the text's meaning. [`ReaderTerms.lean`](../probes/logos/ReaderTerms.lean) builds the terms of the operators, and [`ReaderOperators.lean`](../probes/logos/ReaderOperators.lean) proves each one |
+| [`../probes/logos/Instances.lean`](../probes/logos/Instances.lean) | finds what sorts such as `(List Int)` stand for in a checker's terms. The reader checks the result, so nothing trusts this search |
 | [`../probes/telos/TelosTheories.lean`](../probes/telos/TelosTheories.lean) | the solver for more theories, with its [CLI](../probes/telos/SolveTheories.lean) and [tests](../probes/telos/TheoryTests.lean) |
 | [`../probes/kairos/KairosTheories.lean`](../probes/kairos/KairosTheories.lean) | the reference checker for more theories, with its [CLI](../probes/kairos/CheckTheories.lean) and [tests](../probes/kairos/TheoryTests.lean) |
 | [`../probes/telos/TelosSolver.lean`](../probes/telos/TelosSolver.lean) | integrated solver and proofs that both definite answers hold for the SMT-LIB text |

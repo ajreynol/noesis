@@ -445,7 +445,7 @@ The optional Kairos and Telos integrations use their respective verification bui
 | --- | --- | --- |
 | characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs. [`Proof/Lexer.lean`](../Noesis/Proof/Lexer.lean): a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
 | concrete grammars | all three [syntax readers](../Noesis/Proof/SyntaxReader.lean) have agreement theorems and [kernel-checked examples](../Noesis/Proof/SyntaxExamples.lean) | full language coverage and external conformance proofs |
-| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `SatisfiableText` and `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. The definition has no datatypes with parameters and no declared sorts that take arguments |
+| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `SatisfiableText` and `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. The definition has no `match`, recursive definitions or `define-const` |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
 | CPC | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
 | Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text, and [the same for more theories](../probes/telos/TelosTheories.lean) | validation of printed models |
@@ -834,7 +834,7 @@ outside the shared solver fragment.
 
 The results above define Booleans and integers in Noesis itself. A second set
 covers reals, uninterpreted sorts and functions, arrays, bit-vectors, strings
-and regular expressions, sequences, sets, datatypes and quantifiers. Lean
+and regular expressions, sequences, sets, tuples, datatypes and quantifiers. Lean
 checks these three theorems, in the namespaces `Noesis.TelosTheories` and
 `Noesis.KairosTheories`.
 
@@ -864,6 +864,17 @@ wrongly, and Telos and Kairos follow it, these theorems do not reveal it. The
 Boolean and integer theorems have no such dependency.
 [The review guide](frontend.md#10-what-has-to-be-trusted) gives the counts.
 
+**Datatypes with parameters.** Logos has no sort `List` that takes a sort. Checkers
+replace `(List Int)` by a numbered datatype of its own, and declared sorts that take
+arguments by numbered sorts. The definition takes a list of such instances and checks
+it against the file's declarations. Each statement says that *some* list fits, so
+the numbering a checker chooses needs no trust.
+[A search](../probes/logos/Instances.lean) finds the list from the file and the
+checker's terms. If it finds a wrong list, or leaves an instance out, the check
+fails. Two rules make this safe. A quantifier has no value if its body has none, so
+a missing instance cannot turn a formula false. A constructor such as `nil` has no
+value without `as`, because the list alone would then decide which `nil` is meant.
+
 **How a problem is checked.** [One reader](../probes/logos/Reader.lean) turns the
 text into a Logos SMT term for each assertion. Lean proves that each term has the
 value of its assertion in every model. A checker's own terms must then be equal
@@ -877,46 +888,51 @@ that is never used. It accepts two things that SMT-LIB does not but cvc5 does.
 An integer is read as a real where a real is needed, and `and`, `or`, `+` and `*`
 may have one argument.
 
-**Coverage.** On 2026-12-23 the readings were compared on cvc5's `regress0` and
+**Coverage.** On 2026-12-24 the readings were compared on cvc5's `regress0` and
 `regress1` at `94cdee7037`: the 3,163 problems with one query, no `push`, `pop` or
 `reset`, and an expected answer of `sat` or `unsat`, up to 300 kB each.
 
 | result | files |
 | --- | ---: |
-| Noesis and Telos read the same terms | 2,244 |
+| Noesis and Telos read the same terms | 2,294 |
 | neither reads the file | 821 |
-| only Noesis refuses the file | 92 |
+| only Noesis refuses the file | 40 |
 | only Telos refuses the file | 2 |
-| the terms differ, so Noesis refuses | 1 |
-| the comparison did not finish | 3 |
+| the terms differ, so Noesis refuses | 2 |
+| too large once every `let` is written out, so Noesis refuses | 3 |
+| Telos crashes | 1 |
 
 This measures reading. It does not say that Telos decides those problems. The
 files that neither reads mostly use what safe mode excludes, such as
 floating-point numbers, finite fields, relations, separation logic and
-transcendental functions. Of the three that did not finish, two are too large
-once every `let` is written out, and Telos does not return on
-`regress1/datatypes/non-simple-rec-param.smt2`.
+transcendental functions. In one of the two that differ,
+`regress1/quantifiers/inst-max-level-segf.smt2`, the file declares its own sort
+`Set` and Telos reads cvc5's built-in one. Telos overflows its stack on
+`regress1/datatypes/non-simple-rec-param.smt2`, where a datatype with a parameter
+contains itself at ever larger sorts.
 
 For Kairos, cvc5 `a307c0f79e` in safe mode gave proofs, within three seconds each,
-of 842 problems whose terms Noesis and Telos agree on. **Kairos and Noesis
-verified 662 of them against the original text.**
+of 862 problems whose terms Noesis and Telos agree on. **Kairos and Noesis
+verified 671 of them against the original text.**
 
 | result | proofs |
 | --- | ---: |
-| verified | 662 |
-| the proof uses `trust`, `beta-reduce` or `dt-inst`, which Kairos does not have | 118 |
-| Noesis and Kairos read the problem differently | 34 |
+| verified | 671 |
+| the proof uses `trust`, `beta-reduce` or `dt-inst`, which Kairos does not have | 128 |
+| Noesis and Kairos read the problem differently | 35 |
 | Kairos rejects the proof or cannot read it | 27 |
 | the check did not finish, on a proof of 12.7 MB | 1 |
 
-In 21 of the 34 differences, Logos's parser leaves an integer in a real position,
-which has no meaning in Logos. In the other 13 it adds an assertion for each
+In 21 of the 35 differences, Logos's parser leaves an integer in a real position,
+which has no meaning in Logos. In the other 14 it adds an assertion for each
 `define-fun` with parameters. In 13 of the 27 rejections, the proof assumes a term
 that the problem writes differently, such as `p` for `(and p)`.
 
-**Not covered.** Datatypes with parameters, tuples, `lambda`, constant arrays,
-declared sorts that take arguments, `define-const`, `match` and names given
-with `:named`. SMT-LIB forbids two datatypes from sharing a constructor name, and
+**Not covered.** `lambda`, constant arrays, `define-const`, `match` and names given
+with `:named`. A `define-sort` with parameters cannot pass them on to a datatype with
+parameters or to a declared sort, as `(define-sort Swap (X Y) (Pair Y X))` does. Tuples
+have at most nine components, because Logos's terms for longer ones are too large.
+SMT-LIB forbids two datatypes from sharing a constructor name, and
 the reader refuses it, though cvc5 accepts it. A checker's terms are
 compared without sharing, so a problem of more than 5,000,000 terms with every
 `let` written out is refused.
@@ -930,9 +946,9 @@ probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
 probes/kairos/run.sh "$kairos" theories test
 ```
 
-The [Telos tests](../probes/telos/TheoryTests.lean) cover 22 `unsat` answers,
-five `sat` answers, 15 refusals, six deliberate mismatches and the size limit. The
-[Kairos tests](../probes/kairos/TheoryTests.lean) cover nine cvc5 proofs, five
+The [Telos tests](../probes/telos/TheoryTests.lean) cover 35 `unsat` answers,
+seven `sat` answers, 21 refusals, ten deliberate mismatches and the size limit. The
+[Kairos tests](../probes/kairos/TheoryTests.lean) cover 16 cvc5 proofs, seven
 deliberate mismatches and two refusals. Both fail if a theorem depends on an
 axiom other than `propext`, `Classical.choice` and `Quot.sound`.
 
@@ -988,10 +1004,9 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
 
 ## What comes next
 
-1. **Finish safe mode's theories.** Add datatypes with parameters, tuples and
-   declared sorts that take arguments to the definition and the
-   [Logos reader](#theories-through-logos). Checkers name the instances of a
-   datatype with parameters differently, so the reader needs that as a setting.
+1. **Finish safe mode's theories.** Add `define-const`, `:named`, constant arrays,
+   `match` and `lambda` to the definition and the
+   [Logos reader](#theories-through-logos).
 2. **Accept Kairos's reading of `define-fun`.** It adds an assertion that
    defines each function. Prove that such an assertion excludes no model of
    the problem.

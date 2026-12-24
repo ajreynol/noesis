@@ -83,7 +83,7 @@ This verifies that `unsat.smt2` is unsatisfiable. Replacing it with
 ### More theories
 
 Both tools also work on problems with reals, functions, arrays, bit-vectors,
-strings, sequences, sets, datatypes and quantifiers. These results take the
+strings, sequences, sets, tuples, datatypes and quantifiers. These results take the
 meaning of the operators from Logos. The specification explains
 [what they prove and what they trust](docs/spec.md#theories-through-logos).
 

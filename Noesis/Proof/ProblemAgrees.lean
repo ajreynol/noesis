@@ -626,6 +626,7 @@ theorem quantify_agrees {L : Link N sig} {I : String → Option N.Val} (u : Bool
         Model.quantify N u B' (σ.bind name ty v) vs' := fun v =>
       quantify_agrees u B B' rest hr' (hr.bindVar name ty v) hB
     simp only [SmtLib.quantify, Model.quantify, hy, Link.smt, SmtLib.Structure.ofSignature, hs,
+      Bool.true_eq_false, ↓reduceIte,
       Option.bind_eq_bind, Option.bind_some, ih]
 
 theorem sigHead_some {x c : String} {attr : Option Attr} (h : sigHead sig x = some (c, attr)) :
@@ -1116,7 +1117,8 @@ theorem readProblemIn_agrees (L : Link N sig) (J : String → N.Val) {I : String
   | cons cmd rest ih =>
     intro Δ ρ p h hr hJ
     cases cmd with
-    | exit | defineFun | declareSort | defineSort | declareDatatypes => simp [readProblemIn] at h
+    | exit | defineFun | declareSort | defineSort | declareDatatypes | declareInstances =>
+      simp [readProblemIn] at h
     | setLogic | setInfo | setOption => exact ih h hr hJ
     | checkSat =>
       simp only [readProblemIn] at h
@@ -1208,7 +1210,8 @@ theorem readProblemIn_fresh : ∀ (cmds : List Command) {Δ : Locals} {p : Query
   | cons cmd rest ih =>
     intro Δ p h
     cases cmd with
-    | exit | defineFun | declareSort | defineSort | declareDatatypes => simp [readProblemIn] at h
+    | exit | defineFun | declareSort | defineSort | declareDatatypes | declareInstances =>
+      simp [readProblemIn] at h
     | checkSat => simp [readProblemIn] at h; subst h; simp
     | setLogic | setInfo | setOption => exact ih h
     | declareConst | declareFun =>

@@ -1,5 +1,5 @@
 import KairosBridge
-import Reader
+import Instances
 import Kairos.Parser
 
 /-!
@@ -20,8 +20,8 @@ instance : Style := ⟨false, false⟩
 /-- Logos's parser numbers the symbols from 1, in the order they are declared. -/
 def number (n : Nat) (_ : String) : Nat := n + 1
 
-theorem correct_of_equal {text : String} {p : Problem} (q : Kairos.Input)
-    (hp : readProblem number text = some p)
+theorem correct_of_equal {text : String} {instances : List SmtLib.Syntax.Instance} {p : Problem}
+    (q : Kairos.Input) (hp : readProblem number text instances = some p)
     (he : q.toLogos.assertions.map __eo_to_smt = p.assertions)
     (hr : q.assertions.isSome = true) (hin : q.inReference = true)
     (hk : q.verdict = some true) (ht : q.translation = true) : UnsatisfiableText text := by
@@ -35,12 +35,11 @@ theorem correct_of_equal {text : String} {p : Problem} (q : Kairos.Input)
   contradiction
 
 /-- The parser is not trusted: the assertions it gives Kairos must be the terms that Noesis
-reads. -/
+reads. The instances come from those assertions, and are not trusted either. -/
 def certify (problem : String) (q : Kairos.Input) :
     Except String (PLift (UnsatisfiableText problem)) :=
-  match hp : readProblem number problem with
-  | none => throw "Noesis cannot read this problem"
-  | some p =>
+  let compare {instances p} (hp : readProblem number problem instances = some p) :
+      Except String (PLift (UnsatisfiableText problem)) :=
     if p.size > maxSize then throw "this problem is too large to compare without sharing" else
     if he : q.toLogos.assertions.map __eo_to_smt = p.assertions then
       if hr : q.assertions.isSome then
@@ -52,6 +51,13 @@ def certify (problem : String) (q : Kairos.Input) :
         else throw "a proof assumption is absent from the reference"
       else throw "Kairos input has no reference"
     else throw "Noesis and Kairos read this problem differently"
+  match hp : readProblem number problem with
+  | some _ => compare hp
+  | none =>
+    match hp : readProblem number problem
+        (Search.findInstances problem q.toLogos.assertions) with
+    | some _ => compare hp
+    | none => throw "Noesis cannot read this problem"
 
 private def verify (problem proof : String) :
     Except String (PLift (UnsatisfiableText problem)) := do

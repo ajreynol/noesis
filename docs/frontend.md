@@ -126,7 +126,7 @@ declarations included, as [`probes/trust/Measure.lean`](../probes/trust/Measure.
 measures them (§10). The footprints overlap: each counts everything it depends
 on.
 
-**Text and concrete grammars (491 lines).**
+**Text and concrete grammars (521 lines).**
 
 - `Lexer.Reads : Lexicon → List Char → List Sexp → Prop` relates characters to s-expressions.
 - `SmtLib.Syntax.problem`, `Eunoia.Syntax.signature` and `Eunoia.Syntax.proof`
@@ -161,7 +161,7 @@ on.
 - `Proof.RefutedText : Model → Scope → String → Prop`. The same, of standalone
   proof text.
 
-**(A) SMT-LIB problems (617 lines over any structure, 1,282 over a signature).**
+**(A) SMT-LIB problems (775 lines over any structure, 1,440 over a signature).**
 
 - `SmtLib.denote : (S : Structure) → Env S → Syntax.Expr → Option S.Val`. The value of
   a concrete expression in an environment.
@@ -400,6 +400,8 @@ structure Structure where
   qualified : String → Ty → Option (List Val → Option Val)         -- `(as seq.empty S)`
   cast : Ty → Val → Val                           -- a value where the sort is declared
   datatypeOp : Ty → DatatypeOp → List Val → Option Val             -- constructors and so on
+  instanceOp : List Ty → DatatypeOp → List Val → Option Val        -- given a datatype's instances
+  requires : Prop → Bool                          -- must a quantifier's body have a value?
   isFunction : List Ty → Ty → Val → Prop          -- the values of a function sort
 
 inductive Entry where
@@ -410,17 +412,18 @@ def Env := String → Option (Entry M)
 
 def denote : Env M → Syntax.Expr → Option M.Val
 def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (Reading M)
-def problemMeaning (I : String → M.Val) (ρ : Env M) (problem : List Sexp) :=
-  ((Syntax.problem problem).bind Syntax.expandSorts).bind (meaning M I ρ)
+def problemMeaning (I : String → M.Val) (ρ : Env M) (problem : List Sexp)
+    (instances : List Syntax.Instance := []) :=
+  ((Syntax.problem problem).bind (Syntax.expandSorts · instances)).bind (meaning M I ρ)
 
-def Satisfiable (problem : List Sexp) : Prop :=
-  ∃ I r, problemMeaning M I .empty problem = some r ∧ r.sorted ∧
+def Satisfiable (problem : List Sexp) (instances : List Syntax.Instance := []) : Prop :=
+  ∃ I r, problemMeaning M I .empty problem instances = some r ∧ r.sorted ∧
     ∀ v ∈ r.assertions, v = some M.true
 
-def Unsatisfiable (problem : List Sexp) : Prop :=
-  (∀ I, ∃ r, problemMeaning M I .empty problem = some r ∧
+def Unsatisfiable (problem : List Sexp) (instances : List Syntax.Instance := []) : Prop :=
+  (∀ I, ∃ r, problemMeaning M I .empty problem instances = some r ∧
     (r.sorted → ∀ v ∈ r.assertions, v.isSome)) ∧
-  ¬ Satisfiable M problem
+  ¬ Satisfiable M problem instances
 
 def SatisfiableText (text : String) : Prop :=
   ∃ xs, Lexer.Reads .proof text.toList xs ∧ Satisfiable M xs
@@ -456,6 +459,15 @@ that `define-sort` names, and gives each one that `declare-sort` or
 block, so the structure decides what its values are. The declaration brings the
 constructors, selectors, testers `(_ is c)` and updaters `(_ update s)` into scope,
 as `datatypeOp` gives them. A constructor name can be used only once.
+
+**Sorts that take sorts need their instances listed.** `(List Int)` becomes a datatype of
+its own, with a number. `expandSorts` checks a list of such `Instance`s against
+the declarations: each one's fields are those declared, with its arguments for the
+parameters. It does not find the list, because solvers number and order instances
+in their own ways. The results over Boolean and integer terms leave it empty. The
+[results for more theories](spec.md#theories-through-logos) say that some list fits.
+`instanceOp` uses the only instance that suits the sorts of the arguments. A
+constructor whose fields do not determine every parameter has no value without `as`.
 
 **The signature supplies the symbols and their sorts.** In the structure of a
 signature, a sort expression such as `Int` or `(Array Int Int)` denotes the sort
@@ -618,11 +630,11 @@ instantiation.
 ## 10. What has to be trusted
 
 For the [Telos and Kairos problem examples](spec.md#why-the-input-text-matters),
-start at [`SatisfiableText` and `UnsatisfiableText`](../Noesis/SmtLib.lean#L407).
+start at [`SatisfiableText` and `UnsatisfiableText`](../Noesis/SmtLib.lean#L439).
 Follow [`Lexer.Reads`](../Noesis/Lexer.lean) for the characters,
 [`Syntax.problem`](../Noesis/SmtLib/Syntax.lean) for the first query and
 [`BoolInt.smt`](../Noesis/SmtLib/BoolInt.lean) for the meanings of the
-operators. The two conclusions together depend on **769 local source lines**.
+operators. The two conclusions together depend on **927 local source lines**.
 The table below explains what that count covers.
 
 **To review the claim about a file**, start with `Lexer.Reads`, the concrete
@@ -663,51 +675,52 @@ their external proof dependencies.
 | part | root | source lines |
 | --- | --- | ---: |
 | lexical grammar | `Lexer.Reads` | 91 |
-| (A) concrete grammar | `SmtLib.Syntax.problem` | 227 |
+| (A) concrete grammar | `SmtLib.Syntax.problem` | 257 |
 | (B) concrete grammar and standalone policy | `Eunoia.Syntax.proof`, `Eunoia.Syntax.standalone` | 118 |
 | (C) concrete grammar | `Eunoia.Syntax.signature` | 135 |
-| all three concrete grammars | | 404 |
-| lexical and concrete grammars | | 491 |
+| all three concrete grammars | | 434 |
+| lexical and concrete grammars | | 521 |
 | (C) term elaboration | `Eunoia.readTerm` | 601 |
 | (C) signature elaboration | `Eunoia.elabSignature` | 926 |
 | refuted terms in a model | `Model.RefutedTerms` | 251 |
 | (B) proof refutation over an elaborated signature | `Proof.RefutedText` | 993 |
-| (A) over any structure | `SmtLib.Unsatisfiable` | 617 |
-| (A) from text over any structure | `SmtLib.UnsatisfiableText` | 709 |
-| (A) Boolean and integer `unsat` conclusion | `SmtLib.UnsatisfiableText`, `SmtLib.BoolInt.smt` | **766** |
-| (A) Boolean and integer `sat` conclusion | `SmtLib.SatisfiableText`, `SmtLib.BoolInt.smt` | **756** |
-| (A) both Boolean and integer conclusions | | **769** |
-| (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 1,282 |
-| combined generic specification | | **1,915** |
-| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **1,999** |
-| combined with Ethos and the Boolean and integer structure | | **2,056** |
+| (A) over any structure | `SmtLib.Unsatisfiable` | 775 |
+| (A) from text over any structure | `SmtLib.UnsatisfiableText` | 867 |
+| (A) Boolean and integer `unsat` conclusion | `SmtLib.UnsatisfiableText`, `SmtLib.BoolInt.smt` | **924** |
+| (A) Boolean and integer `sat` conclusion | `SmtLib.SatisfiableText`, `SmtLib.BoolInt.smt` | **914** |
+| (A) both Boolean and integer conclusions | | **927** |
+| (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 1,440 |
+| combined generic specification | | **2,073** |
+| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **2,157** |
+| combined with Ethos and the Boolean and integer structure | | **2,214** |
 
-**The `unsat` conclusion depends on 766 local source lines** by this
-measure. These are 301 lines of SMT-LIB semantics, 315 of concrete grammar and
+**The `unsat` conclusion depends on 924 local source lines** by this
+measure. These are 332 lines of SMT-LIB semantics, 442 of concrete grammar and
 sort expansion, 89 of the lexer, 57 of Boolean and integer semantics and four of
-s-expressions. The 57 lines are the increment over the generic 709-line claim from
+s-expressions. The 57 lines are the increment over the generic 867-line claim from
 text. The `sat` conclusion shares almost all of its lines with `unsat`, since
-`Unsatisfiable` already depends on `Satisfiable`. The combined count of 769
+`Unsatisfiable` already depends on `Satisfiable`. The combined count of 927
 excludes the success conditions, readers, solver, checker and proof bodies.
 Review each success condition to see which inputs are accepted. Lean checks
 the proofs connecting these conditions to the conclusions.
 
-**The definition of SMT-LIB grew for the other theories**, from 458 lines to 769
+**The definition of SMT-LIB grew for the other theories**, from 458 lines to 927
 for both conclusions. It now has sort declarations and definitions, datatypes,
+instances of sorts that take sorts,
 literals, and indexed and qualified operators. The Boolean and integer readers refuse
 all of these. The definition still has to be reviewed as a whole, because both
 sets of results use it.
 
-**The results for [more theories](spec.md#theories-through-logos) depend on 2,489
-lines.** Of these, 706 are the general definitions above, 464 are
+**The results for [more theories](spec.md#theories-through-logos) depend on 2,693
+lines.** Of these, 864 are the general definitions above, 510 are
 [the structure](../probes/logos/Theories.lean) that gives each SMT-LIB name its
 Logos operator, and 1,319 are Logos's own SMT semantics at `0f941182`. The probe
 does not include them, because they need a Logos build. They were counted in the
-same way on 2026-12-23.
+same way on 2026-12-24.
 
 The rows overlap. The two concrete grammar modules contribute 177 Eunoia lines
-and 321 SMT-LIB lines to the combined generic count, including the lines that pass
-sorts to Eunoia. The rest comprises 825 lines of Eunoia, 318 of SMT-LIB, 122 of
+and 448 SMT-LIB lines to the combined generic count, including the lines that pass
+sorts to Eunoia. The rest comprises 825 lines of Eunoia, 349 of SMT-LIB, 122 of
 models, 89 of lexical definitions, 59 of proof semantics and four of
 s-expressions. Sort interpretation alone pulls in Eunoia elaboration
 when using `Structure.ofSignature`.
@@ -733,8 +746,8 @@ file selection and execution of the checked function by the Lean toolchain.
 - **Atoms are read twice, on purpose.** `SmtLib.symbolName` and
   `Eunoia.symbolName` differ in their reserved words and literals, as the two
   languages do.
-- **Sorts and datatypes.** (A) has no datatypes with parameters and no declared
-  sorts that take arguments. (B) gives neither `declare-sort` nor datatype
+- **Sorts and datatypes.** (A) has datatypes with parameters and declared sorts that take
+  arguments, but not a `define-sort` that passes its parameters on to one. (B) gives neither `declare-sort` nor datatype
   declarations a meaning. The generic problem reader over a signature refuses
   all of them, and `define-fun`. The [Logos reader](../probes/logos/Reader.lean)
   accepts what (A) has. The [specification](spec.md#how-far-the-code-is-from-this)

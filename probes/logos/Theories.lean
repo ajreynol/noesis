@@ -27,8 +27,16 @@ result of a `define-fun` of sort `Real`.
 **Datatypes.** What a selector gives for a value of another constructor is also the
 model's choice.
 
-Not covered: datatypes with parameters, tuples, `lambda`, constant arrays, and declared sorts
-that take arguments.
+**Instances.** Logos has no datatypes with parameters: `(List Int)` is a datatype of its own,
+with a numbered name. A declared sort of a sort has a number too. No answer depends on the
+numbers, so a problem is satisfiable, or not, with *some* list of instances that fits the file's
+declarations (`Syntax.Instance`). An instance missing from the list leaves the terms that need
+it with no value, and then the problem has no answer: a quantifier here has no value if its
+body has none.
+
+**Tuples.** `(Tuple Int Bool)`, which cvc5 adds to SMT-LIB, is a datatype with one constructor.
+
+Not covered: `lambda` and constant arrays.
 -/
 
 namespace Noesis.LogosTheories
@@ -39,13 +47,25 @@ open SmtLib.Syntax (SortExpr)
 
 /-! ## Sorts -/
 
-/-- The name of a datatype in Logos's terms: with bars, if the symbol `x` needs them. Another
-dot goes before a dot, because Logos gives names of its own that begin with one. -/
-def datatypeName (x : String) : native_String :=
+/-- The symbol named `x`, as a file writes it: with bars, if it needs them. -/
+def quoted (x : String) : String :=
   let plain (c : Char) := c.isAlphanum || "~!@$%^&*_-+=<>.?/".contains c
-  if x.toList.all plain && symbolName x = some x then
-    native_string_lit (if x.startsWith "." then "." ++ x else x)
-  else native_string_lit s!"|{x}|"
+  if x.toList.all plain && symbolName x = some x then x else s!"|{x}|"
+
+/-- The name of a datatype in Logos's terms. Those of instances (`Syntax.Instance.name`) begin
+with a dot. Another dot goes before a dot that a symbol begins with. -/
+def datatypeName (x : String) : native_String :=
+  match x.splitOn "|" with
+  | [number, x] => native_string_lit s!".par_{number}_{quoted x}"
+  | _ => native_string_lit (if x.startsWith "." then "." ++ quoted x else quoted x)
+
+/-- The name that Logos gives the datatypes of tuples. A symbol that begins with `@` is
+reserved, so a file declares none. -/
+def tupleName : native_String := native_string_lit "@Tuple"
+
+/-- The declaration of the tuples with components of the sorts `Ts`. -/
+def tupleBlock (Ts : List SmtType) : SmtDatatypeDecl :=
+  .cons tupleName (.sum (Ts.foldr .cons .unit) .null) .nil
 
 /-- Whether some constructor needs no datatype of its block but those in `placed`. -/
 def ready (placed : SmtDatatypeDecl) : SmtDatatype → Bool
@@ -76,6 +96,7 @@ def readSort : SortExpr → Option SmtType
     | "Real" => some .Real
     | "String" => some (.Seq .Char)
     | "RegLan" => some .RegLan
+    | "UnitTuple" => some (.Datatype tupleName (tupleBlock []))
     | _ => none
   | .indexed "BitVec" [w] => do
     let w ← numeralValue w
@@ -83,8 +104,10 @@ def readSort : SortExpr → Option SmtType
   | .app "Array" [i, e] => do return .Map (← readSort i) (← readSort e)
   | .app "Seq" [e] => do return .Seq (← readSort e)
   | .app "Set" [e] => do return .Set (← readSort e)
+  | .app "Tuple" args => do return .Datatype tupleName (tupleBlock (← readSorts args))
   | .declared n => some (.USort (n + 1))
   | .datatype x block => do
+    if x.startsWith "@" then none else
     return .Datatype (datatypeName x) (ordered block.length .nil (← readBlock block))
   | .member x => some (.TypeRef (datatypeName x))
   | _ => none
@@ -343,6 +366,35 @@ def datatypeOp : SmtType → SmtLib.DatatypeOp → Meaning
   | .Datatype x block, .updater i j => binaryIn fun M => update M x block i j
   | _, _ => fun _ _ => none
 
+/-- Whether the datatype `T` is an instance that an operator can be used for, given the sorts of
+the arguments: a constructor needs those of its fields, and the others one of `T`. -/
+def usable (op : SmtLib.DatatypeOp) (Us : List SmtType) (T : SmtType) : Bool :=
+  match T, op with
+  | .Datatype x block, .constructor i => fieldSorts x block i = Us
+  | _, _ => Us.head? = some T
+
+/-- An operator of a datatype with parameters, whose instances are `Ts`. SMT-LIB asks for
+`(as nil (List Int))` if the arguments do not say which instance it is. -/
+def instanceOp (Ts : List SmtType) (op : SmtLib.DatatypeOp) : Meaning := fun M vs =>
+  match Ts.filter (usable op (vs.map __smtx_typeof_value)) with
+  | [T] => datatypeOp T op M vs
+  | _ => none
+
+/-- `(tuple a b)` -/
+def tuple : Meaning := fun M vs =>
+  if vs.isEmpty then none else
+    some (vs.foldl (__smtx_model_eval_apply M)
+      (.DtCons tupleName (tupleBlock (vs.map __smtx_typeof_value)) 0))
+
+/-- An operator on component `i` of a tuple. -/
+def ofTuple (i : Nat) (op : SmtLib.DatatypeOp) : Meaning := fun M vs =>
+  match vs.head?.map __smtx_typeof_value with
+  | some (.Datatype x block) =>
+    if x = tupleName ∧ i < (fieldSorts x block 0).length then
+      datatypeOp (.Datatype x block) op M vs
+    else none
+  | _ => none
+
 /-- The operators that are symbols. -/
 def operators : List (String × Meaning) := [
   -- Core
@@ -495,7 +547,10 @@ def operators : List (String × Meaning) := [
     fun s => __smtx_model_eval_eq s (emptySet (__smtx_typeof_value s))),
   ("set.choose", unaryIn choose),
   ("set.is_singleton", unaryIn
-    fun M s => __smtx_model_eval_eq s (__smtx_model_eval_set_singleton (choose M s)))]
+    fun M s => __smtx_model_eval_eq s (__smtx_model_eval_set_singleton (choose M s))),
+  -- Tuples
+  ("tuple", tuple),
+  ("tuple.unit", constant (.DtCons tupleName (tupleBlock []) 0))]
 
 end
 
@@ -534,6 +589,8 @@ noncomputable def indexed (f : String) (indices : List String) : Option Meaning 
   | "re.^", some [i] => some (unary (__smtx_model_eval_re_exp (.Numeral i)))
   | "re.loop", some [i, j] =>
     some (unary (__smtx_model_eval_re_loop (.Numeral i) (.Numeral j)))
+  | "tuple.select", some [i] => some (ofTuple i.toNat (.selector 0 i.toNat))
+  | "tuple.update", some [i] => some (ofTuple i.toNat (.updater 0 i.toNat))
   | "char", _ => (charConstant indices).map fun n => constant (.Seq (native_pack_string [n]))
   | x, _ => (bvConstant x indices).map fun (w, n) => constant (.Binary w n)
 
@@ -571,14 +628,18 @@ noncomputable def smt (M : SmtModel) : Structure where
   qualified f T := (qualified f T).map (·.inModel M)
   cast := cast
   datatypeOp T op := (datatypeOp T op).inModel M
+  instanceOp Ts op := (instanceOp Ts op).inModel M
+  requires p := @decide p (Classical.propDecidable p)
   isFunction args result := InSort M (args.foldr .FunType result)
 
 /-- Some model satisfies the first query of this text. -/
 def SatisfiableText (text : String) : Prop :=
-  ∃ xs, Lexer.Reads .proof text.toList xs ∧ ∃ M, model_wf M ∧ SmtLib.Satisfiable (smt M) xs
+  ∃ xs instances, Lexer.Reads .proof text.toList xs ∧
+    ∃ M, model_wf M ∧ SmtLib.Satisfiable (smt M) xs instances
 
 /-- The first query of this text has a meaning in every model, and none satisfies it. -/
 def UnsatisfiableText (text : String) : Prop :=
-  ∃ xs, Lexer.Reads .proof text.toList xs ∧ ∀ M, model_wf M → SmtLib.Unsatisfiable (smt M) xs
+  ∃ xs instances, Lexer.Reads .proof text.toList xs ∧
+    ∀ M, model_wf M → SmtLib.Unsatisfiable (smt M) xs instances
 
 end Noesis.LogosTheories

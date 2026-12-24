@@ -22,11 +22,12 @@ term       ::= numeral | decimal | hexadecimal | binary | string
              | (forall (sorted-var+) term) | (exists (sorted-var+) term)
              | (! term keyword sexpr*)
 constructor ::= (symbol (symbol sort)*)
+datatype   ::= (constructor+) | (par (symbol+) (constructor+))
 prelude    ::= (declare-const symbol sort) | (declare-fun symbol (sort*) sort)
              | (declare-sort symbol numeral) | (define-sort symbol (symbol*) sort)
              | (define-fun symbol (sorted-var*) sort term) | (assert term)
-             | (declare-datatype symbol (constructor+))
-             | (declare-datatypes ((symbol 0)+) ((constructor+)+))
+             | (declare-datatype symbol datatype)
+             | (declare-datatypes ((symbol numeral)+) (datatype+))
              | (set-logic symbol) | (set-info keyword sexpr?) | (set-option keyword sexpr)
 command    ::= prelude | (check-sat) | (exit)
 problem    ::= prelude* (check-sat) sexpr*
@@ -154,7 +155,8 @@ inductive SortExpr where
   /-- The datatype `x` of a block that is declared together: each one's name and, for each
   of its constructors, the sorts of the fields. No text reads as this either. -/
   | datatype (x : String) (block : List (String × List (List SortExpr)))
-  /-- In a block, the datatype `x` of that same block. -/
+  /-- In a block, the datatype `x` of that same block. In the body of a `define-sort`, its
+  parameter `x`. -/
   | member (x : String)
   deriving Repr
 
@@ -176,12 +178,36 @@ inductive Expr where
 structure Constructor where
   name : String
   fields : List SortedVar
+  /-- Whether it can be used without `as`. `nil` cannot, if there is a `(List Int)` and a
+  `(List Bool)`: no argument says which of them is meant. -/
+  inferred : Bool := true
   deriving Repr
 
 structure Datatype where
   name : String
+  /-- What `par` lists: `T`, if the datatype is written `(List T)`. -/
+  params : List String := []
   constructors : List Constructor
   deriving Repr
+
+/--
+What a sort symbol makes of the sorts `args`: `(List Int)`, where the file declares `List` as a
+datatype with a parameter, is a datatype without any. `block` says what the fields of its
+constructors are, as in `SortExpr.datatype`, and has the instances that are declared together
+with it. For a symbol of a `declare-sort`, `block` is empty. The number tells instances apart.
+-/
+structure Instance where
+  symbol : String
+  args : List SortExpr
+  number : Nat
+  block : List (String × List (List SortExpr)) := []
+  deriving Repr
+
+/-- The name of an instance. No symbol's name has a `|`. -/
+def Instance.name (i : Instance) : String := s!"{i.number}|{i.symbol}"
+
+def Instance.sort (i : Instance) : SortExpr :=
+  if i.block.isEmpty then .declared i.number else .datatype i.name i.block
 
 inductive Command where
   | declareConst (x : String) (ty : SortExpr)
@@ -189,6 +215,9 @@ inductive Command where
   | declareSort (x : String) (arity : Nat)
   | defineSort (x : String) (params : List String) (s : SortExpr)
   | declareDatatypes (block : List Datatype)
+  /-- A block with parameters, and the instances of each datatype. No text reads as this:
+  `expandSorts` puts it where the block is declared. -/
+  | declareInstances (block : List (Datatype × List Instance))
   | defineFun (x : String) (params : List SortedVar) (result : SortExpr) (body : Expr)
   | assertion (formula : Expr)
   | setLogic (logic : String)
@@ -277,13 +306,19 @@ def bindings : List Sexp → Option (List (String × Expr))
 end
 
 def constructor : Sexp → Option Constructor
-  | .expr (.atom c :: fields) => do return ⟨← symbol c, ← fields.mapM sortedVar⟩
+  | .expr (.atom c :: fields) => do
+    return { name := ← symbol c, fields := ← fields.mapM sortedVar }
   | _ => none
 
-/-- `(x 0)` and the constructors of `x`. A datatype with parameters is not read. -/
-def datatype : Sexp × Sexp → Option Datatype
-  | (.expr [.atom x, .atom "0"], .expr (c :: cs)) => do
-    return ⟨← symbol x, ← (c :: cs).mapM constructor⟩
+/-- What the datatype `x`, which takes `arity` sorts, is declared to be. -/
+def datatype (x : String) (arity : Nat) : Sexp → Option Datatype
+  | .expr [.atom "par", .expr (p :: ps), .expr (c :: cs)] => do
+    let params ← (p :: ps).mapM fun | .atom p => symbol p | _ => none
+    if params.length = arity then
+      return ⟨← symbol x, params, ← (c :: cs).mapM constructor⟩
+    else none
+  | .expr (c :: cs) =>
+    if arity = 0 then do return ⟨← symbol x, [], ← (c :: cs).mapM constructor⟩ else none
   | _ => none
 
 def command : Sexp → Option Command
@@ -294,11 +329,14 @@ def command : Sexp → Option Command
     return .declareSort (← symbol x) (← numeralValue n)
   | .expr [.atom "define-sort", .atom x, .expr ps, s] => do
     return .defineSort (← symbol x) (← ps.mapM fun | .atom p => symbol p | _ => none) (← sort s)
-  | .expr [.atom "declare-datatype", .atom x, .expr (c :: cs)] => do
-    return .declareDatatypes [⟨← symbol x, ← (c :: cs).mapM constructor⟩]
+  | .expr [.atom "declare-datatype", .atom x, d] =>
+    let arity := match d with | .expr [.atom "par", .expr ps, _] => ps.length | _ => 0
+    return .declareDatatypes [← datatype x arity d]
   | .expr [.atom "declare-datatypes", .expr (d :: ds), .expr bodies] =>
     if ds.length + 1 = bodies.length then
-      .declareDatatypes <$> ((d :: ds).zip bodies).mapM datatype
+      .declareDatatypes <$> ((d :: ds).zip bodies).mapM fun
+        | (.expr [.atom x, .atom n], body) => do datatype x (← numeralValue n) body
+        | _ => none
     else none
   | .expr [.atom "define-fun", .atom x, .expr ps, s, body] => do
     return .defineFun (← symbol x) (← ps.mapM sortedVar) (← sort s) (← term body)
@@ -323,17 +361,92 @@ def problem : List Sexp → Option (List Command)
     | .exit => none
     | _ => return c :: (← problem ss)
 
+/-! ## Equality of sort expressions -/
+
+mutual
+
+def SortExpr.same : SortExpr → SortExpr → Bool
+  | .name x, .name y | .member x, .member y => x = y
+  | .app f xs, .app g ys => f = g && sameAll xs ys
+  | .indexed f is, .indexed g js => f = g && is = js
+  | .declared m, .declared n => m = n
+  | .datatype x b, .datatype y c => x = y && sameBlock b c
+  | _, _ => false
+
+def SortExpr.sameAll : List SortExpr → List SortExpr → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => x.same y && sameAll xs ys
+  | _, _ => false
+
+def SortExpr.sameFields : List (List SortExpr) → List (List SortExpr) → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => sameAll x y && sameFields xs ys
+  | _, _ => false
+
+def SortExpr.sameBlock :
+    List (String × List (List SortExpr)) → List (String × List (List SortExpr)) → Bool
+  | [], [] => true
+  | (x, b) :: bs, (y, c) :: cs => x = y && sameFields b c && sameBlock bs cs
+  | _, _ => false
+
+end
+
+mutual
+
+theorem SortExpr.same_iff : ∀ a b : SortExpr, a.same b ↔ a = b
+  | .name _, b | .member _, b | .indexed .., b | .declared _, b => by
+    cases b <;> simp [SortExpr.same]
+  | .app f xs, b => by
+    cases b <;> simp [SortExpr.same]
+    rw [sameAll_iff]
+    simp
+  | .datatype x xs, b => by
+    cases b <;> simp [SortExpr.same]
+    rw [sameBlock_iff]
+    simp
+
+theorem SortExpr.sameAll_iff : ∀ a b : List SortExpr, sameAll a b ↔ a = b
+  | [], b => by cases b <;> simp [SortExpr.sameAll]
+  | x :: xs, b => by
+    cases b <;> simp [SortExpr.sameAll]
+    rw [SortExpr.same_iff, sameAll_iff]
+
+theorem SortExpr.sameFields_iff : ∀ a b : List (List SortExpr), sameFields a b ↔ a = b
+  | [], b => by cases b <;> simp [SortExpr.sameFields]
+  | x :: xs, b => by
+    cases b <;> simp [SortExpr.sameFields]
+    rw [sameAll_iff, sameFields_iff]
+
+theorem SortExpr.sameBlock_iff :
+    ∀ a b : List (String × List (List SortExpr)), sameBlock a b ↔ a = b
+  | [], b => by cases b <;> simp [SortExpr.sameBlock]
+  | (x, d) :: xs, b => by
+    rcases b with _ | ⟨⟨y, c⟩, ys⟩ <;> simp [SortExpr.sameBlock]
+    rw [sameFields_iff, sameBlock_iff]
+
+end
+
+instance : DecidableEq SortExpr := fun a b => decidable_of_iff _ (a.same_iff b)
+
 /-! ## Declared and defined sorts
 
 A sort symbol that a file declares or defines is a name for a sort. Replace each use by what
 it stands for. Every sort expression that is left has the same meaning wherever it is
-written, so the meaning of a term needs no scope for sorts.
+written, so the meaning of a term needs no scope for sorts. Two of them are the same sort only
+if they are equal.
+
+A symbol that takes sorts, such as a `List` that is declared with a parameter, makes a new sort
+of each choice of them. The `instances` list those that the file uses, each with a sort that
+does not depend on `List`. Here we only check that list. Finding it is left to whoever reads
+the file, because solvers number and order instances as they come across them.
 -/
 
 /-- What a file's sort symbol stands for. `body` has been expanded already. -/
 inductive SortDef where
   | declared (n : Nat)
   | defined (params : List String) (body : SortExpr)
+  /-- A symbol that makes these sorts of others, and no more. -/
+  | instances (is : List Instance)
 
 /-- The sort symbols in scope, under the names that `symbolName` gives them. -/
 abbrev SortScope := List (String × SortDef)
@@ -342,7 +455,7 @@ mutual
 
 /-- `s` with each parameter in `σ` replaced by its sort, all at once. -/
 def SortExpr.replace (σ : List (String × SortExpr)) : SortExpr → SortExpr
-  | .name x => ((symbolName x).bind (List.lookup · σ)).getD (.name x)
+  | .member x => (σ.lookup x).getD (.member x)
   | .app f args => .app f (replaceAll σ args)
   | s => s
 
@@ -352,23 +465,33 @@ def SortExpr.replaceAll (σ : List (String × SortExpr)) : List SortExpr → Lis
 
 end
 
+/-- `(f args)`, for an `f` that the file does not declare. `(-> A B C)` is `(-> A (-> B C))`. -/
+def SortExpr.apply (f : String) : List SortExpr → SortExpr
+  | a :: b :: c :: rest =>
+    if f = "->" then .app f [a, SortExpr.apply f (b :: c :: rest)] else .app f (a :: b :: c :: rest)
+  | args => .app f args
+
 mutual
 
 /-- `s` without the sort symbols of `scope`. A symbol used with the wrong number of
 arguments denotes nothing. -/
 def SortExpr.expand (scope : SortScope) : SortExpr → Option SortExpr
-  | .name x =>
-    match (symbolName x).bind (List.lookup · scope) with
+  | .name x => do
+    let x ← symbolName x
+    match scope.lookup x with
     | none => some (.name x)
     | some (.declared n) => some (.declared n)
     | some (.defined params body) => if params = [] then some body else none
+    | some (.instances is) => (is.find? (·.args = [])).map (·.sort)
   | .app f args => do
+    let f ← symbolName f
     let args ← expandAll scope args
-    match (symbolName f).bind (List.lookup · scope) with
-    | none => return .app f args
+    match scope.lookup f with
+    | none => some (.apply f args)
     | some (.defined params body) =>
-      if params.length = args.length then return body.replace (params.zip args) else none
+      if params.length = args.length then some (body.replace (params.zip args)) else none
     | some (.declared _) => none
+    | some (.instances is) => (is.find? (·.args = args)).map (·.sort)
   | s => some s
 
 def SortExpr.expandAll (scope : SortScope) : List SortExpr → Option (List SortExpr)
@@ -402,6 +525,30 @@ def Expr.expandBindings (scope : SortScope) :
 
 end
 
+mutual
+
+/-- Whether two sorts for the parameter `x` always make two sorts of `s`. A defined sort might
+not use its arguments, so do not count on those. -/
+def SortExpr.determines (scope : SortScope) (x : String) : SortExpr → Bool
+  | .name y => symbolName y = symbolName x
+  | .app f args =>
+    match (symbolName f).bind (List.lookup · scope) with
+    | some (.defined ..) => false
+    | _ => anyDetermines scope x args
+  | _ => false
+
+def SortExpr.anyDetermines (scope : SortScope) (x : String) : List SortExpr → Bool
+  | [] => false
+  | s :: ss => s.determines scope x || anyDetermines scope x ss
+
+end
+
+/-- The datatype `d`, in which a constructor needs `as` unless its fields determine every
+parameter of `d`. -/
+def Datatype.markInferred (scope : SortScope) (d : Datatype) : Datatype :=
+  { d with constructors := d.constructors.map fun c =>
+    { c with inferred := d.params.all fun x => c.fields.any (·.2.determines scope x) } }
+
 /-- The fields of a block's datatypes, with every sort symbol replaced. -/
 def expandDatatypes (scope : SortScope) (block : List Datatype) : Option (List Datatype) :=
   block.mapM fun d => do
@@ -413,51 +560,110 @@ def blockSorts (block : List Datatype) : Option (List (String × List (List Sort
   block.mapM fun d => do
     return (← symbolName d.name, d.constructors.map fun c => c.fields.map (·.2))
 
+mutual
+
+/-- The sort of a field of a datatype of `block`, where the block is not known. -/
+def SortExpr.close (block : List (String × List (List SortExpr))) : SortExpr → SortExpr
+  | .member x => .datatype x block
+  | .app f args => .app f (closeAll block args)
+  | s => s
+
+def SortExpr.closeAll (block : List (String × List (List SortExpr))) :
+    List SortExpr → List SortExpr
+  | [] => []
+  | s :: ss => s.close block :: closeAll block ss
+
+end
+
+/-- `i` is an instance of the datatype `d`: the fields of its constructors have the sorts that
+`d` declares, with the arguments in place of the parameters. `scope` has the sort symbols that
+`d` can use. -/
+def Instance.Fits (scope : SortScope) (d : Datatype) (i : Instance) : Prop :=
+  ∃ params ∈ d.params.mapM symbolName, params.Nodup ∧ params.length = i.args.length ∧
+    ∃ fields ∈ i.block.lookup i.name,
+      let scope := params.zip (i.args.map (.defined [])) ++ scope
+      d.constructors.mapM (fun c => c.fields.mapM (·.2.expand scope)) =
+        some (fields.map (·.map (·.close i.block)))
+
+instance (scope : SortScope) (d : Datatype) (i : Instance) : Decidable (i.Fits scope d) := by
+  unfold Instance.Fits
+  infer_instance
+
 /--
 Commands without `declare-sort` and `define-sort`. `n` sorts are declared so far. A sort
-symbol is declared or defined at most once, and a declared one takes no arguments.
+symbol is declared or defined at most once.
 -/
-def expandCommands : SortScope → (n : Nat) → List Command → Option (List Command)
+def expandCommands (instances : List Instance) :
+    SortScope → (n : Nat) → List Command → Option (List Command)
   | _, _, [] => some []
   | scope, n, .declareSort x arity :: rest => do
     let name ← symbolName x
-    if (scope.lookup name).isSome ∨ arity ≠ 0 then none else
-    expandCommands ((name, .declared n) :: scope) (n + 1) rest
+    if (scope.lookup name).isSome then none else
+    if arity = 0 ∧ ∀ i ∈ instances, i.block ≠ [] then
+      expandCommands instances ((name, .declared n) :: scope) (n + 1) rest
+    else
+      -- The instances give declared sorts their numbers: all of them, so that they differ.
+      let mine := instances.filter (·.symbol = name)
+      if ∀ i ∈ mine, i.block = [] ∧ i.args.length = arity then
+        expandCommands instances ((name, .instances mine) :: scope) n rest
+      else none
   | scope, n, .defineSort x params s :: rest => do
     let name ← symbolName x
     let params ← params.mapM symbolName
     if (scope.lookup name).isSome ∨ ¬ params.Nodup then none else
-    -- A parameter hides a sort symbol of the same name.
-    let body ← s.expand (scope.filter fun d => d.1 ∉ params)
-    expandCommands ((name, .defined params body) :: scope) n rest
+    -- A parameter hides a sort of the same name, and no instance has one as an argument.
+    let body ← s.expand (params.map (fun x => (x, .defined [] (.member x))) ++ scope)
+    expandCommands instances ((name, .defined params body) :: scope) n rest
   | scope, n, .declareDatatypes block :: rest => do
     let names ← block.mapM fun d => symbolName d.name
     if names.any (fun x => (scope.lookup x).isSome) ∨ ¬ names.Nodup then none else
-    let define (sort : String → SortExpr) := names.map (fun x => (x, .defined [] (sort x))) ++ scope
-    -- A field can be of a datatype of the block.
-    let block ← expandDatatypes (define .member) block
-    let sorts ← blockSorts block
-    return .declareDatatypes block :: (← expandCommands (define (.datatype · sorts)) n rest)
+    if ∀ d ∈ block, d.params = [] then
+      let define (sort : String → SortExpr) :=
+        names.map (fun x => (x, .defined [] (sort x))) ++ scope
+      -- A field can be of a datatype of the block.
+      let block ← expandDatatypes (define .member) block
+      let sorts ← blockSorts block
+      return .declareDatatypes block ::
+        (← expandCommands instances (define (.datatype · sorts)) n rest)
+    else
+      let mine x := instances.filter (·.symbol = x)
+      let scope := names.map (fun x => (x, .instances (mine x))) ++ scope
+      let block := (block.map (·.markInferred scope)).zip (names.map mine)
+      if ∀ d ∈ block, ∀ i ∈ d.2, i.Fits scope d.1 then
+        return .declareInstances block :: (← expandCommands instances scope n rest)
+      else none
   | scope, n, .declareConst x s :: rest => do
-    return .declareConst x (← s.expand scope) :: (← expandCommands scope n rest)
+    return .declareConst x (← s.expand scope) :: (← expandCommands instances scope n rest)
   | scope, n, .declareFun x args s :: rest => do
     return .declareFun x (← SortExpr.expandAll scope args) (← s.expand scope) ::
-      (← expandCommands scope n rest)
+      (← expandCommands instances scope n rest)
   | scope, n, .defineFun x params s body :: rest => do
     return .defineFun x (← expandVars scope params) (← s.expand scope) (← body.expand scope) ::
-      (← expandCommands scope n rest)
+      (← expandCommands instances scope n rest)
   | scope, n, .assertion f :: rest => do
-    return .assertion (← f.expand scope) :: (← expandCommands scope n rest)
-  | scope, n, c :: rest => do return c :: (← expandCommands scope n rest)
+    return .assertion (← f.expand scope) :: (← expandCommands instances scope n rest)
+  | scope, n, c :: rest => do return c :: (← expandCommands instances scope n rest)
 
 def Command.bindsSort : Command → Bool
   | .declareSort .. | .defineSort .. | .declareDatatypes .. => true
   | _ => false
 
+/-- A symbol makes one sort of the same arguments, and a new one of others. No argument
+refers to a block that it is not in. -/
+def Distinct (instances : List Instance) : Prop :=
+  (instances.map fun i => (i.symbol, i.args)).Nodup ∧ (instances.map (·.sort)).Nodup ∧
+    ∀ i ∈ instances, SortExpr.closeAll [] i.args = i.args
+
+instance (instances : List Instance) : Decidable (Distinct instances) := by
+  unfold Distinct
+  infer_instance
+
 /-- The commands with every sort symbol of the file replaced. A file that has none
 is left as it is. -/
-def expandSorts (cs : List Command) : Option (List Command) :=
-  if cs.any Command.bindsSort then expandCommands [] 0 cs else some cs
+def expandSorts (cs : List Command) (instances : List Instance := []) : Option (List Command) :=
+  if cs.any Command.bindsSort then
+    if Distinct instances then expandCommands instances [] 0 cs else none
+  else some cs
 
 end Syntax
 end Noesis.SmtLib

@@ -1,4 +1,4 @@
-import Reader
+import Instances
 import TelosSolver
 
 /-!
@@ -32,8 +32,8 @@ def Correct (text : String) : Answer → Prop
 /-- The SMT term that Telos's theorem gives a node. -/
 def termOf (n : Node) : SmtTerm := __eo_to_smt n.toEo
 
-theorem correct_of_equal {number text p sc ns u viaSat answer}
-    (hp : readProblem number text = some p) (hn : inputAssertions sc = .ok ns)
+theorem correct_of_equal {number text instances p sc ns u viaSat answer}
+    (hp : readProblem number text instances = some p) (hn : inputAssertions sc = .ok ns)
     (he : ns.map termOf = p.assertions)
     (hs : Telos.Frontend.solve sc u viaSat = .ok answer) : Correct text answer := by
   have holds : ∀ {M : SmtModel}, model_wf M → (TrueIn M (inputNode ns).toEo ↔
@@ -64,21 +64,27 @@ removes. -/
 def number (_ : Nat) (name : String) : Nat :=
   Telos.constId (Telos.Frontend.unquote ("|" ++ name ++ "|"))
 
-/-- Telos's script is not trusted: its assertions must be the terms that Noesis reads. -/
+/-- Telos's script is not trusted: its assertions must be the terms that Noesis reads. The
+instances come from Telos's terms, and are not trusted either. -/
 def certify (text : String) (sc : Script) (u : Telos.Preprocess.UserOptions := {})
     (viaSat : Bool := false) : Except String { a : Answer // Correct text a } := do
-  match hp : readProblem number text with
-  | none => throw "Noesis cannot read this problem"
-  | some p =>
-    if p.size > maxSize then throw "this problem is too large to compare without sharing" else
-    match hn : inputAssertions sc with
-    | .error msg => throw msg
-    | .ok ns =>
+  match hn : inputAssertions sc with
+  | .error msg => throw msg
+  | .ok ns =>
+    let compare {instances p} (hp : readProblem number text instances = some p) :
+        Except String { a : Answer // Correct text a } :=
+      if p.size > maxSize then throw "this problem is too large to compare without sharing" else
       if he : ns.map termOf = p.assertions then
         match hs : Telos.Frontend.solve sc u viaSat with
         | .error msg => throw msg
         | .ok a => return ⟨a, correct_of_equal hp hn he hs⟩
       else throw "Noesis and Telos read this problem differently"
+    match hp : readProblem number text with
+    | some _ => compare hp
+    | none =>
+      match hp : readProblem number text (Search.findInstances text (ns.map (·.toEo))) with
+      | some _ => compare hp
+      | none => throw "Noesis cannot read this problem"
 
 private def verify (text : String) (u : Telos.Preprocess.UserOptions) (viaSat : Bool) :
     Except String { a : Answer // Correct text a } := do

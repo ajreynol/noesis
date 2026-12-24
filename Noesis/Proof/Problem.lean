@@ -280,8 +280,8 @@ def readProblemIn (sig : Scope) (Δ : Locals) : List Command → Option Query
     let p ← readProblemIn sig Δ rest
     some { p with formulas := t :: p.formulas }
   | .setLogic _ :: rest | .setInfo .. :: rest | .setOption .. :: rest => readProblemIn sig Δ rest
-  | .declareSort .. :: _ | .defineSort .. :: _ | .declareDatatypes .. :: _ | .defineFun .. :: _
-  | .exit :: _ => none
+  | .declareSort .. :: _ | .defineSort .. :: _ | .declareDatatypes .. :: _
+  | .declareInstances .. :: _ | .defineFun .. :: _ | .exit :: _ => none
 
 /-- What a problem declares and asserts, over the scope `sig` that its signature leaves. -/
 def readProblem (sig : Scope) (problem : List Sexp) : Option Query :=

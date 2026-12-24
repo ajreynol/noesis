@@ -18,7 +18,7 @@ refuse a file that has more. A parser may refuse that too.
 The definitions cover atoms (symbols, quoted symbols and literals), application,
 indexed identifiers `(_ f i)`, qualified ones `(as f S)`, `let`, `forall`,
 `exists` and annotations, and the declarations of constants, functions and sorts.
-They leave out datatypes, recursive definitions and `match`. Which of the
+They leave out recursive definitions and `match`. Which of the
 literals and identifiers have a value is up to the structure: a structure of the
 Booleans and integers gives none to a string.
 
@@ -85,6 +85,12 @@ structure Structure where
   cast : Ty → Val → Val := fun _ v => v
   /-- The operators of a datatype, if that is what the sort is. -/
   datatypeOp : Ty → DatatypeOp → List Val → Option Val := fun _ _ _ => none
+  /-- The operators of a datatype with parameters, given its instances: `(cons 1 xs)` is a
+  value of the only instance whose `cons` takes values of the sorts that `1` and `xs` have. -/
+  instanceOp : List Ty → DatatypeOp → List Val → Option Val := fun _ _ _ => none
+  /-- Whether what must hold for a quantifier to have a value does: that its body has one for
+  each value of the variable. By default, nothing must hold. -/
+  requires : Prop → Bool := fun _ => Bool.true
   /--
   `isFunction args result f`: `f`, a value, is a function from arguments of sorts
   `args` to a value of sort `result`. A structure whose values say what sort of
@@ -192,6 +198,9 @@ A quantifier over `vars`, one variable at a time:
 
 This is where nothing is substituted. The body is read with `x` bound to a
 value. It is not read with something put in place of `x`.
+
+A structure can require the body to have a value for each value of `x`. Otherwise a body that
+has none, because it is not well sorted, is like one that is false.
 -/
 def quantify (universal : Bool) (body : Env M → Option M.Val) :
     Env M → List Syntax.SortedVar → Option M.Val
@@ -199,8 +208,10 @@ def quantify (universal : Bool) (body : Env M → Option M.Val) :
   | ρ, (x, s) :: rest => do
     let name ← symbolName x
     let ty ← M.sort s
-    let holds := fun v => quantify universal body (ρ.bind name (.val v)) rest = some M.true
-    if universal then some (M.bool (∀ v, M.inSort ty v → holds v))
+    let value := fun v => quantify universal body (ρ.bind name (.val v)) rest
+    let holds := fun v => value v = some M.true
+    if M.requires (∀ v, M.inSort ty v → (value v).isSome) = false then none
+    else if universal then some (M.bool (∀ v, M.inSort ty v → holds v))
     else some (M.bool (∃ v, M.inSort ty v ∧ holds v))
 
 mutual
@@ -284,17 +295,20 @@ def sorts : List Syntax.SortExpr → Option (List M.Ty)
 def hasFunctionSort (f : M.Val) (args : List M.Ty) (result : M.Ty) : Prop :=
   M.isFunction args result f
 
-/-- What constructor `i` of the datatype `x`, whose sort is `ty`, brings into scope. -/
-def constructorEntries (x : String) (ty : M.Ty) (c : Syntax.Constructor) (i : Nat) :
-    Option (List (String × Entry M)) := do
+/-- What constructor `i` of a datatype brings into scope. `op` is what the datatype's operators
+mean, and `sorts` has the sorts that the constructor can be ascribed, under their names. A
+constructor that needs to be ascribed has no value by itself. -/
+def constructorEntries (op : DatatypeOp → List M.Val → Option M.Val) (sorts : List (String × M.Ty))
+    (c : Syntax.Constructor) (i : Nat) : Option (List (String × Entry M)) := do
   let name ← symbolName c.name
   let selectors ← paramNames c.fields
-  let build := .fn c.fields.length (M.datatypeOp ty (.constructor i))
-  some ((name, build) :: (ascribedName name x, build) ::
-    (testerName name, .fn 1 (M.datatypeOp ty (.tester i))) ::
+  let ascribed := sorts.map fun (x, ty) =>
+    (ascribedName name x, .fn c.fields.length (M.datatypeOp ty (.constructor i)))
+  let build := if c.inferred then op (.constructor i) else fun _ => none
+  some ((name, .fn c.fields.length build) :: ascribed ++
+    (testerName name, .fn 1 (op (.tester i))) ::
     selectors.zipIdx.flatMap fun (s, j) =>
-      [(s, .fn 1 (M.datatypeOp ty (.selector i j))),
-        (updaterName s, .fn 2 (M.datatypeOp ty (.updater i j)))])
+      [(s, .fn 1 (op (.selector i j))), (updaterName s, .fn 2 (op (.updater i j)))])
 
 /-- What a block of datatypes brings into scope. -/
 def datatypeEntries (block : List Syntax.Datatype) : Option (List (String × Entry M)) := do
@@ -302,7 +316,18 @@ def datatypeEntries (block : List Syntax.Datatype) : Option (List (String × Ent
   let entries ← block.mapM fun d => do
     let x ← symbolName d.name
     let ty ← M.sort (.datatype x sorts)
-    let entries ← d.constructors.zipIdx.mapM fun (c, i) => constructorEntries M x ty c i
+    let entries ← d.constructors.zipIdx.mapM fun (c, i) =>
+      constructorEntries M (M.datatypeOp ty) [(x, ty)] c i
+    some entries.flatten
+  some entries.flatten
+
+/-- What a block of datatypes with parameters brings into scope, given the instances of each. -/
+def instanceEntries (block : List (Syntax.Datatype × List Syntax.Instance)) :
+    Option (List (String × Entry M)) := do
+  let entries ← block.mapM fun (d, is) => do
+    let tys ← sorts M (is.map (·.sort))
+    let entries ← d.constructors.zipIdx.mapM fun (c, i) =>
+      constructorEntries M (M.instanceOp tys) ((is.map (·.name)).zip tys) c i
     some entries.flatten
   some entries.flatten
 
@@ -334,7 +359,8 @@ The meaning of a problem file. `I` gives each declared symbol its value.
 - `(assert F)` contributes the value of `F`, if it has one.
 - `(check-sat)` ends the problem.
 - `set-logic`, `set-info` and `set-option` are skipped.
-- `declare-sort` and `define-sort` have been replaced by `Syntax.expandSorts`.
+- `declare-sort` and `define-sort` have been replaced by `Syntax.expandSorts`. A block of
+  datatypes with parameters now comes with its instances, and brings the same into scope.
 
 A file with no `check-sat` has no meaning, nor has one that declares a symbol of a
 sort expression that denotes no sort. A name is declared or defined at most once.
@@ -372,6 +398,11 @@ def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (R
     let names := entries.map (·.1)
     if names.any (fun x => (ρ x).isSome) ∨ ¬ names.Nodup then none else
     meaning I (ρ.bindEntries entries) rest
+  | ρ, .declareInstances block :: rest => do
+    let entries ← instanceEntries M block
+    let names := entries.map (·.1)
+    if names.any (fun x => (ρ x).isSome) ∨ ¬ names.Nodup then none else
+    meaning I (ρ.bindEntries entries) rest
   | ρ, .assertion F :: rest => do
     let r ← meaning I ρ rest
     some { r with assertions := denote M ρ F :: r.assertions }
@@ -380,16 +411,17 @@ def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (R
   | _, .declareSort .. :: _ | _, .defineSort .. :: _ | _, .exit :: _ => none
 
 /-- Give meaning only to a syntactically valid first query, once the sort symbols it
-declares and defines have been replaced. -/
-def problemMeaning (I : String → M.Val) (ρ : Env M) (problem : List Sexp) : Option (Reading M) :=
-  ((Syntax.problem problem).bind Syntax.expandSorts).bind (meaning M I ρ)
+declares and defines have been replaced. `instances` has what those that take sorts make. -/
+def problemMeaning (I : String → M.Val) (ρ : Env M) (problem : List Sexp)
+    (instances : List Syntax.Instance := []) : Option (Reading M) :=
+  ((Syntax.problem problem).bind (Syntax.expandSorts · instances)).bind (meaning M I ρ)
 
 /--
 Some interpretation, with every declared symbol of its declared sort, makes
 every assertion true.
 -/
-def Satisfiable (problem : List Sexp) : Prop :=
-  ∃ I r, problemMeaning M I .empty problem = some r ∧ r.sorted ∧
+def Satisfiable (problem : List Sexp) (instances : List Syntax.Instance := []) : Prop :=
+  ∃ I r, problemMeaning M I .empty problem instances = some r ∧ r.sorted ∧
     ∀ v ∈ r.assertions, v = some M.true
 
 /--
@@ -398,10 +430,10 @@ meaning, each assertion has a value under every interpretation that gives each
 symbol a value of its sort, and the assertions cannot all hold. The first
 conjunct stops a file that means nothing from counting as unsatisfiable.
 -/
-def Unsatisfiable (problem : List Sexp) : Prop :=
-  (∀ I, ∃ r, problemMeaning M I .empty problem = some r ∧
+def Unsatisfiable (problem : List Sexp) (instances : List Syntax.Instance := []) : Prop :=
+  (∀ I, ∃ r, problemMeaning M I .empty problem instances = some r ∧
     (r.sorted → ∀ v ∈ r.assertions, v.isSome)) ∧
-  ¬ Satisfiable M problem
+  ¬ Satisfiable M problem instances
 
 /-- A sorted assignment satisfies the first query in this problem text. -/
 def SatisfiableText (text : String) : Prop :=
