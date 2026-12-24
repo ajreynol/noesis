@@ -42,7 +42,7 @@ that declare the same Boolean constants and differ in one occurrence of a name.
 
 A solver that read `q` as `p` in the first problem could correctly refute the
 terms it saw and still give the wrong answer for the file. The
-[Telos test called “other variable”](../probes/telos/SolverTests.lean#L159)
+[Telos test called “other variable”](../probes/telos/SolverTests.lean#L204)
 simulates exactly that error. It gives Noesis the first problem's text and
 the second problem's parsed assertions. Noesis detects the mismatch before
 calling the solver.
@@ -566,9 +566,10 @@ stands for its expression's term. A variable is a name and a type, so in
 `(eo::var "x" Int)` in place of `y` would make it the inner `x`. The reader
 refuses a name whose term mentions a variable that a quantifier has bound again
 since the `let`. This generic reader refuses the substitution only when the
-body actually uses the name. Ethos, [Kairos](https://github.com/ajreynol/kairos/blob/4c5fc3dd04365243395bc76b9ff902c9f7ba0232/Kairos/Reference.lean#L261-L296)
-and [Telos](https://github.com/ajreynol/telos/blob/819001aef844cbbc0989fc1c0cc8d78b07b7b2d3/Telos/Frontend/README.md#bound-variables)
+body actually uses the name. Ethos and [Kairos](https://github.com/ajreynol/kairos/blob/4c5fc3dd04365243395bc76b9ff902c9f7ba0232/Kairos/Reference.lean#L261-L296)
 reject the potential capture at the inner binder even when `y` goes unused.
+[Telos](https://github.com/ajreynol/telos/blob/e8839626bb67928cf1a51304d94383d5cd3c5e15/Telos/Frontend/README.md#bound-variables)
+follows cvc5 and gives that binder a fresh name.
 An inner `x` of a different sort is a different variable. The proof rests on
 a lemma that a term's value depends only on the variables it mentions.
 
@@ -755,9 +756,9 @@ errors. The API uses the same [single-query Boolean and integer fragment](#share
 as the Kairos integration. The two tools can accept different subsets of it.
 
 **Why the result reaches the source.** The
-[Telos theorems](https://github.com/ajreynol/telos/blob/819001aef844cbbc0989fc1c0cc8d78b07b7b2d3/verification/TelosFull/Main.lean#L176-L186)
+[Telos theorems](https://github.com/ajreynol/telos/blob/e8839626bb67928cf1a51304d94383d5cd3c5e15/verification/TelosFull/Main.lean#L176-L186)
 establish `sc.satisfiability` on a parsed script. They concern the
-[conjunction of the input nodes](https://github.com/ajreynol/telos/blob/819001aef844cbbc0989fc1c0cc8d78b07b7b2d3/verification/TelosProofs/Solver/Correct.lean#L31-L36)
+[conjunction of the input nodes](https://github.com/ajreynol/telos/blob/e8839626bb67928cf1a51304d94383d5cd3c5e15/verification/TelosProofs/Solver/Correct.lean#L31-L36)
 translated to Logos. Noesis checks the missing step from the text.
 
 1. Noesis reads the entire problem independently and lowers it to CPC.
@@ -782,15 +783,16 @@ They certify the existence or absence of a model. Model printing, proof
 printing and the output of the upstream executable alone remain outside
 these theorems.
 
-**Assertion errors.** Telos can record a capture error on an assertion
-and continue reading the script. Even if a later `(assert false)` suffices
-to refute the problem, Noesis must reject that script.
-[`solve_assertions_ok`](../probes/telos/TelosSolver.lean#L155) proves that
+**Assertion errors.** Telos can record an error on an assertion it could
+not read, such as one with an undeclared symbol, and continue with the
+script. Even if a later `(assert false)` suffices to refute the problem,
+Noesis must reject that script.
+[`solve_assertions_ok`](../probes/telos/TelosSolver.lean#L206) proves that
 any successful call, including one returning `unknown`, requires a successful
 read of every assertion in the Telos script. The separate comparison with
 the source protects against an assertion missing from the script altogether.
 
-**Reproduction.** Build [Telos's verification project](https://github.com/ajreynol/telos/blob/819001aef844cbbc0989fc1c0cc8d78b07b7b2d3/verification/README.md#checking-the-proofs)
+**Reproduction.** Build [Telos's verification project](https://github.com/ajreynol/telos/blob/e8839626bb67928cf1a51304d94383d5cd3c5e15/verification/README.md#checking-the-proofs)
 through `TelosFull`. Use its `verification` directory and the
 [flattened CPC signature](#safe-mode-baseline). Run from the Noesis root.
 
@@ -806,16 +808,20 @@ The [runner](../probes/telos/run.sh) builds the shared Logos module and
 the solver integration in a temporary directory. It needs no Kairos build.
 The [tests](../probes/telos/SolverTests.lean) audit the axioms of all three
 theorems and allow only `propext`, `Classical.choice` and `Quot.sound`.
-On 2026-12-19, all 42 cases passed against the Telos verification
-build at `819001a` with Logos `0da292a9`. The 37 solver tests cover 14 `unsat` answers,
+On 2026-12-23, all 46 cases passed against the Telos verification
+build at `e883962` with Logos `0da292a9`. The 37 solver tests cover 14 `unsat` answers,
 10 `sat` answers, one `unknown` under a resource limit, nine rejected
 problems and three deliberate mismatches between text and parsed script.
 
-Five additional tests exercise the [generic problem reader](#problem-reader-and-agreement)
-and Telos directly. They check rejection of capture, the difference for an
-unused binding, agreement on harmless shadowing and different sorts, and
-rejection of a comparison where only the inner binder's name changes.
-The comparison checks binder names and sorts exactly. Quantifiers remain
+Nine additional tests exercise the [generic problem reader](#problem-reader-and-agreement)
+and Telos directly. One checks that a later `(assert false)` cannot hide an
+assertion Telos failed to read. The others cover binders. Where an inner
+binder would capture a variable of a `let` value, the generic reader refuses
+the problem and Telos renames the binder. The tests compare Telos's terms with
+Noesis's reading of the same problem renamed by hand, and reject the captured
+reading. They also check agreement on harmless shadowing and different sorts.
+The comparison checks binder names and sorts exactly, so it rejects a problem
+where Telos renamed a binder and Noesis kept its name. Quantifiers remain
 outside the shared solver fragment.
 
 ### Standalone CPC reader

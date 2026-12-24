@@ -139,32 +139,43 @@ private def mismatch (sig : Eunoia.Scope) (name text other : String) : IO Unit :
   | .error msg => throw (IO.userError s!"{name}: unexpected error {msg}")
   | .ok _ => throw (IO.userError s!"{name}: accepted unrelated input")
 
+/-- Telos records why it could not read an assertion and reads on. A later
+false must not turn that into an answer. -/
+private def checkUnreadable : IO Unit := do
+  let text := "(set-logic QF_UF) (declare-const p Bool)
+    (assert (= p r)) (assert false) (check-sat)"
+  let .ok sc := Telos.Frontend.readScript text | throw (IO.userError "unreadable: bad script")
+  let [.error _, .ok _] := sc.assertions.map Telos.Frontend.Assertion.node
+    | throw (IO.userError "unreadable: expected a failed assertion followed by false")
+  let .error msg := Telos.Frontend.inputAssertions sc
+    | throw (IO.userError "unreadable: accepted an assertion that was not read")
+  unless msg.contains "unknown identifier r" do
+    throw (IO.userError s!"unreadable: unexpected error {msg}")
+  IO.println "unreadable assertion: rejected"
+
 /-- Quantifiers are outside the solver fragment. Exercise the readers directly
-so a blanket rejection by the fragment check cannot make these tests pass. -/
+so a blanket rejection by the fragment check cannot make these tests pass.
+Telos gives a fresh name to a binder that would capture a variable of a let
+value, even if the body never uses the value. Compare its terms with Noesis's
+reading of the problem renamed by hand. -/
 private def checkBinders (sig : Eunoia.Scope) : IO Unit := do
   let script := fun body => s!"(set-logic LIA)
     (assert (forall ((x Int)) {body})) (assert false) (check-sat)"
-  for (name, body, genericAccepts) in [
-      ("capture", "(let ((y x)) (forall ((x Int)) (= y x)))", false),
-      ("unused binding", "(let ((y x)) (forall ((x Int)) (= x x)))", true)] do
-    let text := script body
-    unless (Problem.readText sig text).isSome == genericAccepts do
-      throw (IO.userError s!"{name}: unexpected generic reader result")
-    let .ok sc := Telos.Frontend.readScript text | throw (IO.userError s!"{name}: bad script")
-    let [.error _, .ok _] := sc.assertions.map Telos.Frontend.Assertion.node
-      | throw (IO.userError s!"{name}: expected a failed assertion followed by false")
-    let .error msg := Telos.Frontend.inputAssertions sc
-      | throw (IO.userError s!"{name}: accepted a potential capture")
-    unless msg.contains "would capture" do
-      throw (IO.userError s!"{name}: expected capture rejection, got {msg}")
-    IO.println s!"{name}: capture rejected"
   let shadow := "(let ((y 0)) (forall ((x Int)) (= x y)))"
-  let renamed := "(let ((y 0)) (forall ((z Int)) (= z y)))"
   let different := "(let ((y x)) (forall ((x Bool)) (= y 0)))"
+  let capture := "(let ((y x)) (forall ((x Int)) (= y x)))"
+  let unused := "(let ((y x)) (forall ((x Int)) (= x x)))"
+  if (Problem.readText sig (script capture)).isSome then
+    throw (IO.userError "capture: the generic reader substituted under the inner binder")
+  IO.println "capture: rejected by the generic reader"
   for (name, source, parsed, expected) in [
       ("harmless shadowing", shadow, shadow, true),
       ("different sort", different, different, true),
-      ("renamed binder", shadow, renamed, false)] do
+      ("renamed binder", shadow, "(let ((y 0)) (forall ((z Int)) (= z y)))", false),
+      ("capture avoided", "(forall ((x!1 Int)) (= x x!1))", capture, true),
+      ("captured reading", "(forall ((x Int)) (= x x))", capture, false),
+      ("unused binding renamed", "(forall ((x!1 Int)) (= x!1 x!1))", unused, true),
+      ("unused binding", unused, unused, false)] do
     let some q := Problem.readText sig (script source) | throw (IO.userError s!"{name}: bad source")
     let .ok sc := Telos.Frontend.readScript (script parsed) | throw (IO.userError s!"{name}: bad script")
     let .ok ns := Telos.Frontend.inputAssertions sc | throw (IO.userError s!"{name}: bad assertions")
@@ -193,4 +204,5 @@ def main (args : List String) : IO Unit := do
   mismatch sig "other variable" (query "(not q)") (query "(not p)")
   mismatch sig "missing assertion" (query "(not p)")
     "(set-logic QF_UF) (declare-const p Bool) (assert p) (check-sat)"
+  checkUnreadable
   checkBinders sig
