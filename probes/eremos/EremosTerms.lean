@@ -1,13 +1,13 @@
-import ReaderOperators
+import EremosWords
 
 /-!
 # The terms that Eremos reads
 
 Eremos has few operators, and its reader writes the others with them: `(< a b)` is
 `(not (<= b a))`, for example. It nests `and` and `+` to the left, without the units that CPC adds.
-`builders` has these terms for Booleans, integers and reals, and we prove that they mean what
-`Theories.lean` says. So `Reader.lean` can read a file as Eremos should, and the two readings can
-be compared.
+`builders` has these terms for Booleans, integers and reals, and `EremosWords.lean` for
+bit-vectors. We prove that they mean what `Theories.lean` says. So `Reader.lean` can read a file as
+Eremos should, and the two readings can be compared.
 -/
 
 namespace Noesis.EremosTerms
@@ -17,11 +17,7 @@ set_option autoImplicit false
 open Smtm SmtEval LogosTheories
 open SmtLib (symbolName)
 
-/-- Eremos has no other casts than that of a whole term. The other choices are not used. -/
-@[reducible] def style : Style :=
-  { negativeConstants := false, dropsUnits := false, castsInside := false }
-
-attribute [local instance] style
+attribute [local instance] EremosWords.style
 
 /-! ## The terms -/
 
@@ -116,38 +112,35 @@ def builders : List (String × Builder) := [
   ("to_int", unaryTerm .to_int),
   ("is_int", unaryTerm fun a => .eq (.to_real (.to_int a)) a)]
 
+def builder (x : String) : Option Builder := (builders ++ EremosWords.builders).lookup x
+
 def assertedBuilder (x : String) : Option Builder :=
-  if x = "distinct" then some distinctTerm else builders.lookup x
+  if x = "distinct" then some distinctTerm else builder x
 
 def indexedBuilder (f : String) (indices : List String) : Option Builder := do
   match ← symbolName f, numerals indices with
   | "divisible", some [n] =>
     if n = 0 then none
     else some (unaryTerm fun a => .eq (.mod a (.Numeral n)) (.Numeral 0))
-  | _, _ => none
+  | x, _ => EremosWords.indexedBuilder x indices
+
+/-- How often a term repeats its arguments. -/
+def copies (x : String) (indices : List String) (arguments : Nat) : Nat :=
+  if ["and", "or"].contains x then if arguments = 1 then 2 else 1
+  else if ["=", "<", "<=", ">", ">="].contains x then if arguments = 2 then 1 else 2
+  else if x = "distinct" then arguments - 1
+  else if x = "abs" then 3
+  else if x = "is_int" then 2
+  else EremosWords.copies x indices
 
 /-! ## Nesting to the left -/
 
-section
-variable {α : Type} {f : α → α → α} (assoc : ∀ a b c, f (f a b) c = f a (f b c))
-include assoc
-
-private theorem foldl_out (a b : α) (as : List α) : as.foldl f (f a b) = f a (as.foldl f b) := by
-  induction as generalizing b with
-  | nil => rfl
-  | cons c as ih => simp only [List.foldl_cons, assoc, ih]
-
 /-- Nested to the left without a unit, or to the right with one. -/
-private theorem foldr_eq_foldl {a u : α} (hu : ∀ b, f (f a b) u = f a b) (b : α) (as : List α) :
-    (a :: b :: as).foldr f u = (b :: as).foldl f a := by
-  have go : ∀ (as : List α) (a : α), f a (as.foldr f u) = f (as.foldl f a) u := by
-    intro as
-    induction as with
-    | nil => intro a; rfl
-    | cons b as ih => intro a; rw [List.foldr_cons, List.foldl_cons, ← assoc, ih]
-  rw [List.foldr_cons, go, List.foldl_cons, foldl_out assoc, hu]
-
-end
+private theorem foldr_eq_foldl {α : Type} {f : α → α → α}
+    (assoc : ∀ a b c, f (f a b) c = f a (f b c)) {a u : α} (hu : ∀ b, f (f a b) u = f a b) (b : α)
+    (as : List α) : (a :: b :: as).foldr f u = (b :: as).foldl f a :=
+  EremosWords.foldr_eq_foldl (P := fun _ => True) (fun _ _ _ _ => trivial)
+    (fun a b c _ _ _ => assoc a b c) trivial trivial (fun b _ => hu b) trivial as fun _ _ => trivial
 
 private theorem and_assoc' (a b c : SmtValue) :
     __smtx_model_eval_and (__smtx_model_eval_and a b) c =
@@ -218,13 +211,6 @@ private theorem mult_unit (a b : SmtValue) :
       native_rat_to_real]
 
 variable {M : SmtModel}
-
-/-- The sort of an operator's term is a function of the sorts of its arguments. -/
-local macro "sorts" : tactic =>
-  `(tactic| (try unfold Sorts1
-             try unfold Sorts2
-             intros
-             simp only [__smtx_typeof, *]))
 
 private theorem sorts_and : Sorts2 .and := by sorts
 
@@ -847,25 +833,29 @@ private theorem indexed_ok {f : String} {is : List String} {g : Builder}
     ∃ m, indexed f is = some m ∧ Builds M m g := by
   simp only [indexedBuilder, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨x, hx, h⟩ := h
-  simp only [indexed, hx, Option.bind_eq_bind, Option.bind_some]
-  generalize numerals is = ns at h ⊢
-  split at h <;> try contradiction
-  split at h <;> try contradiction
-  rename_i hn
-  obtain rfl := Option.some.inj h
-  exact ⟨_, ite_eq_right hn, Builds.unary (fun W a => divisible_eval W hn a) (by sorts)⟩
+  split at h
+  · rename_i hn
+    split at h <;> try contradiction
+    rename_i h0
+    obtain rfl := Option.some.inj h
+    simp only [indexed, hx, hn, Option.bind_eq_bind, Option.bind_some]
+    exact ⟨_, ite_eq_right h0, Builds.unary (fun W a => divisible_eval W h0 a) (by sorts)⟩
+  · exact EremosWords.indexed_ok M hx h
 
-private theorem builder_ok {x : String} {g : Builder} (h : builders.lookup x = some g)
+private theorem builder_ok {x : String} {g : Builder} (h : builder x = some g)
     (M : SmtModel) : ∃ f, operators.lookup x = some f ∧ Builds M f g := by
   obtain ⟨l, r, hl, _⟩ := List.lookup_eq_some_iff.mp h
-  exact builders_ok M (x, g) (by simp [hl])
+  rcases List.mem_append.mp (show (x, g) ∈ builders ++ EremosWords.builders by simp [hl]) with h | h
+  · exact builders_ok M _ h
+  · exact EremosWords.builders_ok M _ h
 
 /-- Eremos has `forall`, and it numbers the variables. -/
 instance : Dialect where
-  toStyle := style
-  builder := (builders.lookup ·)
+  toStyle := EremosWords.style
+  builder := builder
   assertedBuilder := assertedBuilder
   indexedBuilder := indexedBuilder
+  copies := copies
   primitiveForall := true
   numbersVariables := true
   builder_agrees := builder_ok

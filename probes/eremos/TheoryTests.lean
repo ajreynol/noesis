@@ -55,7 +55,36 @@ private def unsatCases : List (String × String) := [
   ("integers and reals", "(declare-const n Int) (declare-const x Real) (assert (= x n))
     (assert (= x 1.5))"),
   ("rounding", "(declare-const x Real) (assert (= x 1.5)) (assert (or (is_int x)
-    (distinct (to_int x) 1) (distinct (to_real 1) 1.0)))")]
+    (distinct (to_int x) 1) (distinct (to_real 1) 1.0)))"),
+  ("bits", "(assert (or (distinct (bvnot #b0101) #b1010) (distinct (bvand #xe #x7 #xc) #x4)
+    (distinct (bvor #x1 #x2 #x8) #xb) (distinct (bvxor #xf #x3 #x1) #xd)
+    (distinct (bvnand #xc #xa) #x7) (distinct (bvnor #xc #xa) #x1) (distinct (bvxnor #xc #xa) #x9)
+    (distinct (bvcomp #xc #xc) #b1) (distinct (bvcomp #xc #xa) #b0)))"),
+  ("bit-vector arithmetic", "(assert (or (distinct (bvneg #x3) #xd) (distinct (bvadd #x9 #x9 #x1) #x3)
+    (distinct (bvmul #x3 #x3 #x3) #xb) (distinct (bvsub #x2 #x5) #xd) (distinct (bvudiv #xd #x4) #x3)
+    (distinct (bvurem #xd #x4) #x1) (distinct (bvudiv #xd #x0) #xf) (distinct (bvurem #xd #x0) #xd)))"),
+  ("signed division", "(assert (or (distinct (bvsdiv #x9 #x2) #xd) (distinct (bvsdiv #x7 #xe) #xd)
+    (distinct (bvsdiv #x9 #xe) #x3) (distinct (bvsrem #x9 #x2) #xf) (distinct (bvsrem #x7 #xe) #x1)
+    (distinct (bvsmod #x9 #x2) #x1) (distinct (bvsmod #x7 #xe) #xf) (distinct (bvsmod #x9 #xe) #xf)
+    (distinct (bvsmod #x8 #x2) #x0)))"),
+  ("shifts", "(assert (or (distinct (bvshl #x3 #x2) #xc) (distinct (bvlshr #x9 #x1) #x4)
+    (distinct (bvashr #x9 #x1) #xc) (distinct (bvashr #x7 #x1) #x3) (distinct (bvashr #x8 #x9) #xf)))"),
+  ("bit-vector comparisons", "(assert (not (and (bvult #x7 #x8) (bvule #x8 #x8) (bvugt #x8 #x7)
+    (bvuge #x8 #x8) (bvslt #x8 #x7) (bvsle #x8 #x8) (bvsgt #x7 #x8) (bvsge #x7 #x7)
+    (bvslt #x1 #x2) (bvslt #xe #xf))))"),
+  ("parts of bit-vectors", "(assert (or (distinct (concat #b1 #b01 #b0) #xa)
+    (distinct ((_ extract 2 1) #b0100) #b10) (distinct ((_ repeat 3) #b10) #b101010)
+    (distinct ((_ repeat 1) #b10) #b10) (distinct ((_ zero_extend 2) #b10) #b0010)
+    (distinct ((_ sign_extend 2) #b10) #b1110)))"),
+  ("rotation", "(assert (or (distinct ((_ rotate_left 1) #b0011) #b0110)
+    (distinct ((_ rotate_right 1) #b0011) #b1001) (distinct ((_ rotate_left 7) #b0011) #b1001)
+    (distinct ((_ rotate_right 6) #b0010) #b1000) (distinct ((_ rotate_left 4) #b0010) #b0010)
+    (distinct ((_ rotate_left 3) #b1) #b1)))"),
+  ("bit-vectors and integers", "(assert (or (distinct (ubv_to_int #x9) 9)
+    (distinct (sbv_to_int #x9) (- 7)) (distinct (sbv_to_int #x7) 7)
+    (distinct ((_ int_to_bv 4) 18) (_ bv2 4)) (distinct ((_ int2bv 4) (- 1)) #xf)))"),
+  ("unknown bit-vectors", "(declare-const x (_ BitVec 4)) (declare-const y (_ BitVec 4))
+    (assert (bvslt x y)) (assert (bvsge x y))")]
 
 private def satCases : List (String × String) := [
   ("no assertions", ""),
@@ -64,7 +93,13 @@ private def satCases : List (String × String) := [
   ("functions", "(declare-sort U 0) (declare-fun f (U) U) (declare-const a U)
     (assert (distinct a (f a) (f (f a))))"),
   ("quoted symbol", "(declare-const |a b| Int) (assert (= |a b| 1))"),
-  ("reals", "(declare-const x Real) (assert (< 0 x (/ 1 1000)))")]
+  ("reals", "(declare-const x Real) (assert (< 0 x (/ 1 1000)))"),
+  ("bit-vectors", "(declare-const x (_ BitVec 4)) (assert (= (bvmul x #x3) #x1))"),
+  ("overflow", "(declare-const x (_ BitVec 4)) (assert (bvslt (bvadd x #x1) x))")]
+
+/-- `(or (or ... p))`, which Eremos reads as a term of size 2 ^ n. -/
+private def nested (n : Nat) : String :=
+  "(declare-const p Bool) (assert " ++ (List.range n).foldl (fun s _ => s!"(or {s})") "p" ++ ")"
 
 /-- Eremos's answer must not be given for these texts. -/
 private def refused : List (String × String × String) := [
@@ -77,6 +112,8 @@ private def refused : List (String × String × String) := [
     "(define-fun f ((x Int)) Bool x) (assert false)"),
   ("Noesis cannot", "a quoted command", "(|assert| false)"),
   ("Noesis cannot", "a reserved name", "(declare-const @x Int) (assert (distinct @x @x))"),
+  ("Noesis cannot", "a numeral with an underscore", "(assert (= (_ bv1_0 8) #x0a))"),
+  ("too large", "terms that are repeated", nested 40),
   ("Eremos cannot", "strings", "(assert (= \"a\" \"b\"))"),
   ("Eremos cannot", "a wrong sort", "(assert (+ 1 true))"),
   ("no check-sat", "it exits", "(exit)")]

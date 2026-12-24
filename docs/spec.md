@@ -972,30 +972,32 @@ theorem solve_sat_correct {text limits m} (h : solve text limits = .ok (.sat m))
 the `Problem` with those of the text, and then asks Eremos. [Eremos's dialect](../probes/eremos/EremosTerms.lean)
 differs more than those of Telos and Kairos. It has fewer operators, so `(< a b)` is `(not (<= b a))`
 and `(=> a b)` is `(or (not a) b)`. It nests `and` and `+` to the left, and it numbers
-the bound variables.
+the bound variables. [On bit-vectors](../probes/eremos/EremosWords.lean), it writes the signed
+operators, `bvsub`, `repeat` and the rotations with a few basic ones.
 
-**Coverage.** This covers Booleans, integers, reals, declared sorts, functions and
-quantifiers. On the 3,163 problems above, with Eremos `378d36f`:
+**Coverage.** This covers Booleans, integers, reals, bit-vectors, declared sorts, functions
+and quantifiers. On the 3,163 problems above, with Eremos `343ed39`:
 
 | result | files |
 | --- | ---: |
-| Noesis and Eremos read the same terms | 808 |
+| Noesis and Eremos read the same terms | 1,186 |
 | Eremos does not read the file | 1,951 |
-| only Noesis refuses the file | 390 |
-| the terms differ, so Noesis refuses | 14 |
+| only Noesis refuses the file | 10 |
+| the terms differ, so Noesis refuses | 15 |
+| too large without sharing, so Noesis refuses | 1 |
 
-On the 808, `solve` with a limit of 20,000 steps **answered 613 for the original
-text**: 336 `unsat` and 277 `sat`. It gave `unknown` for 194, and one did not finish
-within 15 seconds. No answer contradicts the status that cvc5's file states.
+On the 1,186, `solve` with a limit of 20,000 steps **answered 957 for the original
+text**: 541 `unsat` and 416 `sat`. It gave `unknown` for 219, and ten did not finish
+within 10 seconds. No answer contradicts the status that cvc5's file states.
 
-Of the 390 files that only Noesis refuses, 377 have bit-vectors, which Eremos's
-dialect does not cover yet. The 14 that differ all declare datatypes. In 13 of
-them a block declares several, and Eremos puts them in another order, which gives
-other sorts in Logos. In the other, a datatype's name needs bars, which Eremos drops.
+The 15 that differ all declare datatypes. In 14 of them a block declares several, and
+Eremos puts them in another order, which gives other sorts in Logos. In the other, a
+datatype's name needs bars, which Eremos drops. The file that is too large has 45 nested
+`or`s with one argument. Eremos reads `(or a)` as `(or a a)`.
 
 **Reproduction.** Build Eremos's verification project and one more module of Logos.
-The [tests](../probes/eremos/TheoryTests.lean) cover 31 `unsat` answers, six `sat`
-answers, eight texts that must be refused, and the axioms of both theorems.
+The [tests](../probes/eremos/TheoryTests.lean) cover 40 `unsat` answers, eight
+`sat` answers, ten texts that must be refused, and the axioms of both theorems.
 
 ```sh
 eremos=/path/to/eremos/verification
@@ -1059,8 +1061,8 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
 1. **Finish safe mode's theories.** Add `define-const`, `:named`, constant arrays,
    `match` and `lambda` to the definition and the
    [Logos reader](#theories-through-logos).
-2. **Cover bit-vectors for [Eremos](#eremos)**, which reads most of the operators as
-   abbreviations of a few.
+2. **Match blocks of several datatypes for [Eremos](#eremos)**, which orders them
+   differently.
 3. **Accept Kairos's reading of `define-fun`.** It adds an assertion that
    defines each function. Prove that such an assertion excludes no model of
    the problem.

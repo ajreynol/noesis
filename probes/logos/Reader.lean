@@ -138,9 +138,7 @@ def readApplication (builder : String → Option Builder) (scope : Scope) (f : S
   let x ← symbolName f
   match scope.items.lookup x with
   | some i => i.applyTo scope.binders args
-  | none =>
-    let copies := if x = "tuple" then (List.range args.length).foldl (fun n i => n * (i + 1)) 1 else 1
-    build (← builder x) args copies
+  | none => build (← builder x) args (Dialect.copies x [] args.length)
 
 /-- The variable for a quantifier of `x`. It is `x`, unless an enclosing quantifier has the
 same variable and a name here is replaced by a term that uses it. A checker that numbers its
@@ -214,7 +212,8 @@ def read : Scope → Expr → Option Read
     match (SmtLib.declaredIndexed f indices).bind (scope.items.lookup ·) with
     | some i => i.applyTo scope.binders rs
     | none =>
-      let copies := if f = "tuple.update" then copies (.updater 0 0) rs else 1
+      let copies := if f = "tuple.update" then copies (.updater 0 0) rs
+        else Dialect.copies f indices rs.length
       build (← Dialect.indexedBuilder f indices) rs copies
   | scope, .qualified f s args => do
     let rs ← readAll scope args

@@ -375,6 +375,9 @@ class Dialect extends Style where
   /-- The same for an operator that is a whole assertion. -/
   assertedBuilder : String → Option Builder
   indexedBuilder : String → List String → Option Builder
+  /-- How often at most a term repeats its arguments, given the operator, its indices and how many
+  arguments it has. This is for the size of terms, and nothing is proved of it. -/
+  copies : String → List String → Nat → Nat
   /-- `forall` is an operator and `exists` is its dual, not the other way round. -/
   primitiveForall : Bool
   /-- A variable is named by how many are bound outside it, not by its name in the file. -/
@@ -392,6 +395,7 @@ class Dialect extends Style where
   builder := (builders.lookup ·)
   assertedBuilder := (builders.lookup ·)
   indexedBuilder := indexedTerm
+  copies x _ n := if x = "tuple" then (List.range n).foldl (fun k i => k * (i + 1)) 1 else 1
   primitiveForall := false
   numbersVariables := false
   builder_agrees h M := LogosTheories.builder_agrees M h
