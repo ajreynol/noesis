@@ -716,7 +716,7 @@ lines.** Of these, 864 are the general definitions above, 510 are
 [the structure](../probes/logos/Theories.lean) that gives each SMT-LIB name its
 Logos operator, and 1,319 are Logos's own SMT semantics at `0f941182`. The probe
 does not include them, because they need a Logos build. They were counted in the
-same way on 2026-12-24.
+same way on 2026-12-24. The count is the same for Eremos, which uses Logos `3f0b4a6`.
 
 The rows overlap. The two concrete grammar modules contribute 177 Eunoia lines
 and 448 SMT-LIB lines to the combined generic count, including the lines that pass

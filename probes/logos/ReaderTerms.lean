@@ -58,6 +58,9 @@ class Style where
   negativeConstants : Bool
   /-- `(and p)` is `p`, not `(and p true)`, and the same for `or`, `+` and `*`. -/
   dropsUnits : Bool
+  /-- Where an integer term is used as a real, its numerals become reals: `(+ x 1)` is
+  `(+ (to_real x) 1.0)`, not `(to_real (+ x 1))`. -/
+  castsInside : Bool
 
 variable [Style]
 
@@ -80,7 +83,7 @@ def hasNumeral : SmtTerm → Bool
   | _ => false
 
 /-- An integer term as a real. Its numerals become reals where they are, as Telos and cvc5
-read them: `(+ x 1)` is `(+ (to_real x) 1.0)`. -/
+read them. -/
 def realOf (t : SmtTerm) : SmtTerm :=
   match t with
   | .Numeral n => .Rational n
@@ -101,7 +104,13 @@ where
     | .Numeral n => .Rational n
     | t => .to_real t
 
-def toRealTerm (T : SmtType) (t : SmtTerm) : SmtTerm := if T = .Int then realOf t else t
+/-- An integer term as a real. Only a term that is a numeral becomes another one. -/
+def asReal : SmtTerm → SmtTerm
+  | .Numeral n => .Rational n
+  | t => .to_real t
+
+def toRealTerm (T : SmtType) (t : SmtTerm) : SmtTerm :=
+  if T = .Int then if Style.castsInside then realOf t else asReal t else t
 
 /-- A term of sort `S` where one of sort `T` is needed. -/
 def castTerm (T S : SmtType) (t : SmtTerm) : SmtTerm := if T = .Real then toRealTerm S t else t
@@ -389,24 +398,23 @@ def literalTerm : Literal → Option SmtTerm
 
 /-! ## Models that differ only in what they give symbols -/
 
+/-- Whether a model gives the name a meaning that is not a declared symbol's, such as what
+division by 0 is. Logos's names for declared symbols start with `@u.`. -/
+def reserved (s : native_String) : Bool :=
+  s.head? == some '@'.toNat && s.take 3 != native_string_lit "@u."
+
 /-- `W` is well formed, and is `M` but for the values of variables and of declared symbols. -/
 structure Near (M W : SmtModel) : Prop where
   wf : model_wf W
   functions : W.nativeFuns = M.nativeFuns
   domain : W.usortDom = M.usortDom
-  reserved : ∀ s T, (∀ i, s ≠ native_uconst_id i) →
+  reserved : ∀ s T, reserved s →
     native_model_lookup W s T = native_model_lookup M s T
 
 variable {M W : SmtModel}
 
 /-- Whether Logos gives the term a sort. -/
 def typed (t : SmtTerm) : Bool := __smtx_typeof t != .None
-
-/-- No name that Logos reserves in a model is a declared symbol's. -/
-theorem not_uconst {s : native_String} (h : s.take 3 ≠ native_string_lit "@u.") (i : Nat) :
-    s ≠ native_uconst_id i := by
-  rintro rfl
-  exact h (by simp [native_uconst_id, native_string_lit])
 
 theorem Near.apply (h : Near M W) (f v : SmtValue) :
     __smtx_model_eval_apply W f v = __smtx_model_eval_apply M f v := by
@@ -908,18 +916,30 @@ termination_by sizeOf t
 
 end
 
+private theorem asReal_ok (t : SmtTerm) (ht : __smtx_typeof t = .Int) : RealOf t (asReal t) := by
+  unfold asReal
+  split
+  · exact .numeral _
+  · exact .cast ht
+
 theorem toReal_sort (t : SmtTerm) : __smtx_typeof (toRealTerm (__smtx_typeof t) t) =
     if __smtx_typeof t = .Int then .Real else __smtx_typeof t := by
   unfold toRealTerm
   split
-  · rename_i h; exact (realOf_ok t h).1
+  · rename_i h
+    split
+    · exact (realOf_ok t h).1
+    · exact (asReal_ok t h).1
   · rfl
 
 theorem toReal_eval (hW : model_wf W) {t : SmtTerm} (ht : typed t) :
     __smtx_model_eval W (toRealTerm (__smtx_typeof t) t) = toReal (__smtx_model_eval W t) := by
   unfold toRealTerm
   split
-  · rename_i h; exact (realOf_ok t h).2 W hW
+  · rename_i h
+    split
+    · exact (realOf_ok t h).2 W hW
+    · exact (asReal_ok t h).2 W hW
   · rename_i h
     have hT := eval_type hW ht
     cases he : __smtx_model_eval W t <;> simp [toReal]
@@ -1181,7 +1201,7 @@ private theorem selector_eval (x : native_String) (block : SmtDatatypeDecl) (i j
     (hW : Near M W) (a : SmtTerm) : __smtx_model_eval W (.Apply (.DtSel x block i j) a) =
       __smtx_model_eval_dt_sel M x block i j (__smtx_model_eval W a) := by
   simp only [__smtx_model_eval, __smtx_model_eval_dt_sel, hW.apply]
-  rw [hW.reserved _ _ (not_uconst (by simp [native_wrong_apply_sel_id, native_string_lit]))]
+  rw [hW.reserved _ _ (by simp [LogosTheories.reserved, native_wrong_apply_sel_id, native_string_lit])]
 
 theorem datatype_agrees (M : SmtModel) (T : SmtType) (op : SmtLib.DatatypeOp) :
     Builds M (datatypeOp T op) (datatypeTerm T op) := by

@@ -836,7 +836,7 @@ The results above define Booleans and integers in Noesis itself. A second set
 covers reals, uninterpreted sorts and functions, arrays, bit-vectors, strings
 and regular expressions, sequences, sets, tuples, datatypes and quantifiers. Lean
 checks these three theorems, in the namespaces `Noesis.TelosTheories` and
-`Noesis.KairosTheories`.
+`Noesis.KairosTheories`. [Eremos](#eremos) has two more.
 
 ```lean
 theorem solve_unsat_correct {text u viaSat} (h : solve text u viaSat = .ok .unsat) :
@@ -878,10 +878,12 @@ value without `as`, because the list alone would then decide which `nil` is mean
 **How a problem is checked.** [One reader](../probes/logos/Reader.lean) turns the
 text into a Logos SMT term for each assertion. Lean proves that each term has the
 value of its assertion in every model. A checker's own terms must then be equal
-to these, so its parser is not trusted. Two notational differences are
-[settings of the reader](../probes/logos/ReaderTerms.lean) and are proved to
-change no value: whether `(- 1)` is a constant for reals, and whether `(and p)`
-keeps the unit `true`.
+to these, so its parser is not trusted. Checkers write the same assertion
+differently, so the reader takes a [`Dialect`](../probes/logos/ReaderOperators.lean):
+the term for each operator, how variables are named, and whether `forall` or
+`exists` is primitive. A dialect comes with a proof that its terms have the meanings
+above. Telos and Kairos share one, except for whether `(- 1)` is a constant for
+reals and whether `(and p)` keeps the unit `true`.
 
 The reader refuses a text that is not well sorted, including in a definition
 that is never used. It accepts two things that SMT-LIB does not but cvc5 does.
@@ -952,6 +954,56 @@ seven `sat` answers, 21 refusals, ten deliberate mismatches and the size limit. 
 deliberate mismatches and two refusals. Both fail if a theorem depends on an
 axiom other than `propext`, `Classical.choice` and `Quot.sound`.
 
+#### Eremos
+
+[Eremos](https://github.com/ajreynol/eremos) proves its answers for the `Problem`
+that it solves. Its reader, and its translation of a `Problem` to Logos, are trusted
+there. Neither is trusted here. Lean checks these theorems in `Noesis.EremosTheories`.
+
+```lean
+theorem solve_unsat_correct {text limits} (h : solve text limits = .ok .unsat) :
+    LogosTheories.UnsatisfiableText text
+
+theorem solve_sat_correct {text limits m} (h : solve text limits = .ok (.sat m)) :
+    LogosTheories.SatisfiableText text
+```
+
+`solve` runs Eremos's own script up to the first `check-sat`, compares the terms of
+the `Problem` with those of the text, and then asks Eremos. [Eremos's dialect](../probes/eremos/EremosTerms.lean)
+differs more than those of Telos and Kairos. It has fewer operators, so `(< a b)` is `(not (<= b a))`
+and `(=> a b)` is `(or (not a) b)`. It nests `and` and `+` to the left, and it numbers
+the bound variables.
+
+**Coverage.** This covers Booleans, integers, reals, declared sorts, functions and
+quantifiers. On the 3,163 problems above, with Eremos `378d36f`:
+
+| result | files |
+| --- | ---: |
+| Noesis and Eremos read the same terms | 808 |
+| Eremos does not read the file | 1,951 |
+| only Noesis refuses the file | 390 |
+| the terms differ, so Noesis refuses | 14 |
+
+On the 808, `solve` with a limit of 20,000 steps **answered 613 for the original
+text**: 336 `unsat` and 277 `sat`. It gave `unknown` for 194, and one did not finish
+within 15 seconds. No answer contradicts the status that cvc5's file states.
+
+Of the 390 files that only Noesis refuses, 377 have bit-vectors, which Eremos's
+dialect does not cover yet. The 14 that differ all declare datatypes. In 13 of
+them a block declares several, and Eremos puts them in another order, which gives
+other sorts in Logos. In the other, a datatype's name needs bars, which Eremos drops.
+
+**Reproduction.** Build Eremos's verification project and one more module of Logos.
+The [tests](../probes/eremos/TheoryTests.lean) cover 31 `unsat` answers, six `sat`
+answers, eight texts that must be refused, and the axioms of both theorems.
+
+```sh
+eremos=/path/to/eremos/verification
+(cd "$eremos" && lake build EremosProofs Cpc.Proofs.TypePreservation.Full)
+probes/eremos/run.sh "$eremos" solve problem.smt2
+probes/eremos/run.sh "$eremos" test
+```
+
 ### Standalone CPC reader
 
 `Proof.readText` reads a proof over an elaborated signature. It returns
@@ -1007,14 +1059,16 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
 1. **Finish safe mode's theories.** Add `define-const`, `:named`, constant arrays,
    `match` and `lambda` to the definition and the
    [Logos reader](#theories-through-logos).
-2. **Accept Kairos's reading of `define-fun`.** It adds an assertion that
+2. **Cover bit-vectors for [Eremos](#eremos)**, which reads most of the operators as
+   abbreviations of a few.
+3. **Accept Kairos's reading of `define-fun`.** It adds an assertion that
    defines each function. Prove that such an assertion excludes no model of
    the problem.
-3. **Compare terms with sharing**, to lift the limit on a problem's size.
-4. **Make the coverage run repeatable** from this repository. Record `unknown`
+4. **Compare terms with sharing**, to lift the limit on a problem's size.
+5. **Make the coverage run repeatable** from this repository. Record `unknown`
    answers separately from reader errors. Include relevant Ethos reference
    opt-outs from [cvc5 #13333](https://github.com/cvc5/cvc5/pull/13333), and
    investigate printed-term mismatches before extending the claimed fragment.
-5. **Depend less on Logos's semantics.** Define more theories in Noesis, as
+6. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

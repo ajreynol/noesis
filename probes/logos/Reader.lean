@@ -11,18 +11,20 @@ checker's answer about these terms is an answer about the text:
 * `satisfiableText`: if a model makes the terms true, the text is satisfiable.
 * `unsatisfiableText`: if no model makes them all true, the text is unsatisfiable.
 
-No checker is involved. A checker's own reading of the file is compared with this one.
+No checker is involved. A checker's own reading of the file is compared with this one, which is
+written in the checker's `Dialect`.
 
 Logos has no `let` and no defined functions. A name bound by `let`, and an argument of
 a defined function, is replaced by its term. A quantifier in between must not capture a
-variable of that term, so its variable is renamed, as cvc5 and Telos do: `x!1`, `x!2`.
+variable of that term, so its variable is renamed, as cvc5 and Telos do: `x!1`, `x!2`. Other
+checkers number all variables instead.
 The proof relies only on the check in `Scope.bind` that nothing is captured.
 -/
 
 namespace Noesis.LogosTheories
 
 set_option autoImplicit false
--- `Style` is an instance with no parameters, so it is given wherever it is needed.
+-- `Dialect` is an instance with no parameters, so it is given wherever it is needed.
 set_option linter.concreteInstances false
 set_option linter.unusedSectionVars false
 
@@ -32,7 +34,7 @@ open SmtLib.Syntax (Expr Command SortedVar Constructor Datatype Instance)
 
 /-! ## The reader -/
 
-variable [Style]
+variable [Dialect]
 
 /-- A quantified variable: its name in the Logos term, and its sort. -/
 abbrev Variable := native_String × SmtType
@@ -122,7 +124,7 @@ def readAtom (scope : Scope) (a : String) : Option Read :=
       match scope.items.lookup x with
       | some (.value r) | some (.term r) => some r
       | some (.function ..) => none
-      | none => do build (← builders.lookup x) []
+      | none => do build (← Dialect.builder x) []
 
 /-- Apply what a name stands for, where the variables `binders` are bound. -/
 def Item.applyTo (binders : List Variable) : Item → List Read → Option Read
@@ -131,19 +133,22 @@ def Item.applyTo (binders : List Variable) : Item → List Read → Option Read
   | .term _, _ => none
   | .function n body, args => if args.length = n then body binders args else none
 
-def readApplication (scope : Scope) (f : String) (args : List Read) : Option Read := do
+def readApplication (builder : String → Option Builder) (scope : Scope) (f : String)
+    (args : List Read) : Option Read := do
   let x ← symbolName f
   match scope.items.lookup x with
   | some i => i.applyTo scope.binders args
   | none =>
     let copies := if x = "tuple" then (List.range args.length).foldl (fun n i => n * (i + 1)) 1 else 1
-    build (← builders.lookup x) args copies
+    build (← builder x) args copies
 
 /-- The variable for a quantifier of `x`. It is `x`, unless an enclosing quantifier has the
-same variable and a name here is replaced by a term that uses it. -/
+same variable and a name here is replaced by a term that uses it. A checker that numbers its
+variables names number `n` by `n` times the letter `x`, as Eremos does. -/
 def Scope.variableFor (scope : Scope) (x : String) (T : SmtType) : Variable :=
   let v := (native_string_lit x, T)
-  if scope.binders.contains v && scope.replaced.contains v then
+  if Dialect.numbersVariables then (List.replicate scope.binders.length 'x'.toNat, T)
+  else if scope.binders.contains v && scope.replaced.contains v then
     let renamed := (List.range (scope.binders.length + 1)).map fun i =>
       (native_string_lit s!"{x}!{i + 1}", T)
     (renamed.find? fun w => !scope.binders.contains w).getD v
@@ -166,14 +171,25 @@ def Scope.replace (scope : Scope) (item : Read → Item) : List (String × Read)
       { scope with items := (x, item r) :: scope.items, replaced := r.free ++ scope.replaced }
       item rest
 
-/-- Quantify over `vars`, one at a time, with `exists`. -/
+/-- The quantifier that is an operator in the checker's terms. -/
+def quantifier : native_String → SmtType → SmtTerm → SmtTerm :=
+  if Dialect.primitiveForall then .forall else .exists
+
+/-- Whether a quantifier is the dual of the checker's operator: if that is `exists`, then
+`(forall xs F)` is `(not (exists xs (not F)))`. -/
+def isDual (universal : Bool) : Bool := universal != Dialect.primitiveForall
+
+/-- `(not r)`, if `b`. -/
+def Read.notIf (b : Bool) (r : Read) : Read := if b then { r with term := .not r.term } else r
+
+/-- Quantify over `vars`, one at a time, with `quantifier`. -/
 def readQuantifier (body : Scope → Option Read) : Scope → List SortedVar → Option Read
   | scope, [] => body scope
   | scope, (x, s) :: rest => do
     let T ← sort s
     let (v, inner) ← scope.bind (← symbolName x) T
     let r ← readQuantifier body inner rest
-    some ⟨.exists v T r.term, .Bool, r.free.filter (· ≠ (v, T)), r.size + 1⟩
+    some ⟨quantifier v T r.term, .Bool, r.free.filter (· ≠ (v, T)), r.size + 1⟩
 
 mutual
 
@@ -182,24 +198,24 @@ def read : Scope → Expr → Option Read
   | scope, .letE bindings body => do
     let rs ← readBindings scope bindings
     read (scope.replace .term rs) body
-  -- Logos reads `(forall xs F)` as `(not (exists xs (not F)))`.
   | scope, .forallE vars body => do
     let r ← readQuantifier (fun inner => do
       let r ← read inner body
-      if r.sort = .Bool then some { r with term := .not r.term } else none) scope vars
-    some { r with term := .not r.term }
-  | scope, .existsE vars body =>
-    readQuantifier (fun inner => do
+      if r.sort = .Bool then some (r.notIf (isDual true)) else none) scope vars
+    some (r.notIf (isDual true))
+  | scope, .existsE vars body => do
+    let r ← readQuantifier (fun inner => do
       let r ← read inner body
-      if r.sort = .Bool then some r else none) scope vars
-  | scope, .app f args => do readApplication scope f (← readAll scope args)
+      if r.sort = .Bool then some (r.notIf (isDual false)) else none) scope vars
+    some (r.notIf (isDual false))
+  | scope, .app f args => do readApplication Dialect.builder scope f (← readAll scope args)
   | scope, .indexed f indices args => do
     let rs ← readAll scope args
     match (SmtLib.declaredIndexed f indices).bind (scope.items.lookup ·) with
     | some i => i.applyTo scope.binders rs
     | none =>
       let copies := if f = "tuple.update" then copies (.updater 0 0) rs else 1
-      build (← indexedTerm f indices) rs copies
+      build (← Dialect.indexedBuilder f indices) rs copies
   | scope, .qualified f s args => do
     let rs ← readAll scope args
     match (SmtLib.declaredQualified f s).bind (scope.items.lookup ·) with
@@ -223,6 +239,10 @@ def readBindings : Scope → List (String × Expr) → Option (List (String × R
 
 end
 
+def readAssertion (scope : Scope) : Expr → Option Read
+  | .app f args => do readApplication Dialect.assertedBuilder scope f (← readAll scope args)
+  | F => read scope F
+
 /-- A declared symbol: its name in the file, and its name and sort in the Logos terms. -/
 structure Constant where
   name : String
@@ -236,12 +256,12 @@ structure Problem where
   /-- The size of the assertions, without sharing. -/
   size : Nat := 0
 
-/-- Declare a symbol. Checkers number the symbols differently, so `number` says how: it is
-given how many were declared before, and the name. -/
-def declare (number : Nat → String → Nat) (n : Nat) (name : String) (T : SmtType) :
+/-- Declare a symbol. Checkers name the symbols differently, so `naming` says how: it is given
+how many were declared before, and the name in the file. -/
+def declare (naming : Nat → String → native_String) (n : Nat) (name : String) (T : SmtType) :
     Option (Constant × Item) :=
-  let id := native_uconst_id (number n name)
-  if __smtx_typeof (.UConst id T) = T ∧ T ≠ .None then
+  let id := naming n name
+  if (__smtx_typeof (.UConst id T) = T ∧ T ≠ .None) ∧ reserved id = false then
     some (⟨name, id, T⟩, .value ⟨.UConst id T, T, [], 1⟩)
   else none
 
@@ -320,46 +340,46 @@ def instanceItems (block : List (Datatype × List Instance)) : Option (List (Str
     some items.flatten
   some items.flatten
 
-def readCommands (number : Nat → String → Nat) :
+def readCommands (naming : Nat → String → native_String) :
     Nat → List (String × Item) → List Command → Option Problem
   | _, _, [] => none
   | _, _, .checkSat :: _ => some { constants := [], assertions := [] }
   | n, items, .declareConst x s :: rest => do
     let name ← symbolName x
     if (items.lookup name).isSome then none else
-    let (c, item) ← declare number n name (← sort s)
-    let p ← readCommands number (n + 1) ((name, item) :: items) rest
+    let (c, item) ← declare naming n name (← sort s)
+    let p ← readCommands naming (n + 1) ((name, item) :: items) rest
     some { p with constants := c :: p.constants }
   | n, items, .declareFun x args s :: rest => do
     let name ← symbolName x
     if (items.lookup name).isSome then none else
     let Ts ← args.mapM sort
-    let (c, item) ← declare number n name (Ts.foldr .FunType (← sort s))
-    let p ← readCommands number (n + 1) ((name, item) :: items) rest
+    let (c, item) ← declare naming n name (Ts.foldr .FunType (← sort s))
+    let p ← readCommands naming (n + 1) ((name, item) :: items) rest
     some { p with constants := c :: p.constants }
   | n, items, .defineFun f params s body :: rest => do
     let name ← symbolName f
     if (items.lookup name).isSome then none else
     let names ← SmtLib.paramNames params
     let item ← readFunction items names (← (params.map (·.2)).mapM sort) (← sort s) body
-    readCommands number n ((name, item) :: items) rest
+    readCommands naming n ((name, item) :: items) rest
   | n, items, .declareDatatypes block :: rest => do
     let new ← datatypeItems block
     let names := new.map (·.1)
     if names.any (fun x => (items.lookup x).isSome) ∨ ¬ names.Nodup then none else
-    readCommands number n (new.foldl (fun items i => i :: items) items) rest
+    readCommands naming n (new.foldl (fun items i => i :: items) items) rest
   | n, items, .declareInstances block :: rest => do
     let new ← instanceItems block
     let names := new.map (·.1)
     if names.any (fun x => (items.lookup x).isSome) ∨ ¬ names.Nodup then none else
-    readCommands number n (new.foldl (fun items i => i :: items) items) rest
+    readCommands naming n (new.foldl (fun items i => i :: items) items) rest
   | n, items, .assertion F :: rest => do
-    let r ← read { items } F
+    let r ← readAssertion { items } F
     if r.sort ≠ .Bool then none else
-    let p ← readCommands number n items rest
+    let p ← readCommands naming n items rest
     some { p with assertions := r.term :: p.assertions, size := r.size + p.size }
   | n, items, .setLogic _ :: rest | n, items, .setInfo .. :: rest
-  | n, items, .setOption .. :: rest => readCommands number n items rest
+  | n, items, .setOption .. :: rest => readCommands naming n items rest
   | _, _, .declareSort .. :: _ | _, _, .defineSort .. :: _ | _, _, .exit :: _ => none
 
 /-- No two constants have the same name and sort in the Logos terms. -/
@@ -370,11 +390,11 @@ instance (cs : List Constant) : Decidable (Distinct cs) := by unfold Distinct; i
 
 /-- Read the first query of a file, given the instances of its datatypes with parameters and of
 its declared sorts that take sorts. -/
-def readProblem (number : Nat → String → Nat) (text : String) (instances : List Instance := []) :
+def readProblem (naming : Nat → String → native_String) (text : String) (instances : List Instance := []) :
     Option Problem := do
   let xs ← Lexer.readText .proof text
   let cs ← SmtLib.Syntax.problem xs
-  let p ← readCommands number 0 [] (← SmtLib.Syntax.expandSorts cs instances)
+  let p ← readCommands naming 0 [] (← SmtLib.Syntax.expandSorts cs instances)
   if Distinct p.constants then some p else none
 
 /-- How large a problem may be, with every `let` written out, for a checker to compare its
@@ -636,7 +656,7 @@ theorem readAtom_ok {scope : Scope} {ρ : Env (smt M)} {W : SmtModel} {a : Strin
         | none =>
           simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
           obtain ⟨g, hg, h⟩ := h
-          obtain ⟨f, hf, hfg⟩ := builder_agrees M hg
+          obtain ⟨f, hf, hfg⟩ := Dialect.builder_agrees hg M
           obtain ⟨hr, heval⟩ := build_ok hfg (by simp) h
           refine ⟨hr, ?_⟩
           simp only [smt, hf, Option.map_some, Option.bind_eq_bind, Option.bind_some]
@@ -671,9 +691,11 @@ theorem Related.lookup {W : SmtModel} {items : List (String × Item)} {ρ : Env 
   | none => exact .none
   | some x => exact h x
 
-theorem readApplication_ok {scope : Scope} {ρ : Env (smt M)} {W : SmtModel} {f : String}
+theorem readApplication_ok {builder : String → Option Builder}
+    (hb : ∀ {x g}, builder x = some g → ∀ M, ∃ f, operators.lookup x = some f ∧ Builds M f g)
+    {scope : Scope} {ρ : Env (smt M)} {W : SmtModel} {f : String}
     {args : List Read} {r : Read} (hW : World M I D W) (hρ : Related M I D W scope.items ρ)
-    (hargs : ∀ a ∈ args, a.Ok M I D) (h : readApplication scope f args = some r) :
+    (hargs : ∀ a ∈ args, a.Ok M I D) (h : readApplication builder scope f args = some r) :
     r.Ok M I D ∧
       SmtLib.applyName (smt M) ρ f (valuesOf W args) = some (__smtx_model_eval W r.term) := by
   simp only [readApplication, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -687,7 +709,7 @@ theorem readApplication_ok {scope : Scope} {ρ : Env (smt M)} {W : SmtModel} {f 
   | none =>
     simp only [Option.bind_eq_some_iff] at h
     obtain ⟨g, hg, h⟩ := h
-    obtain ⟨f, hf, hfg⟩ := builder_agrees M hg
+    obtain ⟨f, hf, hfg⟩ := hb hg M
     obtain ⟨hr, heval⟩ := build_ok hfg hargs h
     refine ⟨hr, ?_⟩
     simp only [smt, hf, Option.map_some, Option.bind_some]
@@ -773,20 +795,54 @@ private theorem bool_iff {p : Prop} {b : Bool} :
     (smt M).bool p = .Boolean b ↔ (p ↔ b = true) := by
   cases b <;> simp [smt]
 
-private theorem eval_exists_iff (W : SmtModel) (x : native_String) (T : SmtType) (b : SmtTerm) :
-    __smtx_model_eval W (.exists x T b) =
-      (smt M).bool (∃ v, __smtx_typeof_value v = T ∧ __smtx_value_canonical W.usortDom v = true ∧
+/-- `quantifier` evaluates to whether the body is true for every value, or for some value. -/
+private theorem eval_quantifier {W : SmtModel} (hW : World M I D W) (x : native_String)
+    (T : SmtType) (b : SmtTerm) :
+    __smtx_model_eval W (quantifier x T b) = (smt M).bool (
+      if Dialect.primitiveForall then ∀ v, InSort M T v →
+        __smtx_model_eval (native_model_push W x T v) b = .Boolean true
+      else ∃ v, InSort M T v ∧
         __smtx_model_eval (native_model_push W x T v) b = .Boolean true) := by
-  simp only [__smtx_model_eval, smt]
-  split <;> rename_i h <;> simp [h]
+  have h : ∀ v, InSort M T v ↔
+      __smtx_typeof_value v = T ∧ __smtx_value_canonical W.usortDom v = true := by
+    intro v
+    rw [hW.domain]
+    rfl
+  simp only [h, and_assoc, and_imp]
+  unfold quantifier
+  split <;> simp only [__smtx_model_eval] <;> split <;> rename_i h
+  · exact (bool_iff.mpr (iff_of_true h rfl)).symm
+  · exact (bool_iff.mpr (iff_of_false h (by simp))).symm
+  · exact (bool_iff.mpr (iff_of_true h rfl)).symm
+  · exact (bool_iff.mpr (iff_of_false h (by simp))).symm
 
-/-- What a quantifier's body must satisfy, and what the quantifier then does. A universal
-one is read as the negation of an existential one, so its term has the opposite value. -/
+/-- A quantifier and its dual. For each value, `Q` is what the body of the checker's quantifier is,
+and `P` is what the body in the file is. -/
+private theorem dual {S P Q : SmtValue → Prop} (universal primitive : Bool)
+    (h : ∀ v, S v → (Q v ↔ (P v ↔ universal = primitive))) :
+    ∃ b, (if universal then some ((smt M).bool (∀ v, S v → P v))
+        else some ((smt M).bool (∃ v, S v ∧ P v))) = some (.Boolean b) ∧
+      (smt M).bool (if primitive then ∀ v, S v → Q v else ∃ v, S v ∧ Q v) =
+        .Boolean (b ^^ (universal != primitive)) := by
+  classical
+  have hall : (∀ v, S v → Q v) ↔ ∀ v, S v → (P v ↔ universal = primitive) :=
+    forall_congr' fun v => imp_congr_right (h v)
+  have hsome : (∃ v, S v ∧ Q v) ↔ ∃ v, S v ∧ (P v ↔ universal = primitive) :=
+    exists_congr fun v => and_congr_right (h v)
+  rw [hall, hsome]
+  refine ⟨decide (if universal then ∀ v, S v → P v else ∃ v, S v ∧ P v), ?_, ?_⟩
+  · split <;> exact congrArg some (bool_iff.mpr (by simp))
+  · cases universal <;> cases primitive <;> exact bool_iff.mpr (by simp)
+
+/-- What a quantifier's body must satisfy, and what the quantifier then does. One that is not
+the checker's operator is read as the negation of the other one, so its term has the opposite
+value. -/
 def QuantifierOk (M : SmtModel) (I : String → SmtValue) (D : List Constant) (universal : Bool)
     (read : Scope → Option Read) (value : Env (smt M) → Option SmtValue) : Prop :=
   ∀ {scope ρ W r}, World M I D W → Related M I D W scope.items ρ → read scope = some r →
     r.Ok M I D ∧ r.sort = .Bool ∧
-      ∃ b : Bool, value ρ = some (.Boolean b) ∧ __smtx_model_eval W r.term = .Boolean (b ^^ universal)
+      ∃ b : Bool, value ρ = some (.Boolean b) ∧ __smtx_model_eval W r.term =
+        .Boolean (b ^^ isDual universal)
 
 theorem readQuantifier_ok {universal : Bool} {body : Scope → Option Read}
     {value : Env (smt M) → Option SmtValue} (h : QuantifierOk M I D universal body value)
@@ -806,59 +862,61 @@ theorem readQuantifier_ok {universal : Bool} {body : Scope → Option Read}
     have step : ∀ {v}, InSort M T v → r'.Ok M I D ∧ r'.sort = .Bool ∧
         ∃ b : Bool, SmtLib.quantify (smt M) universal value (ρ.bind x' (.val v)) rest =
             some (.Boolean b) ∧
-          __smtx_model_eval (native_model_push W y T v) r'.term = .Boolean (b ^^ universal) :=
+          __smtx_model_eval (native_model_push W y T v) r'.term =
+            .Boolean (b ^^ isDual universal) :=
       fun hv => ih (hW.push y hwf hv) (bind_related hW hρ hwf hv hb) hr'
     have hsome : InSort M T (W.values ⟨true, [], T⟩) :=
       ⟨hW.wf.1 _ _ _ hwf, hW.domain ▸ hW.wf.2.1 _ _ _ hwf⟩
     obtain ⟨hok, hbool, _⟩ := step hsome
     refine ⟨⟨?_, by simp, ?_⟩, rfl, ?_⟩
-    · simp [__smtx_typeof, hok.sort, hbool, __smtx_typeof_guard_wf, native_ite, native_Teq, hwf]
+    · unfold quantifier
+      split <;>
+        simp [__smtx_typeof, hok.sort, hbool, __smtx_typeof_guard_wf, native_ite, native_Teq, hwf]
     · intro W W' hW hW' hfree
-      simp only [eval_exists_iff (M := M)]
-      congr 1
-      refine propext (exists_congr fun v => ?_)
-      rw [hW.domain, hW'.domain]
-      refine and_congr_right fun h1 => and_congr_right fun h2 => ?_
-      rw [hok.stable (hW.push y hwf ⟨h1, h2⟩) (hW'.push y hwf ⟨h1, h2⟩) ?_]
-      intro u hu
-      by_cases he : u = (y, T)
-      · subst he
-        rw [push_same, push_same]
-      · rw [push_other _ _ he, push_other _ _ he]
-        exact hfree u (by simp [hu, he])
+      have hbody : ∀ v, InSort M T v → __smtx_model_eval (native_model_push W y T v) r'.term =
+          __smtx_model_eval (native_model_push W' y T v) r'.term := by
+        intro v hv
+        refine hok.stable (hW.push y hwf hv) (hW'.push y hwf hv) fun u hu => ?_
+        by_cases he : u = (y, T)
+        · subst he
+          rw [push_same, push_same]
+        · rw [push_other _ _ he, push_other _ _ he]
+          exact hfree u (by simp [hu, he])
+      have hall : (∀ v, InSort M T v →
+            __smtx_model_eval (native_model_push W y T v) r'.term = .Boolean true) ↔
+          ∀ v, InSort M T v →
+            __smtx_model_eval (native_model_push W' y T v) r'.term = .Boolean true :=
+        forall_congr' fun v => imp_congr_right fun hv => by rw [hbody v hv]
+      have hsome : (∃ v, InSort M T v ∧
+            __smtx_model_eval (native_model_push W y T v) r'.term = .Boolean true) ↔
+          ∃ v, InSort M T v ∧
+            __smtx_model_eval (native_model_push W' y T v) r'.term = .Boolean true :=
+        exists_congr fun v => and_congr_right fun hv => by rw [hbody v hv]
+      simp only [eval_quantifier hW, eval_quantifier hW', hall, hsome]
+      rfl
     · simp only [SmtLib.quantify, hx, Option.bind_eq_bind, Option.bind_some,
-        show (smt M).sort s = some T from hT, eval_exists_iff (M := M), hW.domain]
-      have inner : ∀ v, (__smtx_typeof_value v = T ∧ __smtx_value_canonical M.usortDom v = true ∧
-          __smtx_model_eval (native_model_push W y T v) r'.term = .Boolean true) ↔
-          InSort M T v ∧ ((SmtLib.quantify (smt M) universal value (ρ.bind x' (.val v)) rest =
-            some (smt M).true) ↔ universal = false) := by
-        intro v
-        rw [← and_assoc]
-        refine and_congr_right fun hv => ?_
+        show (smt M).sort s = some T from hT, eval_quantifier hW]
+      have inner : ∀ v, InSort M T v →
+          (__smtx_model_eval (native_model_push W y T v) r'.term = .Boolean true ↔
+          ((SmtLib.quantify (smt M) universal value (ρ.bind x' (.val v)) rest =
+            some (smt M).true) ↔ universal = Dialect.primitiveForall)) := by
+        intro v hv
         obtain ⟨_, _, b, hq, he⟩ := step hv
-        rw [he, hq]
+        rw [he, hq, isDual]
         have ht : (smt M).true = .Boolean true := bool_iff.mpr (by simp)
         have hb : (some (.Boolean b) : Option (smt M).Val) = some (smt M).true ↔ b = true := by
           rw [ht]
           exact ⟨fun h => by injection h with h; injection h, fun h => h ▸ rfl⟩
         rw [hb]
-        cases b <;> cases universal <;> simp
+        cases b <;> cases universal <;> cases Dialect.primitiveForall <;> simp
       -- The body has a value, whatever the value of the variable.
       have hvalue : ¬(smt M).requires (∀ v, (smt M).inSort T v →
           (SmtLib.quantify (smt M) universal value (ρ.bind x' (.val v)) rest).isSome) = false := by
         refine fun h => @of_decide_eq_false _ (Classical.propDecidable _) h fun v hv => ?_
         obtain ⟨_, _, b, hq, _⟩ := step hv
         exact hq ▸ rfl
-      simp only [inner]
-      cases universal with
-      | false =>
-        refine ⟨_, (ite_eq_right hvalue).trans rfl, bool_iff.mpr ?_⟩
-        simp
-        exact Iff.rfl
-      | true =>
-        refine ⟨_, (ite_eq_right hvalue).trans rfl, bool_iff.mpr ?_⟩
-        simp
-        exact Iff.rfl
+      exact (dual universal Dialect.primitiveForall inner).imp fun b h =>
+        ⟨(ite_eq_right hvalue).trans h.1, h.2⟩
 
 /-! ## Expressions -/
 
@@ -893,6 +951,45 @@ private theorem eval_not {W : SmtModel} {t : SmtTerm} {b : Bool}
   simp only [__smtx_model_eval, h]
   rfl
 
+private theorem notIf_ok {r : Read} (d : Bool) (h : r.Ok M I D) (hb : r.sort = .Bool) :
+    (r.notIf d).Ok M I D ∧ (r.notIf d).sort = .Bool ∧ ∀ {W b},
+      __smtx_model_eval W r.term = .Boolean b →
+        __smtx_model_eval W (r.notIf d).term = .Boolean (b ^^ d) := by
+  cases d with
+  | false => exact ⟨h, hb, fun h => by simpa [Read.notIf] using h⟩
+  | true => exact ⟨not_ok h hb, hb, fun h => by simpa [Read.notIf] using eval_not h⟩
+
+/-- `forall` or `exists`, as the checker's operator or as its dual. -/
+private theorem quantified_ok {universal : Bool} {vars : List SortedVar}
+    {body : Scope → Option Read} {value : Env (smt M) → Option SmtValue}
+    (hbody : ∀ {scope : Scope} {ρ : Env (smt M)} {W : SmtModel} {r : Read}, World M I D W →
+      Related M I D W scope.items ρ → body scope = some r →
+      r.Ok M I D ∧ value ρ = some (__smtx_model_eval W r.term))
+    {scope : Scope} {ρ : Env (smt M)} {W : SmtModel} {r : Read} (hW : World M I D W)
+    (hρ : Related M I D W scope.items ρ)
+    (h : (readQuantifier (fun inner => (body inner).bind fun r =>
+        if r.sort = .Bool then some (r.notIf (isDual universal)) else none)
+      scope vars).bind (fun r => some (r.notIf (isDual universal))) = some r) :
+    r.Ok M I D ∧
+      SmtLib.quantify (smt M) universal value ρ vars = some (__smtx_model_eval W r.term) := by
+  generalize hd : isDual universal = d at h
+  obtain ⟨r', hr', h⟩ := Option.bind_eq_some_iff.mp h
+  obtain rfl := Option.some.inj h
+  obtain ⟨hok, hb, b, hq, he⟩ := readQuantifier_ok (universal := universal) (value := value) (by
+    intro scope ρ W r hW hρ hr
+    obtain ⟨r', hr', hr⟩ := Option.bind_eq_some_iff.mp hr
+    split at hr <;> try contradiction
+    rename_i hb
+    obtain rfl := Option.some.inj hr
+    obtain ⟨hok, hv⟩ := hbody hW hρ hr'
+    obtain ⟨b, he⟩ := eval_boolean hW hok hb
+    obtain ⟨hok', hb', he'⟩ := notIf_ok d hok hb
+    exact ⟨hok', hb', b, hv.trans (congrArg some he), hd ▸ he' he⟩) vars hW hρ hr'
+  obtain ⟨hok', _, he'⟩ := notIf_ok d hok hb
+  refine ⟨hok', hq.trans (congrArg some ?_)⟩
+  rw [he' he, hd]
+  cases b <;> cases d <;> rfl
+
 mutual
 
 /-- What an expression is read as has the value that the expression denotes. -/
@@ -909,44 +1006,18 @@ theorem read_ok : ∀ (e : Expr) {scope : Scope} {ρ : Env (smt M)} {W : SmtMode
     obtain ⟨hr, hv⟩ := read_ok body hW (replace_related hrel hρ) h
     exact ⟨hr, by simp only [SmtLib.denote, hes, Option.bind_eq_bind, Option.bind_some]; exact hv⟩
   | .forallE vars body, scope, ρ, W, r, hW, hρ, h => by
-    simp only [read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-    obtain ⟨r', hr', h⟩ := h
-    obtain rfl := Option.some.inj h
-    obtain ⟨hok, hb, b, hq, he⟩ := readQuantifier_ok (universal := true)
-      (value := fun ρ => SmtLib.denote (smt M) ρ body) (by
-        intro scope ρ W r hW hρ hr
-        simp only [Option.bind_eq_some_iff] at hr
-        obtain ⟨r', hr', hr⟩ := hr
-        split at hr <;> try contradiction
-        rename_i hb
-        obtain rfl := Option.some.inj hr
-        obtain ⟨hok, hv⟩ := read_ok body hW hρ hr'
-        obtain ⟨b, he⟩ := eval_boolean hW hok hb
-        exact ⟨not_ok hok hb, hb, b, hv.trans (congrArg some he), by simpa using eval_not he⟩) vars hW hρ hr'
-    refine ⟨not_ok hok hb, ?_⟩
+    simp only [read] at h
     simp only [SmtLib.denote]
-    exact hq.trans (congrArg some (by simpa using (eval_not he).symm))
+    exact quantified_ok (fun hW hρ hr => read_ok body hW hρ hr) hW hρ h
   | .existsE vars body, scope, ρ, W, r, hW, hρ, h => by
-    simp only [read, Option.bind_eq_bind] at h
-    obtain ⟨hok, hb, b, hq, he⟩ := readQuantifier_ok (universal := false)
-      (value := fun ρ => SmtLib.denote (smt M) ρ body) (by
-        intro scope ρ W r hW hρ hr
-        simp only [Option.bind_eq_some_iff] at hr
-        obtain ⟨r', hr', hr⟩ := hr
-        split at hr <;> try contradiction
-        rename_i hb
-        obtain rfl := Option.some.inj hr
-        obtain ⟨hok, hv⟩ := read_ok body hW hρ hr'
-        obtain ⟨b, he⟩ := eval_boolean hW hok hb
-        exact ⟨hok, hb, b, hv.trans (congrArg some he), by simpa using he⟩) vars hW hρ h
-    refine ⟨hok, ?_⟩
+    simp only [read] at h
     simp only [SmtLib.denote]
-    exact hq.trans (congrArg some (by simpa using he.symm))
+    exact quantified_ok (fun hW hρ hr => read_ok body hW hρ hr) hW hρ h
   | .app f args, scope, ρ, W, r, hW, hρ, h => by
     simp only [read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨rs, hrs, h⟩ := h
     obtain ⟨hok, hv⟩ := readAll_ok args hW hρ hrs
-    obtain ⟨hr, hv'⟩ := readApplication_ok hW hρ hok h
+    obtain ⟨hr, hv'⟩ := readApplication_ok Dialect.builder_agrees hW hρ hok h
     exact ⟨hr, by simp only [SmtLib.denote, hv, Option.bind_eq_bind]; exact hv'⟩
   | .indexed f indices args, scope, ρ, W, r, hW, hρ, h => by
     simp only [read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -961,7 +1032,7 @@ theorem read_ok : ∀ (e : Expr) {scope : Scope} {ρ : Env (smt M)} {W : SmtMode
     | none =>
       simp only [Option.bind_eq_some_iff] at h
       obtain ⟨g, hg, h⟩ := h
-      obtain ⟨m, hm, hmg⟩ := indexed_agrees M hg
+      obtain ⟨m, hm, hmg⟩ := Dialect.indexedBuilder_agrees hg M
       obtain ⟨hr, hv'⟩ := build_ok hmg hok h
       exact ⟨hr, by
         simp only [show (smt M).indexed f indices =
@@ -1026,6 +1097,19 @@ theorem readBindings_ok : ∀ (bs : List (String × Expr)) {scope : Scope} {ρ :
 
 end
 
+theorem readAssertion_ok {F : Expr} {scope : Scope} {ρ : Env (smt M)} {W : SmtModel} {r : Read}
+    (hW : World M I D W) (hρ : Related M I D W scope.items ρ)
+    (h : readAssertion scope F = some r) :
+    r.Ok M I D ∧ SmtLib.denote (smt M) ρ F = some (__smtx_model_eval W r.term) := by
+  unfold readAssertion at h
+  split at h
+  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨rs, hrs, h⟩ := h
+    obtain ⟨hok, hv⟩ := readAll_ok _ hW hρ hrs
+    obtain ⟨hr, hv'⟩ := readApplication_ok Dialect.assertedBuilder_agrees hW hρ hok h
+    exact ⟨hr, by simp only [SmtLib.denote, hv, Option.bind_eq_bind]; exact hv'⟩
+  · exact read_ok F hW hρ h
+
 /-! ## Commands -/
 
 theorem Related.isSome {W : SmtModel} {items : List (String × Item)} {ρ : Env (smt M)}
@@ -1046,19 +1130,20 @@ theorem SameNames.bind {items : List (String × Item)} {ρ : Env (smt M)} (h : S
   · have : (y == x) = false := by simpa using hy
     simpa [Env.bind, hy, List.lookup_cons, this] using h y
 
-theorem declare_ok {number : Nat → String → Nat} {n : Nat} {name : String} {T : SmtType}
-    {c : Constant} {i : Item} (h : declare number n name T = some (c, i)) :
-    c.name = name ∧ c.sort = T ∧ ((∃ k, c.id = native_uconst_id k) ∧ __smtx_type_wf c.sort) ∧
+theorem declare_ok {naming : Nat → String → native_String} {n : Nat} {name : String} {T : SmtType}
+    {c : Constant} {i : Item} (h : declare naming n name T = some (c, i)) :
+    c.name = name ∧ c.sort = T ∧ (reserved c.id = false ∧ __smtx_type_wf c.sort) ∧
       (c ∈ D → ∀ {W}, World M I D W → ItemOk M I D W i (.val (I name))) := by
   simp only [declare] at h
   split at h <;> try contradiction
-  rename_i hT
+  rename_i hc
+  obtain ⟨hT, hid⟩ := hc
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
   have hwf : __smtx_type_wf T = true := by
     by_contra hn
     refine hT.2 (hT.1.symm.trans ?_)
     simp [__smtx_typeof, __smtx_typeof_guard_wf, native_ite, hn]
-  refine ⟨rfl, rfl, ⟨⟨_, rfl⟩, hwf⟩, fun hc W hW => ?_⟩
+  refine ⟨rfl, rfl, ⟨hid, hwf⟩, fun hc W hW => ?_⟩
   have hv := hW.constants _ hc
   dsimp only at hv
   rw [← hv]
@@ -1079,7 +1164,7 @@ were in scope already. -/
 structure CommandsOk (M : SmtModel) (I : String → SmtValue) (D : List Constant)
     (ρ : Env (smt M)) (P : Prop) (p : Problem) (r : Reading (smt M)) : Prop where
   sorted : r.sorted ↔ ∀ c ∈ p.constants, InSort M c.sort (I c.name)
-  ids : ∀ c ∈ p.constants, (∃ k, c.id = native_uconst_id k) ∧ __smtx_type_wf c.sort
+  ids : ∀ c ∈ p.constants, reserved c.id = false ∧ __smtx_type_wf c.sort
   fresh : ∀ c ∈ p.constants, ρ c.name = none
   names : p.constants.Pairwise (·.name ≠ ·.name)
   assertions : P → p.constants ⊆ D → ∀ {W}, World M I D W →
@@ -1376,9 +1461,9 @@ private theorem bindEntries_none : ∀ {es : List (String × Entry (smt M))} {ρ
     by_cases hy : x = y <;> simp [Env.bind, hy] at this
     exact this
 
-theorem readCommands_ok {number : Nat → String → Nat} (cs : List Command) :
+theorem readCommands_ok {naming : Nat → String → native_String} (cs : List Command) :
     ∀ {n : Nat} {items : List (String × Item)} {ρ : Env (smt M)} {p : Problem} {P : Prop},
-      readCommands number n items cs = some p → SameNames items ρ →
+      readCommands naming n items cs = some p → SameNames items ρ →
       (P → ∀ {W}, World M I D W → Related M I D W items ρ) →
       ∃ r, SmtLib.meaning (smt M) I ρ cs = some r ∧ CommandsOk M I D ρ P p r := by
   induction cs with
@@ -1386,9 +1471,9 @@ theorem readCommands_ok {number : Nat → String → Nat} (cs : List Command) :
   | cons c rest ih =>
     intro n items ρ p P h hnames hρ
     -- A symbol declared with the sort `T`.
-    have declared : ∀ {name T k i p'} {ok : Prop}, declare number n name T = some (k, i) →
+    have declared : ∀ {name T k i p'} {ok : Prop}, declare naming n name T = some (k, i) →
         (items.lookup name).isSome = false →
-        readCommands number (n + 1) ((name, i) :: items) rest = some p' →
+        readCommands naming (n + 1) ((name, i) :: items) rest = some p' →
         p = { p' with constants := k :: p'.constants } → (ok ↔ InSort M T (I name)) →
         ∃ r, SmtLib.meaning (smt M) I (ρ.bind name (.val (I name))) rest = some r ∧
           CommandsOk M I D ρ P p { r with sorted := ok ∧ r.sorted } := by
@@ -1529,7 +1614,7 @@ theorem readCommands_ok {number : Nat → String → Nat} (cs : List Command) :
       refine ⟨{ r with assertions := SmtLib.denote (smt M) ρ F :: r.assertions }, ?_, ?_⟩
       · simp only [SmtLib.meaning, hr, Option.bind_eq_bind, Option.bind_some]
       · refine ⟨hcs.sorted, hcs.ids, hcs.fresh, hcs.names, fun hP hD W hW => ?_⟩
-        have hv := (read_ok F hW (hρ hP hW) ht).2
+        have hv := (readAssertion_ok hW (hρ hP hW) ht).2
         simp only [List.map_cons, ← hcs.assertions hP hD hW]
         exact congrArg (· :: r.assertions) hv
     | setLogic l => exact ih h hnames hρ
@@ -1565,7 +1650,7 @@ private theorem Distinct.eq : ∀ {cs : List Constant}, Distinct cs → ∀ {c d
     · exact ih hc' hd' hid hs
 
 theorem withConstants_world (hM : model_wf M) (hD : Distinct D)
-    (hids : ∀ c ∈ D, (∃ k, c.id = native_uconst_id k) ∧ __smtx_type_wf c.sort)
+    (hids : ∀ c ∈ D, reserved c.id = false ∧ __smtx_type_wf c.sort)
     (hI : ∀ c ∈ D, InSort M c.sort (I c.name)) : World M I D (withConstants M I D) := by
   have hvalues : ∀ isVar s T, __smtx_type_wf T = true →
       InSort M T ((withConstants M I D).values ⟨isVar, s, T⟩) := by
@@ -1586,8 +1671,9 @@ theorem withConstants_world (hM : model_wf M) (hD : Distinct D)
     · rename_i c hc
       have hkey := List.find?_some hc
       simp only [model_key, SmtModelKey.mk.injEq, decide_eq_true_eq] at hkey
-      obtain ⟨⟨k, hk⟩, _⟩ := hids c (List.mem_of_find?_eq_some hc)
-      exact absurd (hkey.2.1.trans hk) (hs k)
+      have hid := (hids c (List.mem_of_find?_eq_some hc)).1
+      rw [← hkey.2.1, hs] at hid
+      contradiction
     · rfl
   · intro c hc
     simp only [native_model_lookup, withConstants]
@@ -1601,8 +1687,8 @@ theorem withConstants_world (hM : model_wf M) (hD : Distinct D)
       simp at this
 
 /-- What `readProblem` returns, given a model and values for the constants. -/
-theorem readProblem_ok {number : Nat → String → Nat} {text : String} {instances : List Instance}
-    {p : Problem} (h : readProblem number text instances = some p) :
+theorem readProblem_ok {naming : Nat → String → native_String} {text : String} {instances : List Instance}
+    {p : Problem} (h : readProblem naming text instances = some p) :
     Distinct p.constants ∧ ∃ xs, Lexer.Reads .proof text.toList xs ∧
       ∀ (M : SmtModel) (I : String → SmtValue),
         ∃ r, SmtLib.problemMeaning (smt M) I .empty xs instances = some r ∧
@@ -1631,8 +1717,8 @@ private theorem names_eq : ∀ {cs : List Constant}, cs.Pairwise (·.name ≠ ·
     · exact ih hc' hd' hn
 
 /-- If a model makes every assertion true, the text is satisfiable. -/
-theorem satisfiableText {number : Nat → String → Nat} {text : String} {instances : List Instance}
-    {p : Problem} (h : readProblem number text instances = some p) (hM : model_wf M)
+theorem satisfiableText {naming : Nat → String → native_String} {text : String} {instances : List Instance}
+    {p : Problem} (h : readProblem naming text instances = some p) (hM : model_wf M)
     (ht : ∀ t ∈ p.assertions, __smtx_model_eval M t = .Boolean true) : SatisfiableText text := by
   obtain ⟨hd, xs, hxs, hp⟩ := readProblem_ok h
   -- Each symbol has the value that the model gives its constant.
@@ -1660,8 +1746,8 @@ theorem satisfiableText {number : Nat → String → Nat} {text : String} {insta
     exact congrArg some (bool_iff.mpr (by simp)).symm
 
 /-- If no model makes every assertion true, the text is unsatisfiable. -/
-theorem unsatisfiableText {number : Nat → String → Nat} {text : String} {instances : List Instance}
-    {p : Problem} (h : readProblem number text instances = some p)
+theorem unsatisfiableText {naming : Nat → String → native_String} {text : String} {instances : List Instance}
+    {p : Problem} (h : readProblem naming text instances = some p)
     (hf : ∀ W, model_wf W → ¬∀ t ∈ p.assertions, __smtx_model_eval W t = .Boolean true) :
     UnsatisfiableText text := by
   obtain ⟨hd, xs, hxs, hp⟩ := readProblem_ok h

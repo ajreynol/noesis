@@ -4,8 +4,8 @@
 
 Noesis connects solver and proof checker answers to the **original input
 text**. It targets SMT-LIB problems and the CPC proofs that cvc5 emits in
-safe mode. Telos and Kairos prove results about parsed terms. Noesis reads
-the input independently and checks that the terms agree. Lean proves what
+safe mode. Telos, Eremos and Kairos prove results about parsed terms. Noesis
+reads the input independently and checks that the terms agree. Lean proves what
 each successful Noesis call means.
 
 | Input to Noesis | Result | What Lean proves |
@@ -90,6 +90,13 @@ meaning of the operators from Logos. The specification explains
 ```sh
 probes/telos/run.sh "$telos" theories solve problem.smt2
 probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
+```
+
+The same reader checks answers of [Eremos](docs/spec.md#eremos) about Booleans,
+integers, reals, declared sorts, functions and quantifiers.
+
+```sh
+probes/eremos/run.sh /path/to/eremos/verification solve problem.smt2
 ```
 
 ## The name

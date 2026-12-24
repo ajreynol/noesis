@@ -21,7 +21,7 @@ open Telos.Preprocess (inputNode)
 open Telos.Solver (Answer)
 
 /-- Telos reads `(- 1)` for a real as a constant, and `(and p)` as `p`. -/
-instance : Style := ⟨true, true⟩
+instance : Dialect := cpc { negativeConstants := true, dropsUnits := true, castsInside := true }
 
 /-- What a definite answer says about the text. -/
 def Correct (text : String) : Answer → Prop
@@ -32,8 +32,8 @@ def Correct (text : String) : Answer → Prop
 /-- The SMT term that Telos's theorem gives a node. -/
 def termOf (n : Node) : SmtTerm := __eo_to_smt n.toEo
 
-theorem correct_of_equal {number text instances p sc ns u viaSat answer}
-    (hp : readProblem number text instances = some p) (hn : inputAssertions sc = .ok ns)
+theorem correct_of_equal {naming text instances p sc ns u viaSat answer}
+    (hp : readProblem naming text instances = some p) (hn : inputAssertions sc = .ok ns)
     (he : ns.map termOf = p.assertions)
     (hs : Telos.Frontend.solve sc u viaSat = .ok answer) : Correct text answer := by
   have holds : ∀ {M : SmtModel}, model_wf M → (TrueIn M (inputNode ns).toEo ↔
@@ -61,8 +61,8 @@ theorem correct_of_equal {number text instances p sc ns u viaSat answer}
 
 /-- Telos numbers a symbol by its spelling. It keeps the bars of `|a b|`, which Noesis
 removes. -/
-def number (_ : Nat) (name : String) : Nat :=
-  Telos.constId (Telos.Frontend.unquote ("|" ++ name ++ "|"))
+def naming (_ : Nat) (name : String) : native_String :=
+  native_uconst_id (Telos.constId (Telos.Frontend.unquote ("|" ++ name ++ "|")))
 
 /-- Telos's script is not trusted: its assertions must be the terms that Noesis reads. The
 instances come from Telos's terms, and are not trusted either. -/
@@ -71,7 +71,7 @@ def certify (text : String) (sc : Script) (u : Telos.Preprocess.UserOptions := {
   match hn : inputAssertions sc with
   | .error msg => throw msg
   | .ok ns =>
-    let compare {instances p} (hp : readProblem number text instances = some p) :
+    let compare {instances p} (hp : readProblem naming text instances = some p) :
         Except String { a : Answer // Correct text a } :=
       if p.size > maxSize then throw "this problem is too large to compare without sharing" else
       if he : ns.map termOf = p.assertions then
@@ -79,10 +79,10 @@ def certify (text : String) (sc : Script) (u : Telos.Preprocess.UserOptions := {
         | .error msg => throw msg
         | .ok a => return ⟨a, correct_of_equal hp hn he hs⟩
       else throw "Noesis and Telos read this problem differently"
-    match hp : readProblem number text with
+    match hp : readProblem naming text with
     | some _ => compare hp
     | none =>
-      match hp : readProblem number text (Search.findInstances text (ns.map (·.toEo))) with
+      match hp : readProblem naming text (Search.findInstances text (ns.map (·.toEo))) with
       | some _ => compare hp
       | none => throw "Noesis cannot read this problem"
 

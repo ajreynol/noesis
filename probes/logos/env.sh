@@ -29,11 +29,15 @@ build_logos_bridge() {
   lean -R "$root/probes/logos" -o "$out/LogosBridge.olean" "$root/probes/logos/LogosBridge.lean"
 }
 
-# The theories that Logos defines, the reader of problem texts in them, and the search for the
-# instances of their sort symbols.
+# The theories that Logos defines, and the reader of problem texts in them.
 build_logos_reader() {
   local module
-  for module in Theories ReaderTerms ReaderOperators Reader Instances; do
+  for module in Theories ReaderTerms ReaderOperators Reader; do
     lean -R "$root/probes/logos" -o "$out/$module.olean" "$root/probes/logos/$module.lean"
   done
+}
+
+# The search for the instances of sort symbols, in the terms of a checker of CPC proofs.
+build_logos_instances() {
+  lean -R "$root/probes/logos" -o "$out/Instances.olean" "$root/probes/logos/Instances.lean"
 }

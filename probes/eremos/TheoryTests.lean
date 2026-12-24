@@ -1,0 +1,106 @@
+import EremosTheories
+
+open Noesis Noesis.LogosTheories Noesis.EremosTheories
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  for thm in #[``solve_unsat_correct, ``solve_sat_correct] do
+    let axioms ← Lean.collectAxioms thm
+    for ax in axioms do
+      unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "{thm} depends on unexpected axiom {ax}"
+    IO.println s!"{thm} axioms: {axioms}"
+
+private def unsatCases : List (String × String) := [
+  ("connectives", "(declare-const p Bool) (declare-const q Bool) (declare-const r Bool)
+    (assert (=> p q r)) (assert (and p q (not r)))"),
+  ("one argument", "(declare-const p Bool) (assert (and p)) (assert (or (not p)))"),
+  ("xor", "(declare-const p Bool) (declare-const q Bool) (assert (xor p q true)) (assert p)
+    (assert (not q))"),
+  ("chains", "(declare-const x Int) (declare-const y Int) (assert (< 0 x y 2))"),
+  ("other chains", "(declare-const x Int) (declare-const y Int) (assert (> 2 x y 0))
+    (assert (>= x y x))"),
+  ("sums", "(declare-const x Int) (declare-const y Int) (assert (= (+ x y 1) (- x (- y) 1)))"),
+  ("products", "(declare-const x Int) (assert (= (* 2 x 3) 7))"),
+  ("negative numbers", "(declare-const x Int) (assert (= (- x) (- 3))) (assert (distinct x 3))"),
+  ("division", "(declare-const x Int) (assert (= x (- 7))) (assert (or (distinct (div x 2) (- 4))
+    (distinct (mod x 2) 1)))"),
+  ("absolute value", "(declare-const x Int) (assert (= x (- 5))) (assert (distinct (abs x) 5))"),
+  ("divisible", "(declare-const x Int) (assert ((_ divisible 3) x)) (assert (= (mod x 3) 1))"),
+  ("if-then-else", "(declare-const p Bool) (assert (= (ite p 1 2) 3))"),
+  ("distinct", "(declare-const x Int) (assert (distinct x 1 2)) (assert (<= 1 x 2))"),
+  ("distinct inside", "(declare-const x Int) (assert (and (distinct x 1 2) (<= 1 x 2)))"),
+  ("declared sort", "(declare-sort U 0) (declare-sort V 0) (declare-fun f (U) V)
+    (declare-const a U) (declare-const b U) (assert (= a b)) (assert (distinct (f a) (f b)))"),
+  ("distinct in a declared sort", "(declare-sort U 0) (declare-const a U) (declare-const b U)
+    (declare-const c U) (assert (distinct a b c)) (assert (= a c))"),
+  ("distinct in a declared sort, inside", "(declare-sort U 0) (declare-const a U)
+    (declare-const b U) (declare-const c U) (assert (and (distinct a b c) (= a c)))"),
+  ("two arguments", "(declare-fun f (Int Bool) Int) (assert (distinct (f 1 true) (f 1 (not false))))"),
+  ("let", "(declare-const x Int) (assert (let ((y (+ x 1))) (let ((x y)) (= x (+ y 1)))))"),
+  ("defined function", "(define-fun twice ((x Int)) Int (* 2 x)) (assert (= (twice 3) 7))"),
+  ("defined constant", "(declare-const x Int) (define-fun y () Int (+ x 1)) (assert (= x y))"),
+  ("defined sort", "(define-sort N () Int) (declare-const x N) (assert (distinct x x))"),
+  ("forall", "(declare-fun p (Int) Bool) (assert (forall ((x Int)) (p x))) (assert (not (p 3)))"),
+  ("exists", "(declare-fun p (Int) Bool) (assert (not (exists ((x Int) (y Int)) (p x))))
+    (assert (p 3))"),
+  ("nested quantifiers", "(declare-sort U 0) (declare-fun r (U U) Bool) (declare-const a U)
+    (assert (forall ((x U) (y U)) (r x y))) (assert (exists ((x U)) (not (r x a))))"),
+  ("capture", "(declare-fun r (Int Int) Bool) (assert (forall ((x Int))
+    (let ((z x)) (forall ((x Int)) (r z x))))) (assert (not (r 1 2)))"),
+  ("reals", "(declare-const x Real) (assert (< x 0.5)) (assert (> (* 2 x) 1))"),
+  ("numerals in a logic of reals", "(set-logic QF_LRA) (declare-const x Real) (assert (< x 1))
+    (assert (> (* 2 x) 2))"),
+  ("division of reals", "(declare-const x Real) (assert (= (/ x 2) (/ 1 3)))
+    (assert (distinct x (/ 2 3)))"),
+  ("integers and reals", "(declare-const n Int) (declare-const x Real) (assert (= x n))
+    (assert (= x 1.5))"),
+  ("rounding", "(declare-const x Real) (assert (= x 1.5)) (assert (or (is_int x)
+    (distinct (to_int x) 1) (distinct (to_real 1) 1.0)))")]
+
+private def satCases : List (String × String) := [
+  ("no assertions", ""),
+  ("integers", "(declare-const x Int) (assert (< 3 (* 2 x) 5))"),
+  ("division by 0", "(declare-const x Int) (assert (distinct (div x 0) (div (+ x 1) 0)))"),
+  ("functions", "(declare-sort U 0) (declare-fun f (U) U) (declare-const a U)
+    (assert (distinct a (f a) (f (f a))))"),
+  ("quoted symbol", "(declare-const |a b| Int) (assert (= |a b| 1))"),
+  ("reals", "(declare-const x Real) (assert (< 0 x (/ 1 1000)))")]
+
+/-- Eremos's answer must not be given for these texts. -/
+private def refused : List (String × String × String) := [
+  ("differently", "a symbol is declared after a function that uses the operator",
+    "(define-fun f ((x Real)) Int (to_int x)) (declare-fun to_int (Real) Int)
+    (assert (distinct (f 1.5) 1))"),
+  ("Noesis cannot", "a function uses a symbol that is declared after it",
+    "(define-fun f ((x Int)) Int (+ x y)) (declare-const y Int) (assert (= (f 1) y))"),
+  ("Noesis cannot", "a function that is not used has a wrong sort",
+    "(define-fun f ((x Int)) Bool x) (assert false)"),
+  ("Noesis cannot", "a quoted command", "(|assert| false)"),
+  ("Noesis cannot", "a reserved name", "(declare-const @x Int) (assert (distinct @x @x))"),
+  ("Eremos cannot", "strings", "(assert (= \"a\" \"b\"))"),
+  ("Eremos cannot", "a wrong sort", "(assert (+ 1 true))"),
+  ("no check-sat", "it exits", "(exit)")]
+
+private def name : Eremos.Result → String
+  | .sat _ => "sat" | .unsat => "unsat" | .unknown reason => s!"unknown ({reason})"
+
+/-- The solver is interpreted here, so it is slow. It needs few steps for these. -/
+private def answer (text : String) : Except String Eremos.Result :=
+  solve (text ++ "\n(check-sat)") { steps := 1000 }
+
+private def expect (expected : String) (cases : List (String × String)) : IO Unit := do
+  for (what, text) in cases do
+    match answer text with
+    | .ok a => unless name a == expected do throw (IO.userError s!"{what}: {name a}")
+    | .error msg => throw (IO.userError s!"{what}: {msg}")
+  IO.println s!"{cases.length} {expected} cases pass"
+
+def main : IO Unit := do
+  expect "unsat" unsatCases
+  expect "sat" satCases
+  for (reason, what, text) in refused do
+    match answer text with
+    | .ok a => throw (IO.userError s!"{what}: {name a}")
+    | .error msg =>
+      unless (msg.splitOn reason).length > 1 do throw (IO.userError s!"{what}: {msg}")
+  IO.println s!"{refused.length} other texts are refused"

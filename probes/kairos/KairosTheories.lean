@@ -15,13 +15,13 @@ open Smtm SmtEval LogosTheories
 
 /-- Logos's parser reads `(- 1)` for a real as the opposite of a constant, and `(and p)` as
 `(and p true)`. -/
-instance : Style := ⟨false, false⟩
+instance : Dialect := cpc { negativeConstants := false, dropsUnits := false, castsInside := true }
 
 /-- Logos's parser numbers the symbols from 1, in the order they are declared. -/
-def number (n : Nat) (_ : String) : Nat := n + 1
+def naming (n : Nat) (_ : String) : native_String := native_uconst_id (n + 1)
 
 theorem correct_of_equal {text : String} {instances : List SmtLib.Syntax.Instance} {p : Problem}
-    (q : Kairos.Input) (hp : readProblem number text instances = some p)
+    (q : Kairos.Input) (hp : readProblem naming text instances = some p)
     (he : q.toLogos.assertions.map __eo_to_smt = p.assertions)
     (hr : q.assertions.isSome = true) (hin : q.inReference = true)
     (hk : q.verdict = some true) (ht : q.translation = true) : UnsatisfiableText text := by
@@ -38,7 +38,7 @@ theorem correct_of_equal {text : String} {instances : List SmtLib.Syntax.Instanc
 reads. The instances come from those assertions, and are not trusted either. -/
 def certify (problem : String) (q : Kairos.Input) :
     Except String (PLift (UnsatisfiableText problem)) :=
-  let compare {instances p} (hp : readProblem number problem instances = some p) :
+  let compare {instances p} (hp : readProblem naming problem instances = some p) :
       Except String (PLift (UnsatisfiableText problem)) :=
     if p.size > maxSize then throw "this problem is too large to compare without sharing" else
     if he : q.toLogos.assertions.map __eo_to_smt = p.assertions then
@@ -51,10 +51,10 @@ def certify (problem : String) (q : Kairos.Input) :
         else throw "a proof assumption is absent from the reference"
       else throw "Kairos input has no reference"
     else throw "Noesis and Kairos read this problem differently"
-  match hp : readProblem number problem with
+  match hp : readProblem naming problem with
   | some _ => compare hp
   | none =>
-    match hp : readProblem number problem
+    match hp : readProblem naming problem
         (Search.findInstances problem q.toLogos.assertions) with
     | some _ => compare hp
     | none => throw "Noesis cannot read this problem"

@@ -31,6 +31,7 @@ lean -R "$src" -o "$out/TelosSolver.olean" "$src/TelosSolver.lean"
 if [[ $theories ]]; then
   shift
   build_logos_reader
+  build_logos_instances
   lean -R "$src" -o "$out/TelosTheories.olean" "$src/TelosTheories.lean"
 fi
 lean --run "$src/$main.lean" "$@"

@@ -169,26 +169,26 @@ private theorem number_eval (n : Int) (W : SmtModel) (T : SmtType) :
     __smtx_model_eval W (numberTerm n T) = number n T := by
   cases T <;> rfl
 
-private theorem div_eval : Evals2 M div .div := by
+theorem div_eval : Evals2 M div .div := by
   intro W a b hW
   simp only [__smtx_model_eval, div, hW.apply]
-  rw [hW.reserved _ _ (not_uconst (by decide))]
+  rw [hW.reserved _ _ (by decide)]
 
-private theorem mod_eval : Evals2 M mod .mod := by
+theorem mod_eval : Evals2 M mod .mod := by
   intro W a b hW
   simp only [__smtx_model_eval, mod, hW.apply]
-  rw [hW.reserved _ _ (not_uconst (by decide))]
+  rw [hW.reserved _ _ (by decide)]
 
-private theorem divide_eval : Evals2 M divide .qdiv := by
+theorem divide_eval : Evals2 M divide .qdiv := by
   intro W a b hW
   simp only [__smtx_model_eval, divide, hW.apply]
-  rw [hW.reserved _ _ (not_uconst (by decide))]
+  rw [hW.reserved _ _ (by decide)]
 
 private theorem nth_eval : Evals2 M __smtx_seq_nth .seq_nth := by
   intro W a b hW
   have h (s n T) : __smtx_seq_nth_wrong W s n T = __smtx_seq_nth_wrong M s n T := by
     cases T <;> simp only [__smtx_seq_nth_wrong]
-    rw [hW.reserved _ _ (not_uconst (by decide))]
+    rw [hW.reserved _ _ (by decide)]
   simp only [__smtx_model_eval]
   cases __smtx_model_eval W a <;> cases __smtx_model_eval W b <;> simp only [__smtx_seq_nth, h]
 
@@ -201,7 +201,7 @@ private theorem choose_eval (W : SmtModel) (s : SmtTerm) (hW : Near M W) (hs : t
   rw [h]
   cases v <;> cases e <;> rfl
 
-private theorem toRealOp_eval (W : SmtModel) (a : SmtTerm) (hW : model_wf W) (ha : typed a) :
+theorem toRealOp_eval (W : SmtModel) (a : SmtTerm) (hW : model_wf W) (ha : typed a) :
     __smtx_model_eval W (if __smtx_typeof a = .Real then a else .to_real a) =
       __smtx_to_real_coerce (__smtx_model_eval W a) := by
   have hT := eval_type hW ha
@@ -365,5 +365,37 @@ theorem literal_eval {l : Literal} {t : SmtTerm} (h : literalTerm l = some t) (W
     simp only [literal, hv, ↓reduceIte]
     rfl
   | _ => obtain rfl := Option.some.inj h; rfl
+
+/-! ## Dialects -/
+
+/-- How a checker writes the terms that it reads. Its operators may be other terms than those of
+`builders`, but we prove that they have the meanings of `Theories.lean`. -/
+class Dialect extends Style where
+  builder : String → Option Builder
+  /-- The same for an operator that is a whole assertion. -/
+  assertedBuilder : String → Option Builder
+  indexedBuilder : String → List String → Option Builder
+  /-- `forall` is an operator and `exists` is its dual, not the other way round. -/
+  primitiveForall : Bool
+  /-- A variable is named by how many are bound outside it, not by its name in the file. -/
+  numbersVariables : Bool
+  builder_agrees : ∀ {x g}, builder x = some g → ∀ M,
+    ∃ f, operators.lookup x = some f ∧ Builds M f g
+  assertedBuilder_agrees : ∀ {x g}, assertedBuilder x = some g → ∀ M,
+    ∃ f, operators.lookup x = some f ∧ Builds M f g
+  indexedBuilder_agrees : ∀ {f is g}, indexedBuilder f is = some g → ∀ M,
+    ∃ m, indexed f is = some m ∧ Builds M m g
+
+/-- The terms that Logos translates CPC to. -/
+@[reducible] def cpc (style : Style) : Dialect where
+  toStyle := style
+  builder := (builders.lookup ·)
+  assertedBuilder := (builders.lookup ·)
+  indexedBuilder := indexedTerm
+  primitiveForall := false
+  numbersVariables := false
+  builder_agrees h M := LogosTheories.builder_agrees M h
+  assertedBuilder_agrees h M := LogosTheories.builder_agrees M h
+  indexedBuilder_agrees h M := indexed_agrees M h
 
 end Noesis.LogosTheories
