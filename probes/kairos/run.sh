@@ -4,6 +4,7 @@ set -euo pipefail
 
 if (( $# < 3 )); then
   echo "usage: $0 KAIROS_VERIFICATION {reference|standalone|assumptions|test} SIGNATURE [FILES...]" >&2
+  echo "       $0 KAIROS_VERIFICATION theories {check PROBLEM PROOF|test}" >&2
   exit 2
 fi
 source "$(dirname "$0")/../logos/env.sh"
@@ -13,11 +14,23 @@ shift 2
 src="$root/probes/kairos"
 case "$mode" in
   assumptions) lean --run "$src/Assumptions.lean" "$@"; exit ;;
-  reference|standalone|test) ;;
+  reference|standalone|test|theories) ;;
   *) echo "unknown mode: $mode" >&2; exit 2 ;;
 esac
 build_logos_bridge
 lean -R "$src" -o "$out/KairosBridge.olean" "$src/KairosBridge.lean"
+if [[ "$mode" == theories ]]; then
+  case "$1" in
+    check) main=CheckTheories ;;
+    test) main=TheoryTests ;;
+    *) echo "unknown mode: theories $1" >&2; exit 2 ;;
+  esac
+  shift
+  build_logos_reader
+  lean -R "$src" -o "$out/KairosTheories.olean" "$src/KairosTheories.lean"
+  lean --run "$src/$main.lean" "$@"
+  exit
+fi
 if [[ "$mode" == standalone ]]; then
   lean --run "$src/Standalone.lean" "$@"
 else

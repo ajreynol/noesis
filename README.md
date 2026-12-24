@@ -80,6 +80,18 @@ probes/kairos/run.sh "$kairos" reference "$sig" docs/examples/unsat.smt2 docs/ex
 This verifies that `unsat.smt2` is unsatisfiable. Replacing it with
 `sat.smt2` makes the check fail because the proof assumes `(not p)`.
 
+### More theories
+
+Both tools also work on problems with reals, functions, arrays, bit-vectors,
+strings, sequences, sets, datatypes and quantifiers. These results take the
+meaning of the operators from Logos. The specification explains
+[what they prove and what they trust](docs/spec.md#theories-through-logos).
+
+```sh
+probes/telos/run.sh "$telos" theories solve problem.smt2
+probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
+```
+
 ## The name
 
 *Noesis* (νόησις) is Greek for “understanding.” The name reflects the project's

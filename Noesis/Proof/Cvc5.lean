@@ -217,7 +217,7 @@ def readExpr (logic : Logic) (env : Env) : SmtLib.Syntax.Expr → Option Expr
   | .app f args => do
     let ts ← readExprs logic env args
     applyName logic env f ts
-  | .forallE .. | .existsE .. => none
+  | .indexed .. | .qualified .. | .forallE .. | .existsE .. => none
 
 def readExprs (logic : Logic) (env : Env) : List SmtLib.Syntax.Expr → Option (List Expr)
   | [] => some []

@@ -733,7 +733,7 @@ theorem readExpr_agrees (L : Link N sig) : ∀ (s : Expr) {Δ : Locals}
     | none =>
       simp only [hn, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨x, hx, h⟩ := h
-      simp only [hx, Option.bind_eq_bind, Option.bind_some]
+      simp only [hx, Option.bind_eq_bind]
       cases hΔ : Δ x with
       | none =>
         simp only [hΔ] at h
@@ -767,7 +767,8 @@ theorem readExpr_agrees (L : Link N sig) : ∀ (s : Expr) {Δ : Locals}
     quant_agrees L "forall" true L.forall_eq h hr fun h' hr' => readExpr_agrees L body h' hr'
   | .existsE vars body, Δ, ρ, I, σ, t, h, hr =>
     quant_agrees L "exists" false L.exists_eq h hr fun h' hr' => readExpr_agrees L body h' hr'
-  | .app _ [], _, _, _, _, _, h, _ => by simp [readExpr] at h
+  | .app _ [], _, _, _, _, _, h, _ | .indexed .., _, _, _, _, _, h, _
+  | .qualified .., _, _, _, _, _, h, _ => by simp [readExpr] at h
   | .app f (arg :: args), Δ, ρ, I, σ, t, h, hr => by
     simp only [readExpr, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨x, hx, ts, hts, h⟩ := h
@@ -796,7 +797,7 @@ theorem readExpr_agrees (L : Link N sig) : ∀ (s : Expr) {Δ : Locals}
         obtain ⟨⟨v, hρ, hI⟩, hfind, hvar⟩ := hr.declared x hΔ
         have happ : SmtLib.applyName L.smt ρ f = L.smt.apply v := by
           funext vs
-          simp [SmtLib.applyName, hx, hρ]
+          simp [SmtLib.applyName, SmtLib.Entry.applyTo, hx, hρ]
         rw [happ]
         exact spine_apply _ v ⟨by simp [binderShape, hfind], hvar⟩
           (by simp [Model.value, Model.constValue, hI])
@@ -806,7 +807,7 @@ theorem readExpr_agrees (L : Link N sig) : ∀ (s : Expr) {Δ : Locals}
         obtain ⟨v, hρ, hσ⟩ := hr.bound x ty hΔ
         have happ : SmtLib.applyName L.smt ρ f = L.smt.apply v := by
           funext vs
-          simp [SmtLib.applyName, hx, hρ]
+          simp [SmtLib.applyName, SmtLib.Entry.applyTo, hx, hρ]
         rw [happ]
         exact spine_apply _ v trivial (by simp [Model.value, hσ])
       | term _ => simp [hΔ] at h
@@ -1115,7 +1116,7 @@ theorem readProblemIn_agrees (L : Link N sig) (J : String → N.Val) {I : String
   | cons cmd rest ih =>
     intro Δ ρ p h hr hJ
     cases cmd with
-    | exit | defineFun => simp [readProblemIn] at h
+    | exit | defineFun | declareSort | defineSort | declareDatatypes => simp [readProblemIn] at h
     | setLogic | setInfo | setOption => exact ih h hr hJ
     | checkSat =>
       simp only [readProblemIn] at h
@@ -1207,7 +1208,7 @@ theorem readProblemIn_fresh : ∀ (cmds : List Command) {Δ : Locals} {p : Query
   | cons cmd rest ih =>
     intro Δ p h
     cases cmd with
-    | exit | defineFun => simp [readProblemIn] at h
+    | exit | defineFun | declareSort | defineSort | declareDatatypes => simp [readProblemIn] at h
     | checkSat => simp [readProblemIn] at h; subst h; simp
     | setLogic | setInfo | setOption => exact ih h
     | declareConst | declareFun =>

@@ -77,10 +77,11 @@ syntax "meaning_simp" (" [" Lean.Parser.Tactic.simpLemma,* "]")? (Lean.Parser.Ta
 macro_rules
   | `(tactic| meaning_simp $[[$extra,*]]? $[$loc]?) => do
     let extra := extra.map (·.getElems) |>.getD #[]
-    `(tactic| simp [problemMeaning, meaning, Syntax.problem, Syntax.command, Syntax.term,
+    `(tactic| simp [problemMeaning, meaning, Syntax.problem, Syntax.expandSorts,
+      Syntax.Command.bindsSort, Syntax.command, Syntax.term,
       Syntax.symbol, Syntax.terms, Syntax.bindings, Syntax.sort, Syntax.sortedVar, List.mapM, List.mapM.loop,
-      denote, denoteList, letBindings, denoteAtom, applyName,
-      quantify, paramNames, symbolName, numeralValue, reservedWords,
+      denote, denoteList, letBindings, denoteAtom, applyName, Entry.applyTo,
+      quantify, paramNames, sorts, symbolName, numeralValue, reservedWords,
       Env.bind, Env.bindAll, Env.bindEntries, Env.empty, Toy, toySort, toyInSort, toyOp,
       Structure.true, Option.bind_some, $extra,*] $[$loc]?)
 
@@ -136,11 +137,10 @@ theorem quotingMisread_unsatisfiable : ¬ Satisfiable Toy quotingMisread := by
   cases x with
   | prop =>
     -- `x` is not an integer, so neither assertion has a value.
-    subst h
+    obtain rfl := Option.some.inj h
     simp at hall
   | int n =>
-    simp at h
-    subst h
+    obtain rfl := Option.some.inj h
     meaning_simp at hall
     omega
 
@@ -180,7 +180,7 @@ theorem scope_satisfiable : Satisfiable Toy scope := by
 theorem scopeMisread_unsatisfiable : ¬ Satisfiable Toy scopeMisread := by
   rintro ⟨I, r, h, -, hall⟩
   meaning_simp [scopeMisread, declX, checkSat] at h
-  subst h
+  obtain rfl := Option.some.inj h
   meaning_simp at hall
 
 /-! ## 3. `let` does not capture -/
@@ -218,7 +218,7 @@ theorem capture_satisfiable : Satisfiable Toy capture := by
 theorem captureMisread_unsatisfiable : ¬ Satisfiable Toy captureMisread := by
   rintro ⟨I, r, h, -, hall⟩
   meaning_simp [captureMisread, checkSat] at h
-  subst h
+  obtain rfl := Option.some.inj h
   meaning_simp at hall
   obtain ⟨-, b, -, hb⟩ := hall
   cases b <;> simp at hb

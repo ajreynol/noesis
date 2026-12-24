@@ -19,7 +19,7 @@ open Telos.Solver (Answer)
 
 /-- Telos pads its input conjunction with two copies of true, even for
 zero or one assertion. Its typing and conjunction lemmas cover both cases. -/
-private theorem input_iff {sc : Script} {ns : List Node} {M : SmtModel}
+theorem input_iff {sc : Script} {ns : List Node} {M : SmtModel}
     (hn : inputAssertions sc = .ok ns) (hw : model_wf M) :
     TrueIn M (inputNode ns).toEo ↔ Holds M (ns.map Node.toEo) := by
   have hb := inputNode_bool (inputAssertions_bool hn)
@@ -41,7 +41,7 @@ private theorem input_iff {sc : Script} {ns : List Node} {M : SmtModel}
     exact hgood _ (by simp)
 
 /-- Use the same list for Telos's theorem and Noesis's comparison. -/
-private theorem input_satisfiability {sc : Script} {ns : List Node} {b : Bool}
+theorem input_satisfiability {sc : Script} {ns : List Node} {b : Bool}
     (hn : inputAssertions sc = .ok ns) (h : sc.satisfiability b) :
     smt_satisfiability (__eo_to_smt (inputNode ns).toEo) b := by
   obtain ⟨ns', ht, he⟩ := h

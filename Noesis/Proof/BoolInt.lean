@@ -30,6 +30,16 @@ def readText (text : String) : Option Script := do
   let logic ← readLogic name
   if rest.all allowed then readCommands logic [] rest else none
 
+/-- An allowed script declares and defines no sorts. -/
+private theorem expandSorts_allowed {name : String} {cs : List Command} (h : cs.all allowed) :
+    SmtLib.Syntax.expandSorts (.setLogic name :: cs) = some (.setLogic name :: cs) := by
+  have : cs.any SmtLib.Syntax.Command.bindsSort = false := by
+    rw [List.any_eq_false]
+    intro c hc
+    have ha := List.all_eq_true.mp h c hc
+    cases c <;> simp_all [allowed, SmtLib.Syntax.Command.bindsSort]
+  simp [SmtLib.Syntax.expandSorts, SmtLib.Syntax.Command.bindsSort, this]
+
 private theorem parse_script_tail {xs cs} (h : SmtLib.Syntax.problem xs = some cs)
     {tail : List Command} (ht : (xs.drop cs.length).mapM SmtLib.Syntax.command = some tail) :
     xs.mapM SmtLib.Syntax.command = some (cs ++ tail) := by
@@ -248,6 +258,8 @@ private theorem commands (H : Operations A e) (I : String → Value) {logic : Lo
     simp only [SmtLib.meaning]
     exact commands H I rest ok (Bool.and_eq_true_iff.mp ha).2 htail hf hr hc
   | .declareFun _ (_ :: _) _ :: _, _, _, _, _, ha, _, _, _, _
+  | .declareSort .. :: _, _, _, _, _, ha, _, _, _, _
+  | .defineSort .. :: _, _, _, _, _, ha, _, _, _, _
   | .defineFun .. :: _, _, _, _, _, ha, _, _, _, _
   | .setLogic _ :: _, _, _, _, _, ha, _, _, _, _
   | .setOption .. :: _, _, _, _, _, ha, _, _, _, _
@@ -274,7 +286,7 @@ private theorem readText_spec {text p} (h : readText text = some p) :
   obtain ⟨hd, r, hr, hs, he⟩ := commands H I rest True ha h
     (ρ := .empty) (fun _ _ => rfl) (fun _ _ => True.intro) hc
   refine ⟨hd, r, ?_, hs, he trivial⟩
-  simp only [SmtLib.problemMeaning, hcs]
+  simp only [SmtLib.problemMeaning, hcs, Option.bind_some, expandSorts_allowed ha]
   exact hr
 
 /-- Every source assertion is defined and agrees with its typed tree under

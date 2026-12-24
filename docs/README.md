@@ -65,6 +65,10 @@ tooling for the `noesis` command.
 | [`../probes/problems/`](../probes/problems/) | checks that each assumption of a proof is one of its problem's assertions, as the two readers give them. `compare.py path/to/noesis SIGNATURE PROOF...` runs it on proofs `cvc5-proofs.sh` made |
 | [`../probes/cvc5/`](../probes/cvc5/) | compares accepted and rejected scripts and typed trees against the pinned public cvc5 parser API |
 | [`../probes/logos/LogosBridge.lean`](../probes/logos/LogosBridge.lean) | shared Logos model, declaration keys, assertion comparison and transfer of models and refutations |
+| [`../probes/logos/Theories.lean`](../probes/logos/Theories.lean) | the SMT-LIB structure of a Logos model: which Logos operator each SMT-LIB name is. The results on more theories trust it |
+| [`../probes/logos/Reader.lean`](../probes/logos/Reader.lean) | reads a problem text as Logos terms, with proofs that they have the text's meaning. [`ReaderTerms.lean`](../probes/logos/ReaderTerms.lean) builds the terms of the operators, and [`ReaderOperators.lean`](../probes/logos/ReaderOperators.lean) proves each one |
+| [`../probes/telos/TelosTheories.lean`](../probes/telos/TelosTheories.lean) | the solver for more theories, with its [CLI](../probes/telos/SolveTheories.lean) and [tests](../probes/telos/TheoryTests.lean) |
+| [`../probes/kairos/KairosTheories.lean`](../probes/kairos/KairosTheories.lean) | the reference checker for more theories, with its [CLI](../probes/kairos/CheckTheories.lean) and [tests](../probes/kairos/TheoryTests.lean) |
 | [`../probes/telos/TelosSolver.lean`](../probes/telos/TelosSolver.lean) | integrated solver and proofs that both definite answers hold for the SMT-LIB text |
 | [`../probes/telos/run.sh`](../probes/telos/run.sh) | builds the optional Telos integration and runs the [solver CLI](../probes/telos/Solve.lean) or [tests](../probes/telos/SolverTests.lean) |
 | [`../probes/kairos/KairosBridge.lean`](../probes/kairos/KairosBridge.lean) | translates Kairos's refutation of a conjunction to the shared model |

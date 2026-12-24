@@ -5,7 +5,7 @@
 **Optional performance improvement.** The [Noesis reference checker](../probes/kairos/Reference.lean)
 already works with `Kairos.Soundness.correct___kairos_input`. The only terms
 Noesis needs to read back are `p.toLogos.assertions`. At
-[Kairos `4c5fc3d`](https://github.com/ajreynol/kairos/blob/4c5fc3dd04365243395bc76b9ff902c9f7ba0232/Kairos/Checker/Input.lean#L80-L115),
+[Kairos `7169328`](https://github.com/ajreynol/kairos/blob/71693286a469e6668909cd5fb28753a2088b4ea9/Kairos/Checker/Input.lean#L80-L115),
 `Input.terms` visits the entire store and `Input.toLogos` also constructs the
 assumption and command lists. A short problem can have a very long proof.
 

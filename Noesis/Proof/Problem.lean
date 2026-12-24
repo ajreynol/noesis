@@ -227,7 +227,7 @@ def readExpr (sig : Scope) (Δ : Locals) : Expr → Option Term
     | some (.var ty) => some (applyAll (.var x ty) ts)
     | some (.term _) | some .captured => none
     | none => sigApply sig x ts
-  | .app _ [] => none
+  | .app _ [] | .indexed .. | .qualified .. => none
 
 /-- The terms of a list of expressions, all with `Δ` in scope. -/
 def readExprs (sig : Scope) (Δ : Locals) : List Expr → Option (List Term)
@@ -280,15 +280,16 @@ def readProblemIn (sig : Scope) (Δ : Locals) : List Command → Option Query
     let p ← readProblemIn sig Δ rest
     some { p with formulas := t :: p.formulas }
   | .setLogic _ :: rest | .setInfo .. :: rest | .setOption .. :: rest => readProblemIn sig Δ rest
-  | .defineFun .. :: _ | .exit :: _ => none
+  | .declareSort .. :: _ | .defineSort .. :: _ | .declareDatatypes .. :: _ | .defineFun .. :: _
+  | .exit :: _ => none
 
 /-- What a problem declares and asserts, over the scope `sig` that its signature leaves. -/
 def readProblem (sig : Scope) (problem : List Sexp) : Option Query :=
-  (SmtLib.Syntax.problem problem).bind (readProblemIn sig .empty)
+  ((SmtLib.Syntax.problem problem).bind SmtLib.Syntax.expandSorts).bind (readProblemIn sig .empty)
 
 /-- Read the first query from text, including both grammar layers. -/
 def readText (sig : Scope) (text : String) : Option Query :=
-  (SmtLib.Syntax.readProblem text).bind (readProblemIn sig .empty)
+  ((SmtLib.Syntax.readProblem text).bind SmtLib.Syntax.expandSorts).bind (readProblemIn sig .empty)
 
 /-! ## Values
 

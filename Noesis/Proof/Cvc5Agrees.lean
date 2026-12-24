@@ -105,7 +105,7 @@ private theorem readAtom_sound {env a t v} {ρ : SmtLib.Env (smtModel N sig I)}
   | none =>
     simp only [readAtom, hn, Option.bind_eq_bind, Option.bind_eq_some_iff] at ht
     obtain ⟨x, hx, ht⟩ := ht
-    simp only [SmtLib.denoteAtom, hn, readSymbol_sound hx, Option.bind_eq_bind, Option.bind_some]
+    simp only [SmtLib.denoteAtom, hn, readSymbol_sound hx, Option.bind_eq_bind]
       at hv
     cases he : env.lookup x with
     | none =>
@@ -165,7 +165,8 @@ private theorem applyName_sound {logic env f args t vs v} {ρ : SmtLib.Env (smtM
         simp only [eval, interpret, interpretArgs_eq]
         change (semantics N sig I).apply d.name (args.map (eval N sig I)) = some v
         rw [ha]
-        simpa [hρ, smtModel, semantics, hd, Model.constValue, hI, Model.applyAllV] using hv
+        simpa [hρ, SmtLib.Entry.applyTo, smtModel, semantics, hd, Model.constValue, hI,
+          Model.applyAllV] using hv
       · contradiction
     | localExpr => simp [he] at ht
 
@@ -190,6 +191,7 @@ theorem readExpr_sound {logic env} {ρ : SmtLib.Env (smtModel N sig I)} :
     obtain ⟨ts, hts, ht⟩ := ht
     obtain ⟨vs, hvs, hv⟩ := hv
     exact applyName_sound hr ht (readExprs_sound args hr hts hvs) hv
+  | .indexed .., _, _, _, ht, _ | .qualified .., _, _, _, ht, _
   | .forallE .., _, _, _, ht, _ | .existsE .., _, _, _, ht, _ => by simp [readExpr] at ht
 
 theorem readExprs_sound {logic env} {ρ : SmtLib.Env (smtModel N sig I)} :

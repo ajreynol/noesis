@@ -19,7 +19,7 @@ def supported : SmtLib.Syntax.Expr → Bool
   | .app f args =>
     ((SmtLib.symbolName f).bind Kind.ofSymbol).any (fun k => arity k args.length) &&
       supportedArgs args
-  | .forallE .. | .existsE .. => false
+  | .indexed .. | .qualified .. | .forallE .. | .existsE .. => false
 
 def supportedArgs : List SmtLib.Syntax.Expr → Bool
   | [] => true
@@ -61,7 +61,7 @@ private theorem atom {env ρ a t} (H : Operations A e) (hr : EnvRel A e env ρ)
   | none =>
     simp only [readAtom, hn, Option.bind_eq_bind, Option.bind_eq_some_iff] at ht
     obtain ⟨x, hx, ht⟩ := ht
-    simp only [denoteAtom, hn, readSymbol_sound hx, Option.bind_eq_bind, Option.bind_some]
+    simp only [denoteAtom, hn, readSymbol_sound hx, Option.bind_eq_bind]
     have h := hr x
     cases he : env.lookup x with
     | none =>
@@ -155,6 +155,7 @@ theorem expr {env ρ logic} (H : Operations A e) (hr : EnvRel A e env ρ) :
     · simpa only [denote, hes, Option.bind_eq_bind, Option.bind_some] using
         expr H (hrel _ _ hr) body ha ht
     · contradiction
+  | .indexed .., _, ha, _ | .qualified .., _, ha, _
   | .forallE .., _, ha, _ | .existsE .., _, ha, _ => by contradiction
 
 theorem exprs {env ρ logic} (H : Operations A e) (hr : EnvRel A e env ρ) :

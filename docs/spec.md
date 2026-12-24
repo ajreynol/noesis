@@ -73,6 +73,10 @@ explains how to inspect the definitions and audit the proofs.
 
 ## Shared problem fragment
 
+This section concerns the results that define Booleans and integers without
+any checker. [Theories through Logos](#theories-through-logos) covers far more
+of SMT-LIB and trusts Logos's definitions of it.
+
 [Telos solving](#telos-solving) and [Kairos reference checking](#kairos-reference-checking)
 use [`Cvc5.Reference.readText`](../Noesis/Proof/BoolInt.lean). Its fragment is
 narrower than the [typed parser model](#cvc5-parser-model) used by `noesis cvc5`.
@@ -412,7 +416,9 @@ to a signature and a model. The [reference check](#kairos-reference-checking)
 and [Telos solver](#telos-solving) fix the meaning of Boolean and integer
 operators independently of the checker. Lean checks the correspondence
 with the checker model in both integrations. The grammar and mathematical
-semantics still need human review.
+semantics still need human review. The results on
+[more theories](#theories-through-logos) take the meaning of the operators
+from Logos, so Logos's SMT semantics needs that review too.
 
 Independent implementations can use the definitions for differential testing.
 The probes compare the lexical grammar and Eunoia terms with Ethos and compare
@@ -432,18 +438,18 @@ gives the counts and the dependency checks enforced by the probe.
 
 ## How far the code is from this
 
-As of 2026-12-19, `lake build Noesis noesis` checks the Noesis library and CLI.
+As of 2026-12-23, `lake build Noesis noesis` checks the Noesis library and CLI.
 The optional Kairos and Telos integrations use their respective verification builds.
 
 | part | exists | missing |
 | --- | --- | --- |
 | characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs. [`Proof/Lexer.lean`](../Noesis/Proof/Lexer.lean): a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
 | concrete grammars | all three [syntax readers](../Noesis/Proof/SyntaxReader.lean) have agreement theorems and [kernel-checked examples](../Noesis/Proof/SyntaxExamples.lean) | full language coverage and external conformance proofs |
-| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `SatisfiableText` and `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. Extend it to quantified safe-mode inputs |
+| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `SatisfiableText` and `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. The definition has no datatypes with parameters and no declared sorts that take arguments |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
 | CPC | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
-| Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text | broader inputs and validation of printed models |
-| Kairos | [`correct_reference`](../probes/kairos/Reference.lean) for the original Boolean/integer problem and [`refutedText_of_check`](../probes/kairos/Standalone.lean) for the standalone proof | positive-arity functions on the reference path and broader coverage on both paths |
+| Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text, and [the same for more theories](../probes/telos/TelosTheories.lean) | validation of printed models |
+| Kairos | [`correct_reference`](../probes/kairos/Reference.lean) for the original Boolean/integer problem and [`refutedText_of_check`](../probes/kairos/Standalone.lean) for the standalone proof. [`check_correct`](../probes/kairos/KairosTheories.lean) for problems in more theories | broader coverage of standalone proofs |
 
 **The lexical grammar is ethos's, as far as testing can show.** The theorem
 says the reader is the grammar. Whether the grammar is ethos's is checked by
@@ -566,9 +572,9 @@ stands for its expression's term. A variable is a name and a type, so in
 `(eo::var "x" Int)` in place of `y` would make it the inner `x`. The reader
 refuses a name whose term mentions a variable that a quantifier has bound again
 since the `let`. This generic reader refuses the substitution only when the
-body actually uses the name. Ethos and [Kairos](https://github.com/ajreynol/kairos/blob/4c5fc3dd04365243395bc76b9ff902c9f7ba0232/Kairos/Reference.lean#L261-L296)
+body actually uses the name. Ethos and [Kairos](https://github.com/ajreynol/kairos/blob/71693286a469e6668909cd5fb28753a2088b4ea9/Kairos/Reference.lean#L261-L296)
 reject the potential capture at the inner binder even when `y` goes unused.
-[Telos](https://github.com/ajreynol/telos/blob/e8839626bb67928cf1a51304d94383d5cd3c5e15/Telos/Frontend/README.md#bound-variables)
+[Telos](https://github.com/ajreynol/telos/blob/26f8a9e43ffe3fa3f999a736e83d8c28898d8c74/Telos/Frontend/README.md#bound-variables)
 follows cvc5 and gives that binder a fresh name.
 An inner `x` of a different sort is a different variable. The proof rests on
 a lemma that a term's value depends only on the variables it mentions.
@@ -692,7 +698,7 @@ of the problem in the conclusion.
    checks the correspondence of fresh constant identities, types and terms.
    An arbitrary parser result still has to pass this comparison.
 3. The input must contain a reference and pass `inReference`, `verdict` and
-   `translation`. [`Kairos.Soundness.correct___kairos_input`](https://github.com/ajreynol/kairos/blob/4c5fc3dd04365243395bc76b9ff902c9f7ba0232/verification/KairosVerification/Soundness.lean#L168-L181)
+   `translation`. [`Kairos.Soundness.correct___kairos_input`](https://github.com/ajreynol/kairos/blob/71693286a469e6668909cd5fb28753a2088b4ea9/verification/KairosVerification/Soundness.lean#L168-L181)
    then refutes the reference assertions. The proof can use a strict subset.
 4. Logos's `exists_total_typed_model` supplies a well-formed model. Noesis
    proves the [operator equations](../Noesis/Proof/BoolIntOps.lean) in it.
@@ -724,8 +730,8 @@ parentheses following `unsat` and pass that file after the problem path.
 
 The [runner](../probes/kairos/run.sh) compiles the optional Lean integration
 in a temporary directory. It handles Logos builds that split the `Cpc`
-modules between two directories. On 2026-12-19 the [20 checks](../probes/kairos/ReferenceTests.lean)
-passed with Kairos `4c5fc3d` and Logos `0da292a9`. They cover nine cvc5
+modules between two directories. On 2026-12-23 the [20 checks](../probes/kairos/ReferenceTests.lean)
+passed with Kairos `7169328` and Logos `db89a2b5`. They cover nine cvc5
 `a307c0f79e` pairs, two uses of a strict subset of assertions and nine
 refusals, including a valid Kairos input presented for a different problem.
 The test fails if `correct_reference` depends on any axiom outside
@@ -756,9 +762,9 @@ errors. The API uses the same [single-query Boolean and integer fragment](#share
 as the Kairos integration. The two tools can accept different subsets of it.
 
 **Why the result reaches the source.** The
-[Telos theorems](https://github.com/ajreynol/telos/blob/e8839626bb67928cf1a51304d94383d5cd3c5e15/verification/TelosFull/Main.lean#L176-L186)
+[Telos theorems](https://github.com/ajreynol/telos/blob/26f8a9e43ffe3fa3f999a736e83d8c28898d8c74/verification/TelosFull/Main.lean#L176-L186)
 establish `sc.satisfiability` on a parsed script. They concern the
-[conjunction of the input nodes](https://github.com/ajreynol/telos/blob/e8839626bb67928cf1a51304d94383d5cd3c5e15/verification/TelosProofs/Solver/Correct.lean#L31-L36)
+[conjunction of the input nodes](https://github.com/ajreynol/telos/blob/26f8a9e43ffe3fa3f999a736e83d8c28898d8c74/verification/TelosProofs/Solver/Correct.lean#L31-L36)
 translated to Logos. Noesis checks the missing step from the text.
 
 1. Noesis reads the entire problem independently and lowers it to CPC.
@@ -792,7 +798,7 @@ any successful call, including one returning `unknown`, requires a successful
 read of every assertion in the Telos script. The separate comparison with
 the source protects against an assertion missing from the script altogether.
 
-**Reproduction.** Build [Telos's verification project](https://github.com/ajreynol/telos/blob/e8839626bb67928cf1a51304d94383d5cd3c5e15/verification/README.md#checking-the-proofs)
+**Reproduction.** Build [Telos's verification project](https://github.com/ajreynol/telos/blob/26f8a9e43ffe3fa3f999a736e83d8c28898d8c74/verification/README.md#checking-the-proofs)
 through `TelosFull`. Use its `verification` directory and the
 [flattened CPC signature](#safe-mode-baseline). Run from the Noesis root.
 
@@ -809,7 +815,7 @@ the solver integration in a temporary directory. It needs no Kairos build.
 The [tests](../probes/telos/SolverTests.lean) audit the axioms of all three
 theorems and allow only `propext`, `Classical.choice` and `Quot.sound`.
 On 2026-12-23, all 46 cases passed against the Telos verification
-build at `e883962` with Logos `0da292a9`. The 37 solver tests cover 14 `unsat` answers,
+build at `26f8a9e` with Logos `0f941182`. The 37 solver tests cover 14 `unsat` answers,
 10 `sat` answers, one `unknown` under a resource limit, nine rejected
 problems and three deliberate mismatches between text and parsed script.
 
@@ -823,6 +829,112 @@ reading. They also check agreement on harmless shadowing and different sorts.
 The comparison checks binder names and sorts exactly, so it rejects a problem
 where Telos renamed a binder and Noesis kept its name. Quantifiers remain
 outside the shared solver fragment.
+
+### Theories through Logos
+
+The results above define Booleans and integers in Noesis itself. A second set
+covers reals, uninterpreted sorts and functions, arrays, bit-vectors, strings
+and regular expressions, sequences, sets, datatypes and quantifiers. Lean
+checks these three theorems, in the namespaces `Noesis.TelosTheories` and
+`Noesis.KairosTheories`.
+
+```lean
+theorem solve_unsat_correct {text u viaSat} (h : solve text u viaSat = .ok .unsat) :
+    LogosTheories.UnsatisfiableText text
+
+theorem solve_sat_correct {text u viaSat} (h : solve text u viaSat = .ok .sat) :
+    LogosTheories.SatisfiableText text
+
+theorem check_correct {problem proof} (h : check problem proof = .ok ()) :
+    LogosTheories.UnsatisfiableText problem
+```
+
+**What they mean.** [`LogosTheories.smt M`](../probes/logos/Theories.lean) is
+an SMT-LIB structure for each Logos model `M`. Its values, sorts and operators
+are Logos's. A text is satisfiable when some well-formed `M` has a sorted
+assignment that satisfies it, and unsatisfiable when every `M` gives it a
+meaning and none satisfies it. The model chooses the elements of each declared
+sort and the values SMT-LIB leaves open, such as `(div x 0)` and a selector
+applied to another constructor.
+
+**What has to be trusted.** Noesis still defines how a file is read: its
+characters, names, scopes, binders, literals and sort declarations. What `bvadd`
+or `str.replace` means is Logos's definition. If Logos defines an operator
+wrongly, and Telos and Kairos follow it, these theorems do not reveal it. The
+Boolean and integer theorems have no such dependency.
+[The review guide](frontend.md#10-what-has-to-be-trusted) gives the counts.
+
+**How a problem is checked.** [One reader](../probes/logos/Reader.lean) turns the
+text into a Logos SMT term for each assertion. Lean proves that each term has the
+value of its assertion in every model. A checker's own terms must then be equal
+to these, so its parser is not trusted. Two notational differences are
+[settings of the reader](../probes/logos/ReaderTerms.lean) and are proved to
+change no value: whether `(- 1)` is a constant for reals, and whether `(and p)`
+keeps the unit `true`.
+
+The reader refuses a text that is not well sorted, including in a definition
+that is never used. It accepts two things that SMT-LIB does not but cvc5 does.
+An integer is read as a real where a real is needed, and `and`, `or`, `+` and `*`
+may have one argument.
+
+**Coverage.** On 2026-12-23 the readings were compared on cvc5's `regress0` and
+`regress1` at `94cdee7037`: the 3,163 problems with one query, no `push`, `pop` or
+`reset`, and an expected answer of `sat` or `unsat`, up to 300 kB each.
+
+| result | files |
+| --- | ---: |
+| Noesis and Telos read the same terms | 2,244 |
+| neither reads the file | 821 |
+| only Noesis refuses the file | 92 |
+| only Telos refuses the file | 2 |
+| the terms differ, so Noesis refuses | 1 |
+| the comparison did not finish | 3 |
+
+This measures reading. It does not say that Telos decides those problems. The
+files that neither reads mostly use what safe mode excludes, such as
+floating-point numbers, finite fields, relations, separation logic and
+transcendental functions. Of the three that did not finish, two are too large
+once every `let` is written out, and Telos does not return on
+`regress1/datatypes/non-simple-rec-param.smt2`.
+
+For Kairos, cvc5 `a307c0f79e` in safe mode gave proofs, within three seconds each,
+of 842 problems whose terms Noesis and Telos agree on. **Kairos and Noesis
+verified 662 of them against the original text.**
+
+| result | proofs |
+| --- | ---: |
+| verified | 662 |
+| the proof uses `trust`, `beta-reduce` or `dt-inst`, which Kairos does not have | 118 |
+| Noesis and Kairos read the problem differently | 34 |
+| Kairos rejects the proof or cannot read it | 27 |
+| the check did not finish, on a proof of 12.7 MB | 1 |
+
+In 21 of the 34 differences, Logos's parser leaves an integer in a real position,
+which has no meaning in Logos. In the other 13 it adds an assertion for each
+`define-fun` with parameters. In 13 of the 27 rejections, the proof assumes a term
+that the problem writes differently, such as `p` for `(and p)`.
+
+**Not covered.** Datatypes with parameters, tuples, `lambda`, constant arrays,
+declared sorts that take arguments, `define-const`, `match` and names given
+with `:named`. SMT-LIB forbids two datatypes from sharing a constructor name, and
+the reader refuses it, though cvc5 accepts it. A checker's terms are
+compared without sharing, so a problem of more than 5,000,000 terms with every
+`let` written out is refused.
+
+**Reproduction.** No CPC signature is needed.
+
+```sh
+probes/telos/run.sh "$telos" theories solve problem.smt2
+probes/telos/run.sh "$telos" theories test
+probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
+probes/kairos/run.sh "$kairos" theories test
+```
+
+The [Telos tests](../probes/telos/TheoryTests.lean) cover 22 `unsat` answers,
+five `sat` answers, 15 refusals, six deliberate mismatches and the size limit. The
+[Kairos tests](../probes/kairos/TheoryTests.lean) cover nine cvc5 proofs, five
+deliberate mismatches and two refusals. Both fail if a theorem depends on an
+axiom other than `propext`, `Classical.choice` and `Quot.sound`.
 
 ### Standalone CPC reader
 
@@ -860,8 +972,8 @@ The standalone checker passed the three safe-mode cases generated with
 cvc5 `a307c0f79e` and checked with Kairos `cfd258c` and Logos `7d6ace3`.
 They cover a quoted Boolean constant, contradictory integer bounds, and a
 quantified predicate contradicted at zero. The third proof shares an `@var`
-through `define`. Both probes passed these cases again on 2026-12-19
-with Kairos `4c5fc3d` and Logos `0da292a9`. A separate `#print axioms` check
+through `define`. Both probes passed these cases again on 2026-12-23
+with Kairos `7169328` and Logos `db89a2b5`. A separate `#print axioms` check
 on `Noesis.KairosStandalone.refutedText_of_check` reported only `propext`,
 `Classical.choice` and `Quot.sound`. The local Noesis trust probe excludes
 this external integration.
@@ -876,21 +988,18 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
 
 ## What comes next
 
-1. **Measure coverage for Telos and both Kairos checks.** Include satisfiable
-   problems for Telos and record `unknown` separately from reader errors.
-   Make the corpus run repeatable by recording the cvc5 revision, generation
-   failures, whole reads, timeouts, assumption matches and first unsupported
-   constructs. Include relevant Ethos reference
+1. **Finish safe mode's theories.** Add datatypes with parameters, tuples and
+   declared sorts that take arguments to the definition and the
+   [Logos reader](#theories-through-logos). Checkers name the instances of a
+   datatype with parameters differently, so the reader needs that as a setting.
+2. **Accept Kairos's reading of `define-fun`.** It adds an assertion that
+   defines each function. Prove that such an assertion excludes no model of
+   the problem.
+3. **Compare terms with sharing**, to lift the limit on a problem's size.
+4. **Make the coverage run repeatable** from this repository. Record `unknown`
+   answers separately from reader errors. Include relevant Ethos reference
    opt-outs from [cvc5 #13333](https://github.com/cvc5/cvc5/pull/13333), and
    investigate printed-term mismatches before extending the claimed fragment.
-2. **Support functions with arguments in both integrations.** Give source
-   functions a mathematical interpretation and prove how applications are
-   represented in the checker model. The current model cannot satisfy
-   [`Problem.Link.arrow_inSort`](frontend.md#62-boolean-and-integer-reference-checking).
-   Preserve the independence of the conclusion from the CPC signature.
-3. **Extend the typed model and readers where the corpus calls for it.**
-   For quantified inputs, preserve binder identity through parallel `let`
-   expansion under shadowing, compare typed binders and bodies with pinned
-   cvc5, and carry the source and lowering theorems through quantifiers.
-   Other candidates include `declare-sort` and inductive datatypes with their
-   model semantics, `define-fun`, indexed operators, `as` and list operators.
+5. **Depend less on Logos's semantics.** Define more theories in Noesis, as
+   [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
+   operators agree. Functions with arguments and reals come first.

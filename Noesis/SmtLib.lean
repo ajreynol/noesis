@@ -15,10 +15,12 @@ meaning here are the ones that bear on that: declarations, `define-fun`,
 the problem. SMT-LIB allows more than one `check-sat`, and ethos and kairos
 refuse a file that has more. A parser may refuse that too.
 
-The first fragment covers atoms (symbols, quoted symbols and numerals),
-application, `let`, `forall` and `exists`. It leaves out overloading, indexed
-identifiers, `(_ f a)`, `!` and `as`, `define-sort`, datatypes and string
-literals.
+The definitions cover atoms (symbols, quoted symbols and literals), application,
+indexed identifiers `(_ f i)`, qualified ones `(as f S)`, `let`, `forall`,
+`exists` and annotations, and the declarations of constants, functions and sorts.
+They leave out datatypes, recursive definitions and `match`. Which of the
+literals and identifiers have a value is up to the structure: a structure of the
+Booleans and integers gives none to a string.
 
 Names are scoped lexically, as SMT-LIB says. A CPC proof does not scope them that
 way, and `Noesis.Eunoia` and `Noesis.Proof` give its meaning.
@@ -27,6 +29,17 @@ way, and `Noesis.Eunoia` and `Noesis.Proof` give its meaning.
 namespace Noesis.SmtLib
 
 /-! ## What the caller supplies -/
+
+/-- An operator that a datatype's declaration brings. Constructors, and the fields of each,
+are counted from 0. -/
+inductive DatatypeOp where
+  | constructor (i : Nat)
+  /-- `(_ is C)`: whether a value was made by constructor `i`. -/
+  | tester (i : Nat)
+  /-- Field `j` of constructor `i`. -/
+  | selector (i j : Nat)
+  /-- `(_ update s)`: a value with another field `j`, if constructor `i` made it. -/
+  | updater (i j : Nat)
 
 /--
 What the logic and its model supply: an SMT-LIB structure. The definitions below
@@ -60,6 +73,26 @@ structure Structure where
   op : String → Option (List Val → Option Val)
   /-- Apply the value of a declared function to its arguments. -/
   apply : Val → List Val → Option Val
+  /-- The value of a decimal, a bit-vector literal or a string, if the logic has them. -/
+  literal : Literal → Option Val := fun _ => none
+  /-- The operator `(_ f i ...)`, such as `(_ extract 7 0)`, or a constant such as
+  `(_ bv5 8)`, which takes no arguments. -/
+  indexed : String → List String → Option (List Val → Option Val) := fun _ _ => none
+  /-- The operator `(as f S)`, such as the constant `(as seq.empty (Seq Int))`. -/
+  qualified : String → Ty → Option (List Val → Option Val) := fun _ _ => none
+  /-- A value where one of the sort is declared. A logic that reads `1` as a real where
+  `Real` is declared says so here. -/
+  cast : Ty → Val → Val := fun _ v => v
+  /-- The operators of a datatype, if that is what the sort is. -/
+  datatypeOp : Ty → DatatypeOp → List Val → Option Val := fun _ _ _ => none
+  /--
+  `isFunction args result f`: `f`, a value, is a function from arguments of sorts
+  `args` to a value of sort `result`. A structure whose values say what sort of
+  function they are can use that instead.
+  -/
+  isFunction : List Ty → Ty → Val → Prop := fun args result f =>
+    ∀ vs : List Val, vs.length = args.length → (∀ p ∈ args.zip vs, inSort p.1 p.2) →
+      ∃ v, apply f vs = some v ∧ inSort result v
 
 variable (M : Structure)
 
@@ -96,17 +129,24 @@ abbrev Structure.true : M.Val := M.bool True
 
 /-! ## Expressions -/
 
-/-- The value of an atom: a numeral, a name in scope, or a constant of the logic. -/
+/-- The value of an atom: a literal, a name in scope, or a constant of the logic. -/
 def denoteAtom (ρ : Env M) (a : String) : Option M.Val :=
   match numeralValue a with
   | some n => M.numeral n
-  | none => do
-    let x ← symbolName a
-    match ρ x with
-    | some (.val v) => some v
-    | some (.fn 0 f) => f []
-    | some (.fn _ _) => none
-    | none => do let c ← M.op x; c []
+  | none =>
+    match symbolName a with
+    | none => (literalValue a).bind M.literal
+    | some x =>
+      match ρ x with
+      | some (.val v) => some v
+      | some (.fn 0 f) => f []
+      | some (.fn _ _) => none
+      | none => do let c ← M.op x; c []
+
+/-- Apply what a name stands for to argument values. -/
+def Entry.applyTo : Entry M → List M.Val → Option M.Val
+  | .val v, args => M.apply v args
+  | .fn n g, args => if args.length = n then g args else none
 
 /--
 Apply the name `f` to argument values. A name in scope hides an operator of the
@@ -115,9 +155,35 @@ logic that has the same name.
 def applyName (ρ : Env M) (f : String) (args : List M.Val) : Option M.Val := do
   let x ← symbolName f
   match ρ x with
-  | some (.val v) => M.apply v args
-  | some (.fn n g) => if args.length = n then g args else none
+  | some e => e.applyTo M args
   | none => do let o ← M.op x; o args
+
+/-!
+A datatype's declaration also brings operators that are not symbols. They are in scope under
+names that no symbol has, because a symbol's name has no `|`. So no binder hides them.
+-/
+
+/-- `(_ is c)` -/
+def testerName (c : String) : String := "is|" ++ c
+
+/-- `(_ update s)` -/
+def updaterName (s : String) : String := "update|" ++ s
+
+/-- `(as c x)` for a constructor `c` of a datatype `x`. -/
+def ascribedName (c x : String) : String := "as|" ++ c ++ "|" ++ x
+
+/-- The name in scope of `(_ f i ...)`, if a datatype's declaration can bring it. -/
+def declaredIndexed (f : String) (indices : List String) : Option String := do
+  let [i] := indices | none
+  match ← symbolName f with
+  | "is" => return testerName (← symbolName i)
+  | "update" => return updaterName (← symbolName i)
+  | _ => none
+
+/-- The name in scope of `(as f S)`, if a datatype's declaration can bring it. -/
+def declaredQualified (f : String) : Syntax.SortExpr → Option String
+  | .datatype x _ => do return ascribedName (← symbolName f) x
+  | _ => none
 
 /--
 A quantifier over `vars`, one variable at a time:
@@ -153,6 +219,16 @@ def denote : Env M → Syntax.Expr → Option M.Val
   | ρ, .app f args => do
     let values ← denoteList ρ args
     applyName M ρ f values
+  | ρ, .indexed f indices args => do
+    let values ← denoteList ρ args
+    match (declaredIndexed f indices).bind ρ with
+    | some e => e.applyTo M values
+    | none => do let o ← M.indexed f indices; o values
+  | ρ, .qualified f s args => do
+    let values ← denoteList ρ args
+    match (declaredQualified f s).bind ρ with
+    | some e => e.applyTo M values
+    | none => do let o ← M.qualified f (← M.sort s); o values
 
 /-- The values of a list of expressions, all in `ρ`. -/
 def denoteList : Env M → List Syntax.Expr → Option (List M.Val)
@@ -185,7 +261,7 @@ end
 
 /-! ## Problem files -/
 
-/-- The names of a `define-fun`'s parameters. Their sorts are not used. -/
+/-- The names of some sorted variables. -/
 def paramNames : List Syntax.SortedVar → Option (List String)
   | [] => some []
   | (y, _) :: rest => do
@@ -206,8 +282,29 @@ def sorts : List Syntax.SortExpr → Option (List M.Ty)
 `result`.
 -/
 def hasFunctionSort (f : M.Val) (args : List M.Ty) (result : M.Ty) : Prop :=
-  ∀ vs : List M.Val, vs.length = args.length → (∀ p ∈ args.zip vs, M.inSort p.1 p.2) →
-    ∃ v, M.apply f vs = some v ∧ M.inSort result v
+  M.isFunction args result f
+
+/-- What constructor `i` of the datatype `x`, whose sort is `ty`, brings into scope. -/
+def constructorEntries (x : String) (ty : M.Ty) (c : Syntax.Constructor) (i : Nat) :
+    Option (List (String × Entry M)) := do
+  let name ← symbolName c.name
+  let selectors ← paramNames c.fields
+  let build := .fn c.fields.length (M.datatypeOp ty (.constructor i))
+  some ((name, build) :: (ascribedName name x, build) ::
+    (testerName name, .fn 1 (M.datatypeOp ty (.tester i))) ::
+    selectors.zipIdx.flatMap fun (s, j) =>
+      [(s, .fn 1 (M.datatypeOp ty (.selector i j))),
+        (updaterName s, .fn 2 (M.datatypeOp ty (.updater i j)))])
+
+/-- What a block of datatypes brings into scope. -/
+def datatypeEntries (block : List Syntax.Datatype) : Option (List (String × Entry M)) := do
+  let sorts ← Syntax.blockSorts block
+  let entries ← block.mapM fun d => do
+    let x ← symbolName d.name
+    let ty ← M.sort (.datatype x sorts)
+    let entries ← d.constructors.zipIdx.mapM fun (c, i) => constructorEntries M x ty c i
+    some entries.flatten
+  some entries.flatten
 
 /-- What a problem file says under one interpretation of its declared symbols. -/
 structure Reading where
@@ -229,11 +326,15 @@ The meaning of a problem file. `I` gives each declared symbol its value.
   function from those sorts to `S`.
 - `(define-fun f ((y S) ...) S body)` brings `f` into scope, standing for a
   function of its arguments. The function reads `body` in the scope where the
-  `define-fun` is written, with the parameters bound. Its sorts are not checked
-  here: that is the parser's job.
+  `define-fun` is written, with the parameters bound. The structure may `cast` the
+  arguments and the result to the sorts declared. That they have those sorts is not
+  checked here: that is the parser's job.
+- `(declare-datatypes ...)` brings the constructors, testers, selectors and updaters into
+  scope. What they mean, and what the sorts are, is the structure's to say.
 - `(assert F)` contributes the value of `F`, if it has one.
 - `(check-sat)` ends the problem.
 - `set-logic`, `set-info` and `set-option` are skipped.
+- `declare-sort` and `define-sort` have been replaced by `Syntax.expandSorts`.
 
 A file with no `check-sat` has no meaning, nor has one that declares a symbol of a
 sort expression that denotes no sort. A name is declared or defined at most once.
@@ -255,23 +356,33 @@ def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (R
     let r ← meaning I (ρ.bind name (.val (I name))) rest
     let ok := if tys = [] then M.inSort ty (I name) else hasFunctionSort M (I name) tys ty
     some { r with sorted := ok ∧ r.sorted }
-  | ρ, .defineFun f params _ body :: rest => do
+  | ρ, .defineFun f params s body :: rest => do
     let name ← symbolName f
     if (ρ name).isSome then none else
     let names ← paramNames params
+    let tys ← sorts M (params.map (·.2))
+    let ty ← M.sort s
     let g := fun args =>
-      if args.length = names.length then denote M (ρ.bindAll (names.zip args)) body else none
+      if args.length = names.length then
+        (denote M (ρ.bindAll (names.zip (List.zipWith M.cast tys args))) body).map (M.cast ty)
+      else none
     meaning I (ρ.bind name (.fn names.length g)) rest
+  | ρ, .declareDatatypes block :: rest => do
+    let entries ← datatypeEntries M block
+    let names := entries.map (·.1)
+    if names.any (fun x => (ρ x).isSome) ∨ ¬ names.Nodup then none else
+    meaning I (ρ.bindEntries entries) rest
   | ρ, .assertion F :: rest => do
     let r ← meaning I ρ rest
     some { r with assertions := denote M ρ F :: r.assertions }
   | ρ, .setLogic _ :: rest | ρ, .setInfo .. :: rest | ρ, .setOption .. :: rest =>
     meaning I ρ rest
-  | _, .exit :: _ => none
+  | _, .declareSort .. :: _ | _, .defineSort .. :: _ | _, .exit :: _ => none
 
-/-- Give meaning only to a syntactically valid first query. -/
+/-- Give meaning only to a syntactically valid first query, once the sort symbols it
+declares and defines have been replaced. -/
 def problemMeaning (I : String → M.Val) (ρ : Env M) (problem : List Sexp) : Option (Reading M) :=
-  (Syntax.problem problem).bind (meaning M I ρ)
+  ((Syntax.problem problem).bind Syntax.expandSorts).bind (meaning M I ρ)
 
 /--
 Some interpretation, with every declared symbol of its declared sort, makes
