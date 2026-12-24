@@ -975,28 +975,28 @@ and `(=> a b)` is `(or (not a) b)`. It nests `and` and `+` to the left, and it n
 the bound variables. [On bit-vectors](../probes/eremos/EremosWords.lean), it writes the signed
 operators, `bvsub`, `repeat` and the rotations with a few basic ones.
 
-**Coverage.** This covers Booleans, integers, reals, bit-vectors, declared sorts, functions
-and quantifiers. On the 3,163 problems above, with Eremos `343ed39`:
+**Coverage.** This covers Booleans, integers, reals, bit-vectors, arrays, declared sorts,
+functions and quantifiers. On the 3,163 problems above, with Eremos `ca96f1c`:
 
 | result | files |
 | --- | ---: |
-| Noesis and Eremos read the same terms | 1,186 |
-| Eremos does not read the file | 1,951 |
+| Noesis and Eremos read the same terms | 1,347 |
+| Eremos does not read the file | 1,789 |
 | only Noesis refuses the file | 10 |
 | the terms differ, so Noesis refuses | 15 |
-| too large without sharing, so Noesis refuses | 1 |
+| too large without sharing, so Noesis refuses | 2 |
 
-On the 1,186, `solve` with a limit of 20,000 steps **answered 957 for the original
-text**: 541 `unsat` and 416 `sat`. It gave `unknown` for 219, and ten did not finish
+On the 1,347, `solve` with a limit of 20,000 steps **answered 1,106 for the original
+text**: 595 `unsat` and 511 `sat`. It gave `unknown` for 236, and five did not finish
 within 10 seconds. No answer contradicts the status that cvc5's file states.
 
 The 15 that differ all declare datatypes. In 14 of them a block declares several, and
 Eremos puts them in another order, which gives other sorts in Logos. In the other, a
-datatype's name needs bars, which Eremos drops. The file that is too large has 45 nested
-`or`s with one argument. Eremos reads `(or a)` as `(or a a)`.
+datatype's name needs bars, which Eremos drops. One of the files that are too large has 45
+nested `or`s with one argument. Eremos reads `(or a)` as `(or a a)`.
 
 **Reproduction.** Build Eremos's verification project and one more module of Logos.
-The [tests](../probes/eremos/TheoryTests.lean) cover 40 `unsat` answers, eight
+The [tests](../probes/eremos/TheoryTests.lean) cover 45 `unsat` answers, nine
 `sat` answers, ten texts that must be refused, and the axioms of both theorems.
 
 ```sh

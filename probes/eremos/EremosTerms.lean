@@ -110,7 +110,9 @@ def builders : List (String × Builder) := [
   ("/", divideTerm),
   ("to_real", sortedTerm toRealTerm),
   ("to_int", unaryTerm .to_int),
-  ("is_int", unaryTerm fun a => .eq (.to_real (.to_int a)) a)]
+  ("is_int", unaryTerm fun a => .eq (.to_real (.to_int a)) a),
+  ("select", selectTerm),
+  ("store", storeTerm)]
 
 def builder (x : String) : Option Builder := (builders ++ EremosWords.builders).lookup x
 
@@ -826,7 +828,8 @@ private theorem builders_ok (M : SmtModel) : ∀ x ∈ builders,
     ⟨_, rfl, divide_ok⟩,
     ⟨_, rfl, toReal_ok⟩,
     ⟨_, rfl, Builds.unary (fun _ _ => rfl) (by sorts)⟩,
-    ⟨_, rfl, Builds.unary (fun _ _ => rfl) (by sorts)⟩⟩
+    ⟨_, rfl, Builds.unary (fun _ _ => rfl) (by sorts)⟩,
+    ⟨_, rfl, Builds.select⟩, ⟨_, rfl, Builds.store⟩⟩
 
 private theorem indexed_ok {f : String} {is : List String} {g : Builder}
     (h : indexedBuilder f is = some g) (M : SmtModel) :

@@ -93,7 +93,7 @@ probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
 ```
 
 The same reader checks answers of [Eremos](docs/spec.md#eremos) about Booleans,
-integers, reals, bit-vectors, declared sorts, functions and quantifiers.
+integers, reals, bit-vectors, arrays, declared sorts, functions and quantifiers.
 
 ```sh
 probes/eremos/run.sh /path/to/eremos/verification solve problem.smt2

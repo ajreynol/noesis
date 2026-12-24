@@ -84,7 +84,21 @@ private def unsatCases : List (String × String) := [
     (distinct (sbv_to_int #x9) (- 7)) (distinct (sbv_to_int #x7) 7)
     (distinct ((_ int_to_bv 4) 18) (_ bv2 4)) (distinct ((_ int2bv 4) (- 1)) #xf)))"),
   ("unknown bit-vectors", "(declare-const x (_ BitVec 4)) (declare-const y (_ BitVec 4))
-    (assert (bvslt x y)) (assert (bvsge x y))")]
+    (assert (bvslt x y)) (assert (bvsge x y))"),
+  ("arrays", "(declare-const a (Array Int Int)) (declare-const i Int) (declare-const j Int)
+    (assert (or (distinct (select (store a i 7) i) 7)
+      (and (distinct i j) (distinct (select (store a i 7) j) (select a j)))))"),
+  ("equal arrays", "(define-sort A () (Array Bool Int)) (declare-const a A) (declare-const b A)
+    (assert (= (select a true) (select b true))) (assert (= (select a false) (select b false)))
+    (assert (distinct a b))"),
+  ("arrays of arrays", "(declare-const a (Array Int (Array Int Real))) (assert (distinct a
+    (store a 1 (store (select a 1) 2 (select (select a 1) 2)))))"),
+  ("a symbol is declared after a function that uses the operator",
+    "(define-fun f ((x Real)) Int (to_int x)) (declare-fun to_int (Real) Int)
+    (assert (distinct (f 1.5) 1))"),
+  ("select is declared after a function that uses it", "(declare-const a (Array Int Int))
+    (define-fun f ((i Int)) Int (select (store a i 1) i)) (declare-fun select (Int) Int)
+    (assert (or (distinct (f 5) 1) (distinct (select 1) (select 1))))")]
 
 private def satCases : List (String × String) := [
   ("no assertions", ""),
@@ -95,7 +109,9 @@ private def satCases : List (String × String) := [
   ("quoted symbol", "(declare-const |a b| Int) (assert (= |a b| 1))"),
   ("reals", "(declare-const x Real) (assert (< 0 x (/ 1 1000)))"),
   ("bit-vectors", "(declare-const x (_ BitVec 4)) (assert (= (bvmul x #x3) #x1))"),
-  ("overflow", "(declare-const x (_ BitVec 4)) (assert (bvslt (bvadd x #x1) x))")]
+  ("overflow", "(declare-const x (_ BitVec 4)) (assert (bvslt (bvadd x #x1) x))"),
+  ("different arrays", "(declare-const a (Array Int Int)) (declare-const b (Array Int Int))
+    (assert (distinct a b)) (assert (= (select a 0) (select b 0)))")]
 
 /-- `(or (or ... p))`, which Eremos reads as a term of size 2 ^ n. -/
 private def nested (n : Nat) : String :=
@@ -103,17 +119,17 @@ private def nested (n : Nat) : String :=
 
 /-- Eremos's answer must not be given for these texts. -/
 private def refused : List (String × String × String) := [
-  ("differently", "a symbol is declared after a function that uses the operator",
-    "(define-fun f ((x Real)) Int (to_int x)) (declare-fun to_int (Real) Int)
-    (assert (distinct (f 1.5) 1))"),
-  ("Noesis cannot", "a function uses a symbol that is declared after it",
-    "(define-fun f ((x Int)) Int (+ x y)) (declare-const y Int) (assert (= (f 1) y))"),
-  ("Noesis cannot", "a function that is not used has a wrong sort",
-    "(define-fun f ((x Int)) Bool x) (assert false)"),
-  ("Noesis cannot", "a quoted command", "(|assert| false)"),
+  ("differently", "Eremos orders these datatypes in another way",
+    "(declare-datatypes ((A 0) (B 0)) (((a) (c (g B))) ((b) (d (f A)))))
+    (declare-const x B) (assert (distinct x x))"),
   ("Noesis cannot", "a reserved name", "(declare-const @x Int) (assert (distinct @x @x))"),
-  ("Noesis cannot", "a numeral with an underscore", "(assert (= (_ bv1_0 8) #x0a))"),
   ("too large", "terms that are repeated", nested 40),
+  ("Eremos cannot", "a function uses a symbol that is declared after it",
+    "(define-fun f ((x Int)) Int (+ x y)) (declare-const y Int) (assert (= (f 1) y))"),
+  ("Eremos cannot", "a function that is not used has a wrong sort",
+    "(define-fun f ((x Int)) Bool x) (assert false)"),
+  ("Eremos cannot", "a quoted command", "(|assert| false)"),
+  ("Eremos cannot", "a numeral with an underscore", "(assert (= (_ bv1_0 8) #x0a))"),
   ("Eremos cannot", "strings", "(assert (= \"a\" \"b\"))"),
   ("Eremos cannot", "a wrong sort", "(assert (+ 1 true))"),
   ("no check-sat", "it exits", "(exit)")]
