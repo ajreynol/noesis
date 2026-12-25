@@ -41,3 +41,9 @@ build_logos_reader() {
 build_logos_instances() {
   lean -R "$root/probes/logos" -o "$out/Instances.olean" "$root/probes/logos/Instances.lean"
 }
+
+# Measure what a checker covers: NAME VERIFICATION PROGRAM ARGUMENTS...
+run_coverage() {
+  lean -R "$root/probes/logos" -o "$out/Serve.olean" "$root/probes/logos/Serve.lean"
+  python3 "$root/probes/logos/coverage.py" "$@"
+}

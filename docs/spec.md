@@ -913,19 +913,19 @@ that is never used. It accepts two things that SMT-LIB does not but cvc5 does.
 An integer is read as a real where a real is needed, and `and`, `or`, `+` and `*`
 may have one argument.
 
-**Coverage.** On 2026-12-24 the readings were compared on cvc5's `regress0` and
-`regress1` at `94cdee7037`: the 3,163 problems with one query, no `push`, `pop` or
-`reset`, and an expected answer of `sat` or `unsat`, up to 300 kB each.
+**Coverage.** On 2026-12-24 [`coverage.py`](../probes/logos/coverage.py) compared the readings
+on cvc5's `regress0` and `regress1` at `94cdee7037`: the 3,247 problems with one query, no
+`push`, `pop` or `reset`, and an expected answer of `sat` or `unsat`, up to 300 kB each.
 
 | result | files |
 | --- | ---: |
-| Noesis and Telos read the same terms | 2,296 |
-| neither reads the file | 821 |
-| only Noesis refuses the file | 38 |
+| Noesis and Telos read the same terms | 2,362 |
+| neither reads the file | 834 |
+| only Noesis refuses the file | 43 |
 | only Telos refuses the file | 2 |
 | the terms differ, so Noesis refuses | 2 |
 | too large once every `let` is written out, so Noesis refuses | 3 |
-| Telos crashes | 1 |
+| Telos runs out of stack | 1 |
 
 This measures reading. It does not say that Telos decides those problems. The
 files that neither reads mostly use what safe mode excludes, such as
@@ -936,19 +936,20 @@ transcendental functions. In one of the two that differ,
 `regress1/datatypes/non-simple-rec-param.smt2`, where a datatype with a parameter
 contains itself at ever larger sorts.
 
-For Kairos, cvc5 1.5.0 in safe mode gave proofs, within three seconds each, of 1,133
-problems whose terms Noesis and Telos agree on. **Kairos and Noesis verified 1,041 of
-them against the original text.** Of the 66 problems with definitions, 60 verified.
+For Kairos, cvc5 1.5.0 in safe mode gave proofs, within three seconds each, of 1,169 of the
+1,698 problems that are `unsat`. **Kairos and Noesis verified 1,052 of them against the
+original text.**
 
 | result | proofs |
 | --- | ---: |
-| verified | 1,041 |
-| Kairos rejects the proof or cannot read it | 31 |
+| verified | 1,052 |
+| Kairos rejects the proof or cannot read it | 38 |
 | Noesis and Kairos read the problem differently | 31 |
 | the proof uses `trust`, which Kairos does not have | 29 |
-| the check did not finish in 100 seconds | 1 |
+| Noesis refuses the problem | 16 |
+| the check did not finish in 30 seconds | 3 |
 
-- **Rejected.** In 21 of the 31, the problem has an `and` or `or` with one argument, such
+- **Rejected.** In 21 of the 38, the problem has an `and` or `or` with one argument, such
   as `(and p)`, and the proof assumes `p`. In two, cvc5 prints a quoted symbol without
   its quotes. Two use the rule `str-replace-one-pre`, which cvc5 and Logos both changed after
   cvc5 1.5.0.
@@ -956,12 +957,15 @@ them against the original text.** Of the 66 problems with definitions, 60 verifi
   position, which has no meaning in Logos. In the other,
   `regress0/quantifiers/dd.sparknacl-stream-bv-var-elim.smt2`, a bound variable has the
   name of a sort, and Logos's parser takes the variable for the sort.
-- **Not finished.** `regress0/strings/sub-matching-unsat-24.smt2` compares strings of
-  54,456 and 235,278 characters.
+- **Not finished.** Two proofs are over 11 MB, and cvc5 needs about three seconds for one of
+  them, so some runs have 1,168 proofs. The third,
+  `regress0/strings/sub-matching-unsat-24.smt2`, compares strings of 54,456 and 235,278
+  characters.
 
-Two problems ask for the proof more than once. The first proof was checked. An older cvc5,
-`a307c0f79e`, uses rules that Kairos does not have more often, and derives the equation of a
-definition by `refl`. Kairos rejects that, because to it the defined symbol is a new one.
+cvc5's own regressions exclude 44 of these 117 failures from checks against the problem
+([cvc5 #13333](https://github.com/cvc5/cvc5/pull/13333)). An older cvc5, `a307c0f79e`, uses rules
+that Kairos does not have more often, and derives the equation of a definition by `refl`. Kairos
+rejects that, because to it the defined symbol is a new one.
 
 **Not covered.** `lambda`, constant arrays and `match`. Names given with `:named`
 [are left out on purpose](#smt-lib-problem-files). A `define-sort` with parameters cannot pass them on to a datatype with
@@ -980,6 +984,19 @@ probes/telos/run.sh "$telos" theories test
 probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
 probes/kairos/run.sh "$kairos" theories test
 ```
+
+These measure the coverage on directories of problems, and print the tables above with
+the causes of the failures.
+
+```sh
+probes/telos/run.sh "$telos" theories coverage "$cvc5/test/regress/cli"/regress[01]
+probes/kairos/run.sh "$kairos" theories coverage /path/to/bin/cvc5 "$cvc5/test/regress/cli"/regress[01]
+```
+
+`--out DIRECTORY` keeps the proofs and the result of each file, and `--compare RESULTS` prints
+what changed since an earlier `results.tsv`. `--jobs`, `--time` and `--memory` set the
+limits. With 7 jobs the Kairos run took a little over two minutes, about half of it to build
+the check.
 
 The Kairos runs need the compiled Mathlib module `Mathlib.Analysis.Real.Cardinality`, which
 Kairos itself does not use. Mathlib's cache has it.
@@ -1013,19 +1030,20 @@ the bound variables, and it orders the datatypes of a block in its own way.
 `bvsub`, `repeat` and the rotations with a few basic ones.
 
 **Coverage.** This covers Booleans, integers, reals, bit-vectors, arrays, datatypes,
-declared sorts, functions and quantifiers. On the 3,163 problems above, with Eremos `ca96f1c`:
+declared sorts, functions and quantifiers. On the 3,247 problems above, with Eremos `ca96f1c`:
 
 | result | files |
 | --- | ---: |
-| Noesis and Eremos read the same terms | 1,363 |
-| Eremos does not read the file | 1,789 |
-| only Noesis refuses the file | 8 |
+| Noesis and Eremos read the same terms | 1,417 |
+| neither reads the file | 1,749 |
+| only Eremos refuses the file | 67 |
+| only Noesis refuses the file | 11 |
 | the terms differ, so Noesis refuses | 1 |
-| too large without sharing, so Noesis refuses | 2 |
+| too large once every `let` is written out, so Noesis refuses | 2 |
 
-On the 1,363, `solve` with a limit of 20,000 steps **answered 1,119 for the original
-text**: 605 `unsat` and 514 `sat`. It gave `unknown` for 239, and five did not finish
-within 10 seconds. No answer contradicts the status that cvc5's file states.
+On the 1,417, `solve` with a limit of 20,000 steps **answered 1,172 for the original
+text**: 614 `unsat` and 558 `sat`. It gave `unknown` for 243, and two did not finish
+within 30 seconds. No answer contradicts the one that cvc5's file states.
 
 In the file that differs, a datatype's name needs bars, which Eremos drops. One of the files
 that are too large has 45 nested `or`s with one argument. Eremos reads `(or a)` as `(or a a)`.
@@ -1039,6 +1057,7 @@ eremos=/path/to/eremos/verification
 (cd "$eremos" && lake build EremosProofs Cpc.Proofs.TypePreservation.Full)
 probes/eremos/run.sh "$eremos" solve problem.smt2
 probes/eremos/run.sh "$eremos" test
+probes/eremos/run.sh "$eremos" coverage --solve "$cvc5/test/regress/cli"/regress[01]
 ```
 
 ### Standalone CPC reader
@@ -1093,13 +1112,7 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
 
 ## What comes next
 
-1. **Finish safe mode's theories.** Add constant arrays, `match` and `lambda` to
-   the definition and the [Logos reader](#theories-through-logos).
-2. **Compare terms with sharing**, to lift the limit on a problem's size.
-3. **Make the coverage run repeatable** from this repository. Record `unknown`
-   answers separately from reader errors. Include relevant Ethos reference
-   opt-outs from [cvc5 #13333](https://github.com/cvc5/cvc5/pull/13333), and
-   investigate printed-term mismatches before extending the claimed fragment.
-4. **Depend less on Logos's semantics.** Define more theories in Noesis, as
+1. **Compare terms with sharing**, to lift the limit on a problem's size.
+2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.
