@@ -15,7 +15,7 @@ definition.
 
 **The goal is such a theorem for the parser of each tool**: Eremos, Kairos with Logos, and
 Telos. Noesis's own readers have one. [The first layer of Eremos's](#eremos), from characters
-to S-expressions, now has one too. For the rest, Noesis compares the
+to S-expressions, now has one too, and so do parts of the second. For the rest, Noesis compares the
 terms for each file, which proves an accepted answer but not that the parser is right on
 other files. [What comes next](#what-comes-next) lists what is in the way.
 
@@ -1059,8 +1059,33 @@ theorem readProblem?_ok {text xs q} (hx : Lexer.Reads .problem text.toList xs)
 `Rest b i xs` says that the bytes `b` from position `i` on have the S-expressions `xs`. `ofSexp`
 writes them in Eremos's type, where `|x|` and `x` are one symbol. The second theorem follows: the
 `Problem` that Eremos solves is a function of the text's S-expressions. This covers UTF-8, white
-space, comments, quotes, strings, numerals and nesting. What is left is the second layer, from
-S-expressions to terms, where `solve` still compares.
+space, comments, quotes, strings, numerals and nesting.
+
+**Of the second layer, from S-expressions to terms, sorts and declarations are proved.** `solve`
+does not use these proofs yet, and still compares.
+
+- [`EremosNodes.lean`](../probes/eremos/EremosNodes.lean): Eremos stores each term once, and drops
+  the terms that no assertion uses before it solves. This changes no assertion.
+- [`EremosSorts.lean`](../probes/eremos/EremosSorts.lean): where Noesis and Eremos both read a
+  sort, it is the same one.
+- [`EremosNames.lean`](../probes/eremos/EremosNames.lean): after a declaration that both read, each
+  name stands for the same.
+- [`EremosCommands.lean`](../probes/eremos/EremosCommands.lean): so the terms of a whole text are
+  the same, **on the condition that single assertions are**, which is `AssertionsAgree` below.
+
+```lean
+theorem readProblem?_terms (ht : AssertionsAgree) {text p q}
+    (hp : LogosTheories.readProblem naming text = some p)
+    (hc : ∀ xs cs, Lexer.readText .problem text = some xs → SmtLib.Syntax.problem xs = some cs →
+      ∀ c ∈ cs, Covered c)
+    (h : readProblem? text = .ok q) : termsOf q = p.assertions
+```
+
+`AssertionsAgree` is not proved. It says that where both read an assertion, and names stand for
+the same, the terms are equal. `Covered` leaves out two things that are not done, definitions and
+datatypes, and one where the terms do differ. In logics whose name ends in `LRA`, `NRA` or `RDL`,
+SMT-LIB's numerals are reals. Eremos reads them so, and Noesis reads `(+ 1 2)` as integers in every
+logic, so `solve` refuses such a file.
 
 **Coverage.** This covers Booleans, integers, reals, bit-vectors, arrays, datatypes,
 declared sorts, functions and quantifiers. On the 2,263 problems above, with Eremos `73c0968`:
@@ -1153,9 +1178,11 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
    text. An answer then holds for the text without a comparison, so the limit on a problem's size
    goes away. The order is by how much is in the way, which is set out in the
    [upstream requests](upstream-requests.md#parsers-that-lean-can-reason-about):
-   - **Eremos.** Nothing is in the way: its reader has no `partial` functions since `1f6df91`. The
-     [first layer](#eremos), from characters to S-expressions, is proved. The second is its
-     `Reader.lean`, with the scripts, sorts, definitions and terms.
+   - **Eremos.** Its reader has no `partial` functions since `1f6df91`. The
+     [first layer](#eremos), from characters to S-expressions, is proved. Of the second, sorts,
+     declarations and scripts are. Terms come next, then definitions and datatypes. Definitions
+     need a [small change](upstream-requests.md#eremos-calls-of-a-defined-function-under-quantifiers)
+     in Eremos or a weaker theorem.
    - **Kairos and Logos.** Kairos translates a problem to Eunoia, and Logos's parser, of about
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
      Kairos also accepts mixed arithmetic without giving it a meaning.

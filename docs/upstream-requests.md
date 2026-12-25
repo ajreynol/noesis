@@ -120,7 +120,30 @@ Ethos does not support this either, and cvc5's regressions exclude such files fr
 comparison. **Request.** Insert `to_real` in the reference where an arithmetic operator or an
 equality has arguments of both sorts, or else refuse the file.
 
+## Eremos: calls of a defined function under quantifiers
+
+Eremos remembers the term of each call of a defined function, by its name and arguments
+(`Builder.calls`). A bound variable's name in a term is how many variables are bound around it.
+So where a body has a quantifier, a second call under a different number of quantifiers gets a term
+with the names of the first. In this file, checked with Eremos `73c0968`, the second `(f 1)` is
+under a quantifier, and its `z` still has the name for a variable that is under none:
+
+```smt2
+(set-logic ALL)
+(define-fun f ((y Int)) Bool (forall ((z Int)) (distinct z y)))
+(assert (f 1))
+(assert (forall ((x Int)) (or (f 1) (= x 0))))
+(check-sat)
+```
+
+**Eremos's answers are not affected**, since only the names of bound variables differ. But the
+terms are not the ones that writing the body out would give, so Noesis refuses the file, and a
+proof about definitions would have to allow for other names. **Request.** Add the number of bound
+variables to the key of `calls`.
+
 ## cvc5: a declared sort with a built-in name
+
+**Reported** as [cvc5#13461](https://github.com/cvc5/cvc5/issues/13461).
 
 `Set` is not a name of SMT-LIB's theories, so a problem may declare it. This one is `sat`, since
 nothing limits the size of `(Set Bool)`:
@@ -147,6 +170,8 @@ answer in `QF_UF` is right.
 declared sort since `9842fe7`.
 
 ## cvc5, Logos and Telos: a comment that ends at a carriage return
+
+**Reported** to cvc5 as [cvc5#13462](https://github.com/cvc5/cvc5/issues/13462).
 
 In [SMT-LIB](https://smt-lib.org/language.shtml), a comment ends at the first line feed or
 carriage return. The lexers of cvc5 (`smt2_lexer.cpp`), Logos (`Logos/Sexp.lean`, which Kairos

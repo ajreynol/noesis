@@ -1,9 +1,11 @@
-import EremosTheories
+import EremosCommands
 
 open Noesis Noesis.LogosTheories Noesis.EremosTheories
 
 run_cmd Lean.Elab.Command.liftCoreM do
-  for thm in #[``solve_unsat_correct, ``solve_sat_correct, ``readProblem?_ok] do
+  for thm in #[``solve_unsat_correct, ``solve_sat_correct, ``readProblem?_ok,
+      ``EremosNodes.mk_ok, ``EremosNodes.problem_terms, ``EremosSorts.readSort_ok,
+      ``EremosCommands.readProblem?_terms] do
     let axioms ← Lean.collectAxioms thm
     for ax in axioms do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
