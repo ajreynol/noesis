@@ -1,7 +1,7 @@
 import KairosTheories
 
 /-! Problems in several theories, with proofs from cvc5 a307c0f79e in safe mode with
-proof-print-reference. -/
+proof-print-reference. The proofs of problems with definitions are from cvc5 1.5.0. -/
 
 open Noesis Noesis.LogosTheories Noesis.KairosTheories
 
@@ -383,7 +383,142 @@ private def positive : List (String × String × String) := [
 (step @p7 :rule trans :premises (@p6 @p4))
 (step @p8 :rule cong :premises (@p7 @p3) :args (@t3))
 (step @p9 :rule trans :premises (@p8 @p2))
-(step @p10 false :rule eq_resolve :premises (@p1 @p9))")]
+(step @p10 false :rule eq_resolve :premises (@p1 @p9))"),
+  ("define-const",
+   "(set-logic ALL)
+(declare-const x Int) (define-const y Int (+ x 1))
+(assert (= x y))
+(check-sat)",
+   "(define @t1 () (= x y))
+(define @t2 () (+ x 1))
+(define @t3 () (+ 1 x))
+(define @t4 () (- @t3 x))
+(define @t5 () (- x @t3))
+(assume @p1 @t1)
+(assume @p2 (= y @t2))
+(step @p3 :rule evaluate :args ((and false true)))
+(step @p4 :rule evaluate :args ((>= 1 0)))
+(step @p5 :rule refl :args (0))
+(step @p6 :rule arith_poly_norm :args ((= @t4 1)))
+(step @p7 :rule cong :premises (@p6 @p5) :args ((>= @t4 0)))
+(step @p8 :rule trans :premises (@p7 @p4))
+(step @p9 :rule arith-geq-norm1-int :args (@t3 x))
+(step @p10 :rule trans :premises (@p9 @p8))
+(step @p11 :rule arith-elim-leq :args (x @t3))
+(step @p12 :rule trans :premises (@p11 @p10))
+(step @p13 :rule evaluate :args ((>= -1 0)))
+(step @p14 :rule arith_poly_norm :args ((= @t5 -1)))
+(step @p15 :rule cong :premises (@p14 @p5) :args ((>= @t5 0)))
+(step @p16 :rule trans :premises (@p15 @p13))
+(step @p17 :rule arith-geq-norm1-int :args (x @t3))
+(step @p18 :rule trans :premises (@p17 @p16))
+(step @p19 :rule nary_cong :premises (@p18 @p12) :args ((and (>= x @t3) (<= x @t3))))
+(step @p20 :rule trans :premises (@p19 @p3))
+(step @p21 :rule arith-eq-elim-int :args (x @t3))
+(step @p22 :rule trans :premises (@p21 @p20))
+(step @p23 :rule arith_poly_norm :args ((= @t2 @t3)))
+(step @p24 :rule cong :premises (@p23) :args ((= x @t2)))
+(step @p25 :rule trans :premises (@p24 @p22))
+(step @p26 :rule cong :premises (@p2) :args (@t1))
+(step @p27 :rule trans :premises (@p26 @p25))
+(step @p28 false :rule eq_resolve :premises (@p1 @p27))"),
+  ("define-fun",
+   "(set-logic ALL)
+(define-fun twice ((x Int)) Int (* 2 x)) (declare-const a Int)
+(assert (= (twice a) 7))
+(check-sat)",
+   "(define @t1 () (@var \"x\" Int))
+(define @t2 () (= (twice a) 7))
+(define @t3 () (to_real a))
+(define @t4 () (to_real 7))
+(define @t5 () (* 2 a))
+(define @t6 () (to_real @t5))
+(define @t7 () (- @t6 @t4))
+(define @t8 () (= @t6 @t4))
+(assume @p1 (forall (@list @t1) (= (twice @t1) (* 2 @t1))))
+(assume @p2 @t2)
+(step @p3 :rule evaluate :args ((= (to_real (to_int 7/2)) 7/2)))
+(step @p4 :rule arith-int-eq-conflict :premises (@p3) :args (a 7/2))
+(step @p5 :rule arith_poly_norm :args ((= (* -7/2 @t7) (* -7/1 (- @t3 7/2)))))
+(step @p6 :rule arith_poly_norm_rel :premises (@p5) :args ((= @t8 (= @t3 7/2))))
+(step @p7 :rule arith_poly_norm :args ((= (* -7/1 (to_real (- @t5 7))) (* -7/1 @t7))))
+(step @p8 :rule arith_poly_norm_rel :premises (@p7) :args ((= (= @t5 7) @t8)))
+(step @p9 :rule trans :premises (@p8 @p6 @p4))
+(step @p10 :rule refl :args (7))
+(step @p11 :rule instantiate :premises (@p1) :args ((@list a)))
+(step @p12 :rule cong :premises (@p11 @p10) :args (@t2))
+(step @p13 :rule trans :premises (@p12 @p9))
+(step @p14 false :rule eq_resolve :premises (@p2 @p13))"),
+  ("define-fun with two parameters",
+   "(set-logic ALL)
+(define-fun p ((x Int) (y Bool)) Bool (and y (< x 3))) (declare-const a Int)
+(assert (p a true)) (assert (> a 5))
+(check-sat)",
+   "(define @t1 () (@var \"x\" Int))
+(define @t2 () (@var \"y\" Bool))
+(define @t3 () (and @t2 (< @t1 3)))
+(define @t4 () (= (p @t1 @t2) @t3))
+(define @t5 () (forall (@list @t1 @t2) @t4))
+(define @t6 () (* -1 6))
+(define @t7 () (+ 3 @t6))
+(define @t8 () (+ a (* -1 a)))
+(define @t9 () (>= @t8 @t7))
+(define @t10 () (>= a 6))
+(define @t11 () (+ 5 1))
+(define @t12 () (>= a @t11))
+(define @t13 () (not (>= a 3)))
+(assume @p1 @t5)
+(assume @p2 (p a true))
+(assume @p3 (> a 5))
+(step @p4 :rule evaluate :args ((not true)))
+(step @p5 :rule evaluate :args ((>= 0 -3)))
+(step @p6 :rule evaluate :args ((+ 3 -6)))
+(step @p7 :rule evaluate :args (@t6))
+(step @p8 :rule refl :args (3))
+(step @p9 :rule nary_cong :premises (@p8 @p7) :args (@t7))
+(step @p10 :rule trans :premises (@p9 @p6))
+(step @p11 :rule arith_poly_norm :args ((= @t8 0)))
+(step @p12 :rule cong :premises (@p11 @p10) :args (@t9))
+(step @p13 :rule trans :premises (@p12 @p5))
+(step @p14 :rule cong :premises (@p13) :args ((not @t9)))
+(step @p15 :rule trans :premises (@p14 @p4))
+(step @p16 :rule arith-elim-lt :args (@t8 @t7))
+(step @p17 :rule trans :premises (@p16 @p15))
+(step @p18 :rule arith_mult_neg :args (-1 @t10))
+(step @p19 :rule bool-double-not-elim :args (@t10))
+(step @p20 :rule evaluate :args (@t11))
+(step @p21 :rule cong :premises (@p20) :args (@t12))
+(step @p22 :rule cong :premises (@p21) :args ((not @t12)))
+(step @p23 :rule arith-leq-norm :args (a 5))
+(step @p24 :rule trans :premises (@p23 @p22))
+(step @p25 :rule cong :premises (@p24) :args ((not (<= a 5))))
+(step @p26 :rule trans :premises (@p25 @p19))
+(step @p27 :rule arith-elim-leq :args (a 5))
+(step @p28 :rule symm :premises (@p27))
+(step @p29 :rule cong :premises (@p28) :args ((not (>= 5 a))))
+(step @p30 :rule arith-elim-gt :args (a 5))
+(step @p31 :rule trans :premises (@p30 @p29))
+(step @p32 :rule trans :premises (@p31 @p26))
+(step @p33 :rule eq_resolve :premises (@p3 @p32))
+(step @p34 :rule evaluate :args ((< -1 0)))
+(step @p35 :rule true_elim :premises (@p34))
+(step @p36 :rule and_intro :premises (@p35 @p33))
+(step @p37 :rule modus_ponens :premises (@p36 @p18))
+(step @p38 :rule arith-elim-lt :args (a 3))
+(step @p39 :rule symm :premises (@p38))
+(step @p40 :rule aci_norm :args ((= (and true @t13) @t13)))
+(step @p41 :rule arith-elim-lt :args (@t1 3))
+(step @p42 :rule refl :args (@t2))
+(step @p43 :rule nary_cong :premises (@p42 @p41) :args (@t3))
+(step @p44 :rule cong :premises (@p43) :args (@t4))
+(step @p45 :rule cong :premises (@p44) :args (@t5))
+(step @p46 :rule eq_resolve :premises (@p1 @p45))
+(step @p47 :rule instantiate :premises (@p46) :args ((@list a true)))
+(step @p48 :rule trans :premises (@p47 @p40))
+(step @p49 :rule eq_resolve :premises (@p2 @p48))
+(step @p50 :rule eq_resolve :premises (@p49 @p39))
+(step @p51 :rule arith_sum_ub :premises (@p50 @p37))
+(step @p52 false :rule eq_resolve :premises (@p51 @p17))")]
 
 private def checkPair (name problem proof : String) (expected : Bool) : IO Unit := do
   match check problem proof with
@@ -404,6 +539,12 @@ private def mismatch (name problem : String) (change : String → String) : IO U
   | .error msg => throw (IO.userError s!"{name}: unexpected error {msg}")
   | .ok _ => throw (IO.userError s!"{name}: accepted another problem")
 
+private def refuse (name problem proof reason : String) : IO Unit := do
+  match check problem proof with
+  | .error msg => unless msg == reason do throw (IO.userError s!"{name}: unexpected error {msg}")
+  | .ok () => throw (IO.userError s!"{name}: unexpected success")
+  IO.println s!"{name} refused"
+
 def main : IO Unit := do
   for (name, problem, proof) in positive do checkPair name problem proof true
   mismatch "other constant" "bit-vectors" (·.replace "#b0001" "#b0000")
@@ -414,6 +555,19 @@ def main : IO Unit := do
     fun text => (text.replace "Box Int" "Box Bool").replace "(box 3)" "(box true)"
   mismatch "other component" "tuples" (·.replace "tuple 1 true" "tuple 3 true")
   mismatch "other quantifier" "quantifiers" (·.replace "forall" "exists")
+  mismatch "other defined constant" "define-const" (·.replace "(+ x 1)" "(+ x 0)")
+  mismatch "other defined function" "define-fun" (·.replace "(* 2 x)" "(* 7 x)")
+  mismatch "declared instead of defined" "define-fun"
+    (·.replace "(define-fun twice ((x Int)) Int (* 2 x))" "(declare-fun twice (Int) Int)")
+  -- A model of the assertions as Noesis reads them may not have `f` as a function.
+  let functions := "(set-logic ALL) (declare-fun g (Int) Int) (declare-fun h (Int) Int)
+    (define-fun f ((x Int)) Int x) (assert (= g h)) (assert (not (= g h))) (check-sat)"
+  refuse "definition next to equal functions" functions "(define @t1 () (@var \"x\" Int))
+(assume @p1 (forall (@list @t1) (= (f @t1) @t1)))
+(assume @p2 (= g h))
+(assume @p3 (not (= g h)))
+(step @p4 false :rule contra :premises (@p2 @p3))"
+    "this problem has definitions, and uses a function that is not applied"
   -- Kairos reads the integer 1 next to a real as it is, which has no meaning.
   let mixed := "(set-logic ALL) (declare-const x Real) (assert (> x 1)) (assert (not (> x 1)))
     (check-sat)"

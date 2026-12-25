@@ -28,7 +28,9 @@ if [[ "$mode" == theories ]]; then
   shift
   build_logos_reader
   build_logos_instances
-  lean -R "$src" -o "$out/KairosTheories.olean" "$src/KairosTheories.lean"
+  for module in Codes Definitions Extension Transport Asserted KairosTheories; do
+    lean -R "$src" -o "$out/$module.olean" "$src/$module.lean"
+  done
   lean --run "$src/$main.lean" "$@"
   exit
 fi

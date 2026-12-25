@@ -303,8 +303,9 @@ symbols, each a value of its declared sort, makes every assertion true.
   symbol a value of its sort.
 - **A `define-fun` is a definition here.** Ethos's `reference` reader turns it
   into an assertion instead: `(= c t)`, or a quantified equation. The two have
-  the same models once the symbol has its defined value. That is a theorem
-  about the reader, and the definition does not need it.
+  the same models once the symbol has its defined value. The definition does not
+  need that theorem. The Kairos integration does, and
+  [proves it](#theories-through-logos) for problems that only apply functions.
 
 ### Eunoia signatures
 
@@ -895,6 +896,18 @@ block, and whether `forall` or `exists` is primitive. A dialect comes with a pro
 its terms have the meanings above. Telos and Kairos share one, except for whether `(- 1)` is a constant for
 reals and whether `(and p)` keeps the unit `true`.
 
+**Definitions as assertions.** Noesis writes the body of a `define-fun` or `define-const`
+where its name is used. Kairos's parser declares a new symbol instead, and adds an
+assertion such as `(forall ((x Int)) (= (twice x) (* 2 x)))`. When its terms are not
+those of the first reading, the check
+[reads the problem in this way too](../probes/kairos/Definitions.lean). It then needs
+a fact that Lean [proves](../probes/kairos/Asserted.lean): if a model satisfies the text,
+some model satisfies these assertions. The first model may not have the defined function,
+because Logos keeps functions in a table that need not have them all. So the proof
+[adds it](../probes/kairos/Extension.lean). More functions could change a formula that
+compares functions or quantifies over them. The check therefore refuses a problem with
+definitions in which some function is not applied to all of its arguments.
+
 The reader refuses a text that is not well sorted, including in a definition
 that is never used. It accepts two things that SMT-LIB does not but cvc5 does.
 An integer is read as a real where a real is needed, and `and`, `or`, `+` and `*`
@@ -931,14 +944,18 @@ verified 671 of them against the original text.**
 | --- | ---: |
 | verified | 671 |
 | the proof uses `trust`, `beta-reduce` or `dt-inst`, which Kairos does not have | 128 |
-| Noesis and Kairos read the problem differently | 35 |
-| Kairos rejects the proof or cannot read it | 27 |
+| Kairos rejects the proof or cannot read it | 39 |
+| Noesis and Kairos read the problem differently | 23 |
 | the check did not finish, on a proof of 12.7 MB | 1 |
 
-In 21 of the 35 differences, Logos's parser leaves an integer in a real position,
-which has no meaning in Logos. In the other 14 it adds an assertion for each
-`define-fun`, as it does for a `define-const`. In 13 of the 27 rejections, the proof assumes a term
-that the problem writes differently, such as `p` for `(and p)`.
+In the 23 differences, Logos's parser leaves an integer in a real position,
+which has no meaning in Logos. In 13 of the 39 rejections, the proof assumes a term
+that the problem writes differently, such as `p` for `(and p)`. In 12, the proof
+derives the equation of a definition by `refl`, but to Kairos the defined symbol is a new one.
+
+cvc5 1.5.0 assumes such an equation instead. It gave proofs of 66 problems with definitions
+from the same directories. Kairos accepts 60 of them, and **Noesis verified all 60 against
+the original text**.
 
 **Not covered.** `lambda`, constant arrays and `match`. Names given with `:named`
 [are left out on purpose](#smt-lib-problem-files). A `define-sort` with parameters cannot pass them on to a datatype with
@@ -958,10 +975,13 @@ probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
 probes/kairos/run.sh "$kairos" theories test
 ```
 
+The Kairos runs need the compiled Mathlib module `Mathlib.Analysis.Real.Cardinality`, which
+Kairos itself does not use. Mathlib's cache has it.
+
 The [Telos tests](../probes/telos/TheoryTests.lean) cover 36 `unsat` answers,
 seven `sat` answers, 23 refusals, ten deliberate mismatches and the size limit. The
-[Kairos tests](../probes/kairos/TheoryTests.lean) cover 16 cvc5 proofs, seven
-deliberate mismatches and two refusals. Both fail if a theorem depends on an
+[Kairos tests](../probes/kairos/TheoryTests.lean) cover 19 cvc5 proofs, ten
+deliberate mismatches and three refusals. Both fail if a theorem depends on an
 axiom other than `propext`, `Classical.choice` and `Quot.sound`.
 
 #### Eremos
@@ -1069,14 +1089,11 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
 
 1. **Finish safe mode's theories.** Add constant arrays, `match` and `lambda` to
    the definition and the [Logos reader](#theories-through-logos).
-2. **Accept Kairos's reading of `define-fun` and `define-const`.** It adds an
-   assertion that defines each symbol. Prove that such an assertion excludes no
-   model of the problem.
-3. **Compare terms with sharing**, to lift the limit on a problem's size.
-4. **Make the coverage run repeatable** from this repository. Record `unknown`
+2. **Compare terms with sharing**, to lift the limit on a problem's size.
+3. **Make the coverage run repeatable** from this repository. Record `unknown`
    answers separately from reader errors. Include relevant Ethos reference
    opt-outs from [cvc5 #13333](https://github.com/cvc5/cvc5/pull/13333), and
    investigate printed-term mismatches before extending the claimed fragment.
-5. **Depend less on Logos's semantics.** Define more theories in Noesis, as
+4. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

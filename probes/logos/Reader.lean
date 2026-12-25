@@ -247,6 +247,7 @@ structure Constant where
   name : String
   id : native_String
   sort : SmtType
+deriving DecidableEq
 
 /-- The first query of a file. -/
 structure Problem where
@@ -722,7 +723,7 @@ theorem sort_wf {s : SmtLib.Syntax.SortExpr} {T : SmtType} (h : sort s = some T)
   obtain ⟨U, _, h⟩ := h
   split at h <;> simp_all
 
-private theorem wf_some {T : SmtType} (h : __smtx_type_wf T = true) : T ≠ .None := by
+theorem wf_some {T : SmtType} (h : __smtx_type_wf T = true) : T ≠ .None := by
   rintro rfl
   simp [__smtx_type_wf, __smtx_type_wf_component, __smtx_type_wf_rec, native_and] at h
 
@@ -790,12 +791,12 @@ theorem bind_related {scope inner : Scope} {ρ : Env (smt M)} {W : SmtModel} {x 
           | term hr hg => rw [hstable hr rfl] at hg; exact .term hr hg
           | function hb => exact .function hb
 
-private theorem bool_iff {p : Prop} {b : Bool} :
+theorem bool_iff {p : Prop} {b : Bool} :
     (smt M).bool p = .Boolean b ↔ (p ↔ b = true) := by
   cases b <;> simp [smt]
 
 /-- `quantifier` evaluates to whether the body is true for every value, or for some value. -/
-private theorem eval_quantifier {W : SmtModel} (hW : World M I D W) (x : native_String)
+theorem eval_quantifier {W : SmtModel} (hW : World M I D W) (x : native_String)
     (T : SmtType) (b : SmtTerm) :
     __smtx_model_eval W (quantifier x T b) = (smt M).bool (
       if Dialect.primitiveForall then ∀ v, InSort M T v →
@@ -1149,7 +1150,7 @@ theorem declare_ok {naming : Nat → String → native_String} {n : Nat} {name :
   exact .value ⟨hT.1, hT.2, fun {W W'} hW hW' _ =>
     (hW.constants _ hc).trans (hW'.constants _ hc).symm⟩
 
-private theorem sorts_mapM (ss : List SmtLib.Syntax.SortExpr) :
+theorem sorts_mapM (ss : List SmtLib.Syntax.SortExpr) :
     SmtLib.sorts (smt M) ss = ss.mapM sort := by
   induction ss with
   | nil => rfl
@@ -1194,7 +1195,7 @@ private theorem arguments_related {W : SmtModel} (binders : List Variable) :
 
 /-! ### Defined functions -/
 
-private theorem castRead_ok {T : SmtType} {r r' : Read} (hr : r.Ok M I D)
+theorem castRead_ok {T : SmtType} {r r' : Read} (hr : r.Ok M I D)
     (h : castRead T r = some r') : r'.Ok M I D ∧ ∀ {W}, World M I D W →
       __smtx_model_eval W r'.term = cast T (__smtx_model_eval W r.term) := by
   unfold castRead at h
@@ -1218,7 +1219,7 @@ private theorem castRead_ok {T : SmtType} {r r' : Read} (hr : r.Ok M I D)
   · show __smtx_model_eval W (castTerm T r.sort r.term) = __smtx_model_eval W' _
     rw [hcast hW, hcast hW', hr.stable hW hW' hfree]
 
-private theorem castReads_ok : ∀ {Ts : List SmtType} {rs rs' : List Read},
+theorem castReads_ok : ∀ {Ts : List SmtType} {rs rs' : List Read},
     (∀ r ∈ rs, r.Ok M I D) → castReads Ts rs = some rs' →
     (∀ r ∈ rs', r.Ok M I D) ∧ ∀ {W}, World M I D W →
       valuesOf W rs' = List.zipWith cast Ts (valuesOf W rs)
@@ -1240,7 +1241,7 @@ private theorem castReads_ok : ∀ {Ts : List SmtType} {rs rs' : List Read},
       simp only [valuesOf, List.map_cons, List.zipWith_cons_cons, hv hW, this]
   | [], _ :: _, _, _, h | _ :: _, [], _, _, h => by simp [castReads] at h
 
-private theorem applyDefined_ok {items : List (String × Item)} {ρ : Env (smt M)}
+theorem applyDefined_ok {items : List (String × Item)} {ρ : Env (smt M)}
     {names : List String} {Ts : List SmtType} {T : SmtType} {body : Expr}
     {binders : List Variable} {args : List Read} {r : Read}
     (hargs : ∀ a ∈ args, a.Ok M I D)
@@ -1260,6 +1261,33 @@ private theorem applyDefined_ok {items : List (String × Item)} {ρ : Env (smt M
   have := (go hW' hρ').2
   rw [hvs hW'] at this
   exact (congrArg (Option.map (cast T)) this).trans (congrArg some (hv hW').symm)
+
+/-- What a definition means, as `SmtLib.meaning` has it. -/
+noncomputable abbrev meaningOf (M : SmtModel) (ρ : Env (smt M)) (names : List String)
+    (Ts : List SmtType) (T : SmtType) (body : Expr) : List (smt M).Val → Option (smt M).Val :=
+  fun args =>
+    if args.length = names.length then
+      (SmtLib.denote (smt M) (ρ.bindAll (names.zip (List.zipWith (smt M).cast Ts args)))
+        body).map ((smt M).cast T) else none
+
+theorem readFunction_ok {items : List (String × Item)} {ρ : Env (smt M)} {names : List String}
+    {Ts : List SmtType} {T : SmtType} {body : Expr} {item : Item} {W : SmtModel}
+    (hi : readFunction items names Ts T body = some item) (hW : World M I D W)
+    (hρ : ∀ {W}, World M I D W → Related M I D W items ρ) :
+    ItemOk M I D W item (.fn names.length (meaningOf M ρ names Ts T body)) := by
+  cases names with
+  | nil =>
+    obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hi
+    obtain ⟨hok, hv⟩ := applyDefined_ok (by simp) hr hW (hρ hW)
+    exact .term hok (hv hW (hρ hW))
+  | cons y names =>
+    simp only [readFunction] at hi
+    split at hi <;> try contradiction
+    obtain rfl := Option.some.inj hi
+    refine .function fun {binders args r} hn hargs hr => ?_
+    obtain ⟨hok, hv⟩ := applyDefined_ok hargs hr hW (hρ hW)
+    exact ⟨hok, fun {W'} hW' =>
+      (ite_eq_left ((List.length_map ..).trans hn)).trans (hv hW' (hρ hW'))⟩
 
 /-! ### Datatypes -/
 
@@ -1366,7 +1394,7 @@ private theorem constructors_bring (hop : OpsOk M op g) {sorts : List (String ×
       Brings M I D iss.flatten ess.flatten :=
   mapM_brings (fun _ _ h => constructor_brings hop h) cs h
 
-private theorem datatype_brings {block : List Datatype} {is : List (String × Item)}
+theorem datatype_brings {block : List Datatype} {is : List (String × Item)}
     (h : datatypeItems block = some is) :
     ∃ es, SmtLib.datatypeEntries (smt M) block = some es ∧ Brings M I D is es := by
   simp only [datatypeItems, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -1392,7 +1420,7 @@ private theorem datatype_brings {block : List Datatype} {is : List (String × It
   simp only [SmtLib.datatypeEntries, hsorts, Option.bind_eq_bind, Option.bind_some]
   exact (congrArg (·.bind fun es => some (List.flatten es)) hes).trans rfl
 
-private theorem instance_brings {block : List (Datatype × List Instance)}
+theorem instance_brings {block : List (Datatype × List Instance)}
     {is : List (String × Item)} (h : instanceItems block = some is) :
     ∃ es, SmtLib.instanceEntries (smt M) block = some es ∧ Brings M I D is es := by
   simp only [instanceItems, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
@@ -1424,7 +1452,7 @@ private theorem Brings.names {is : List (String × Item)} {es : List (String × 
   | cons h _ ih => simp only [List.map_cons, h.1, ih]
 
 /-- Bring items into scope, in order. -/
-private abbrev bindItems (items new : List (String × Item)) : List (String × Item) :=
+abbrev bindItems (items new : List (String × Item)) : List (String × Item) :=
   new.foldl (fun items i => i :: items) items
 
 private theorem Brings.same {new : List (String × Item)} {es : List (String × Entry (smt M))}
@@ -1439,7 +1467,7 @@ private theorem Brings.same {new : List (String × Item)} {es : List (String × 
     obtain ⟨rfl, _⟩ := hi
     exact ih (h.bind x i e)
 
-private theorem Brings.related {W : SmtModel} (hW : World M I D W) {new : List (String × Item)}
+theorem Brings.related {W : SmtModel} (hW : World M I D W) {new : List (String × Item)}
     {es : List (String × Entry (smt M))} (h : Brings M I D new es) :
     ∀ {items : List (String × Item)} {ρ : Env (smt M)}, Related M I D W items ρ →
       Related M I D W (bindItems items new) (ρ.bindEntries es) := by
@@ -1543,25 +1571,9 @@ theorem readCommands_ok {naming : Nat → String → native_String} (cs : List C
       rename_i hnew
       simp only [Option.bind_eq_some_iff] at h
       obtain ⟨names, hps, Ts, hTs, T, hT, item, hi, hp⟩ := h
-      let g : List (smt M).Val → Option (smt M).Val := fun args =>
-        if args.length = names.length then
-          (SmtLib.denote (smt M) (ρ.bindAll (names.zip (List.zipWith (smt M).cast Ts args)))
-            body).map ((smt M).cast T) else none
-      have hitem : P → ∀ {W}, World M I D W → ItemOk M I D W item (.fn names.length g) := by
-        intro hP W hW
-        cases names with
-        | nil =>
-          obtain ⟨r, hr, rfl⟩ := Option.map_eq_some_iff.mp hi
-          obtain ⟨hok, hv⟩ := applyDefined_ok (by simp) hr hW (hρ hP hW)
-          exact .term hok (hv hW (hρ hP hW))
-        | cons y names =>
-          simp only [readFunction] at hi
-          split at hi <;> try contradiction
-          obtain rfl := Option.some.inj hi
-          refine .function fun {binders args r} hn hargs hr => ?_
-          obtain ⟨hok, hv⟩ := applyDefined_ok hargs hr hW (hρ hP hW)
-          exact ⟨hok, fun {W'} hW' =>
-            (ite_eq_left ((List.length_map ..).trans hn)).trans (hv hW' (hρ hP hW'))⟩
+      let g := meaningOf M ρ names Ts T body
+      have hitem : P → ∀ {W}, World M I D W → ItemOk M I D W item (.fn names.length g) :=
+        fun hP _ hW => readFunction_ok hi hW (hρ hP)
       obtain ⟨r, hr, hcs⟩ := ih (P := P) hp (hnames.bind name item (.fn names.length g))
         fun hP W hW => (hρ hP hW).bind name (hitem hP hW)
       rw [hnames name] at hnew
@@ -1702,7 +1714,7 @@ theorem readProblem_ok {naming : Nat → String → native_String} {text : Strin
     (ρ := .empty) cs' hp (fun _ => rfl) (fun _ _ _ _ => .none)
   exact ⟨r, by simp only [SmtLib.problemMeaning, hcs, hcs', Option.bind_some, hr], hok⟩
 
-private theorem names_eq : ∀ {cs : List Constant}, cs.Pairwise (·.name ≠ ·.name) →
+theorem names_eq : ∀ {cs : List Constant}, cs.Pairwise (·.name ≠ ·.name) →
     ∀ {c d}, c ∈ cs → d ∈ cs → c.name = d.name → c = d := by
   intro cs h
   induction h with
