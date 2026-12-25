@@ -936,26 +936,32 @@ transcendental functions. In one of the two that differ,
 `regress1/datatypes/non-simple-rec-param.smt2`, where a datatype with a parameter
 contains itself at ever larger sorts.
 
-For Kairos, cvc5 `a307c0f79e` in safe mode gave proofs, within three seconds each,
-of 862 problems whose terms Noesis and Telos agree on. **Kairos and Noesis
-verified 671 of them against the original text.**
+For Kairos, cvc5 1.5.0 in safe mode gave proofs, within three seconds each, of 1,133
+problems whose terms Noesis and Telos agree on. **Kairos and Noesis verified 1,041 of
+them against the original text.** Of the 66 problems with definitions, 60 verified.
 
 | result | proofs |
 | --- | ---: |
-| verified | 671 |
-| the proof uses `trust`, `beta-reduce` or `dt-inst`, which Kairos does not have | 128 |
-| Kairos rejects the proof or cannot read it | 39 |
-| Noesis and Kairos read the problem differently | 23 |
-| the check did not finish, on a proof of 12.7 MB | 1 |
+| verified | 1,041 |
+| Kairos rejects the proof or cannot read it | 31 |
+| Noesis and Kairos read the problem differently | 31 |
+| the proof uses `trust`, which Kairos does not have | 29 |
+| the check did not finish in 100 seconds | 1 |
 
-In the 23 differences, Logos's parser leaves an integer in a real position,
-which has no meaning in Logos. In 13 of the 39 rejections, the proof assumes a term
-that the problem writes differently, such as `p` for `(and p)`. In 12, the proof
-derives the equation of a definition by `refl`, but to Kairos the defined symbol is a new one.
+- **Rejected.** In 21 of the 31, the problem has an `and` or `or` with one argument, such
+  as `(and p)`, and the proof assumes `p`. In two, cvc5 prints a quoted symbol without
+  its quotes. Two use the rule `str-replace-one-pre`, which cvc5 and Logos both changed after
+  cvc5 1.5.0.
+- **Read differently.** In 30 of the 31, Logos's parser leaves an integer in a real
+  position, which has no meaning in Logos. In the other,
+  `regress0/quantifiers/dd.sparknacl-stream-bv-var-elim.smt2`, a bound variable has the
+  name of a sort, and Logos's parser takes the variable for the sort.
+- **Not finished.** `regress0/strings/sub-matching-unsat-24.smt2` compares strings of
+  54,456 and 235,278 characters.
 
-cvc5 1.5.0 assumes such an equation instead. It gave proofs of 66 problems with definitions
-from the same directories. Kairos accepts 60 of them, and **Noesis verified all 60 against
-the original text**.
+Two problems ask for the proof more than once. The first proof was checked. An older cvc5,
+`a307c0f79e`, uses rules that Kairos does not have more often, and derives the equation of a
+definition by `refl`. Kairos rejects that, because to it the defined symbol is a new one.
 
 **Not covered.** `lambda`, constant arrays and `match`. Names given with `:named`
 [are left out on purpose](#smt-lib-problem-files). A `define-sort` with parameters cannot pass them on to a datatype with
