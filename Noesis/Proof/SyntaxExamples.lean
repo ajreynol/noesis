@@ -42,6 +42,16 @@ example :
     (SmtLib.Syntax.readProblem text).isSome ∧ (Problem.readText Scope.initial text).isNone := by
   decide +kernel
 
+/-- `define-const` is a `define-fun` with no parameters. -/
+example :
+    (match SmtLib.Syntax.readProblem "(define-const |c| Int 1) (check-sat)" with
+     | some [.defineFun "|c|" [] (.name "Int") (.atom "1"), .checkSat] => true
+     | _ => false) = true := by decide +kernel
+
+example : ["(define-const c Int)", "(define-const c () Int 1)", "(define-const 1 Int 1)",
+    "(define-const c Int 1 2)"].all
+    (fun s => (SmtLib.Syntax.readProblem (s ++ "(check-sat)")).isNone) := by decide +kernel
+
 /-- The AST retains the label, rule, premises and arguments before the
 assumption semantics projects them away. -/
 example :

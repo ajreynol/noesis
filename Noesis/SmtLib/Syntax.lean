@@ -25,6 +25,7 @@ constructor ::= (symbol (symbol sort)*)
 datatype   ::= (constructor+) | (par (symbol+) (constructor+))
 prelude    ::= (declare-const symbol sort) | (declare-fun symbol (sort*) sort)
              | (declare-sort symbol numeral) | (define-sort symbol (symbol*) sort)
+             | (define-const symbol sort term)
              | (define-fun symbol (sorted-var*) sort term) | (assert term)
              | (declare-datatype symbol datatype)
              | (declare-datatypes ((symbol numeral)+) (datatype+))
@@ -338,6 +339,8 @@ def command : Sexp → Option Command
         | (.expr [.atom x, .atom n], body) => do datatype x (← numeralValue n) body
         | _ => none
     else none
+  | .expr [.atom "define-const", .atom x, s, body] => do
+    return .defineFun (← symbol x) [] (← sort s) (← term body)
   | .expr [.atom "define-fun", .atom x, .expr ps, s, body] => do
     return .defineFun (← symbol x) (← ps.mapM sortedVar) (← sort s) (← term body)
   | .expr [.atom "assert", f] => .assertion <$> term f

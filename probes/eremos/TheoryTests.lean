@@ -39,6 +39,7 @@ private def unsatCases : List (String × String) := [
   ("let", "(declare-const x Int) (assert (let ((y (+ x 1))) (let ((x y)) (= x (+ y 1)))))"),
   ("defined function", "(define-fun twice ((x Int)) Int (* 2 x)) (assert (= (twice 3) 7))"),
   ("defined constant", "(declare-const x Int) (define-fun y () Int (+ x 1)) (assert (= x y))"),
+  ("define-const", "(declare-const x Int) (define-const y Int (+ x 1)) (assert (= x y))"),
   ("defined sort", "(define-sort N () Int) (declare-const x N) (assert (distinct x x))"),
   ("forall", "(declare-fun p (Int) Bool) (assert (forall ((x Int)) (p x))) (assert (not (p 3)))"),
   ("exists", "(declare-fun p (Int) Bool) (assert (not (exists ((x Int) (y Int)) (p x))))
@@ -131,6 +132,8 @@ private def refused : List (String × String × String) := [
   ("differently", "Eremos drops the bars of a datatype's name",
     "(declare-datatype |a b| ((c) (d))) (declare-const x |a b|) (assert (distinct x x))"),
   ("Noesis cannot", "a reserved name", "(declare-const @x Int) (assert (distinct @x @x))"),
+  ("Noesis cannot", "use of a name from :named",
+    "(declare-const p Bool) (assert (! p :named n)) (assert (not n))"),
   ("too large", "terms that are repeated", nested 40),
   ("Eremos cannot", "a function uses a symbol that is declared after it",
     "(define-fun f ((x Int)) Int (+ x y)) (declare-const y Int) (assert (= (f 1) y))"),

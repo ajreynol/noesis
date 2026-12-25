@@ -292,6 +292,11 @@ symbols, each a value of its declared sort, makes every assertion true.
 - **The caller supplies** the sorts and the theory operators. An operator is
   applied to all of its arguments at once, as SMT-LIB writes it. Logos's model
   is the intended one.
+- **`define-const` is a `define-fun` with no parameters**, read as such by the
+  grammar.
+- **`:named` gives no name.** `(! t :named n)` is `t`, and `n` is not in scope
+  afterwards. This is a choice: a text that uses `n` has no meaning, so no answer
+  for it holds here.
 - **An assertion may have no value** under an interpretation that gives a
   symbol a value outside its sort, and the file keeps its meaning.
   `Unsatisfiable` asks for values only under interpretations that give every
@@ -445,7 +450,7 @@ The optional Kairos and Telos integrations use their respective verification bui
 | --- | --- | --- |
 | characters to s-expressions | [`Lexer.lean`](../Noesis/Lexer.lean): ethos's lexical grammar for signatures and for proofs. [`Proof/Lexer.lean`](../Noesis/Proof/Lexer.lean): a reader, and `readChars_iff`: the reader returns exactly the readings the grammar allows, so a text has at most one. `noesis tokens` prints the tokens | SMT-LIB's narrower grammar, if a problem parser needs it |
 | concrete grammars | all three [syntax readers](../Noesis/Proof/SyntaxReader.lean) have agreement theorems and [kernel-checked examples](../Noesis/Proof/SyntaxExamples.lean) | full language coverage and external conformance proofs |
-| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `SatisfiableText` and `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. The definition has no `match`, recursive definitions or `define-const` |
+| SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `SatisfiableText` and `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. The definition has no `match` or recursive definitions |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
 | CPC | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
 | Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text, and [the same for more theories](../probes/telos/TelosTheories.lean) | validation of printed models |
@@ -901,9 +906,9 @@ may have one argument.
 
 | result | files |
 | --- | ---: |
-| Noesis and Telos read the same terms | 2,294 |
+| Noesis and Telos read the same terms | 2,296 |
 | neither reads the file | 821 |
-| only Noesis refuses the file | 40 |
+| only Noesis refuses the file | 38 |
 | only Telos refuses the file | 2 |
 | the terms differ, so Noesis refuses | 2 |
 | too large once every `let` is written out, so Noesis refuses | 3 |
@@ -932,11 +937,11 @@ verified 671 of them against the original text.**
 
 In 21 of the 35 differences, Logos's parser leaves an integer in a real position,
 which has no meaning in Logos. In the other 14 it adds an assertion for each
-`define-fun` with parameters. In 13 of the 27 rejections, the proof assumes a term
+`define-fun`, as it does for a `define-const`. In 13 of the 27 rejections, the proof assumes a term
 that the problem writes differently, such as `p` for `(and p)`.
 
-**Not covered.** `lambda`, constant arrays, `define-const`, `match` and names given
-with `:named`. A `define-sort` with parameters cannot pass them on to a datatype with
+**Not covered.** `lambda`, constant arrays and `match`. Names given with `:named`
+[are left out on purpose](#smt-lib-problem-files). A `define-sort` with parameters cannot pass them on to a datatype with
 parameters or to a declared sort, as `(define-sort Swap (X Y) (Pair Y X))` does. Tuples
 have at most nine components, because Logos's terms for longer ones are too large.
 SMT-LIB forbids two datatypes from sharing a constructor name, and
@@ -953,8 +958,8 @@ probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
 probes/kairos/run.sh "$kairos" theories test
 ```
 
-The [Telos tests](../probes/telos/TheoryTests.lean) cover 35 `unsat` answers,
-seven `sat` answers, 21 refusals, ten deliberate mismatches and the size limit. The
+The [Telos tests](../probes/telos/TheoryTests.lean) cover 36 `unsat` answers,
+seven `sat` answers, 23 refusals, ten deliberate mismatches and the size limit. The
 [Kairos tests](../probes/kairos/TheoryTests.lean) cover 16 cvc5 proofs, seven
 deliberate mismatches and two refusals. Both fail if a theorem depends on an
 axiom other than `propext`, `Classical.choice` and `Quot.sound`.
@@ -986,22 +991,22 @@ declared sorts, functions and quantifiers. On the 3,163 problems above, with Ere
 
 | result | files |
 | --- | ---: |
-| Noesis and Eremos read the same terms | 1,361 |
+| Noesis and Eremos read the same terms | 1,363 |
 | Eremos does not read the file | 1,789 |
-| only Noesis refuses the file | 10 |
+| only Noesis refuses the file | 8 |
 | the terms differ, so Noesis refuses | 1 |
 | too large without sharing, so Noesis refuses | 2 |
 
-On the 1,361, `solve` with a limit of 20,000 steps **answered 1,117 for the original
-text**: 603 `unsat` and 514 `sat`. It gave `unknown` for 239, and five did not finish
+On the 1,363, `solve` with a limit of 20,000 steps **answered 1,119 for the original
+text**: 605 `unsat` and 514 `sat`. It gave `unknown` for 239, and five did not finish
 within 10 seconds. No answer contradicts the status that cvc5's file states.
 
 In the file that differs, a datatype's name needs bars, which Eremos drops. One of the files
 that are too large has 45 nested `or`s with one argument. Eremos reads `(or a)` as `(or a a)`.
 
 **Reproduction.** Build Eremos's verification project and one more module of Logos.
-The [tests](../probes/eremos/TheoryTests.lean) cover 48 `unsat` answers, nine
-`sat` answers, ten texts that must be refused, and the axioms of both theorems.
+The [tests](../probes/eremos/TheoryTests.lean) cover 49 `unsat` answers, nine
+`sat` answers, 11 texts that must be refused, and the axioms of both theorems.
 
 ```sh
 eremos=/path/to/eremos/verification
@@ -1062,12 +1067,11 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
 
 ## What comes next
 
-1. **Finish safe mode's theories.** Add `define-const`, `:named`, constant arrays,
-   `match` and `lambda` to the definition and the
-   [Logos reader](#theories-through-logos).
-2. **Accept Kairos's reading of `define-fun`.** It adds an assertion that
-   defines each function. Prove that such an assertion excludes no model of
-   the problem.
+1. **Finish safe mode's theories.** Add constant arrays, `match` and `lambda` to
+   the definition and the [Logos reader](#theories-through-logos).
+2. **Accept Kairos's reading of `define-fun` and `define-const`.** It adds an
+   assertion that defines each symbol. Prove that such an assertion excludes no
+   model of the problem.
 3. **Compare terms with sharing**, to lift the limit on a problem's size.
 4. **Make the coverage run repeatable** from this repository. Record `unknown`
    answers separately from reader errors. Include relevant Ethos reference

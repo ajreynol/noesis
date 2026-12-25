@@ -353,7 +353,8 @@ The meaning of a problem file. `I` gives each declared symbol its value.
   function of its arguments. The function reads `body` in the scope where the
   `define-fun` is written, with the parameters bound. The structure may `cast` the
   arguments and the result to the sorts declared. That they have those sorts is not
-  checked here: that is the parser's job.
+  checked here: that is the parser's job. `(define-const x S body)` is read as a
+  `define-fun` with no parameters.
 - `(declare-datatypes ...)` brings the constructors, testers, selectors and updaters into
   scope. What they mean, and what the sorts are, is the structure's to say.
 - `(assert F)` contributes the value of `F`, if it has one.

@@ -48,6 +48,7 @@ private def unsatCases : List (String × String) := [
   ("defined function", "(define-fun twice ((x Int)) Int (* 2 x))
     (assert (= (twice 3) 7))"),
   ("numeral for a real", "(define-fun x () Real 7) (assert (distinct (to_int x) 7))"),
+  ("defined constant", "(define-const x Real 7) (assert (distinct (to_int x) 7))"),
   ("numeral argument", "(define-fun f ((x Real)) Int (to_int x)) (assert (distinct (f 3) 3))"),
   ("one argument", "(declare-const p Bool) (assert (and p)) (assert (not p))"),
   ("two instances", lists ++ " (declare-const x (List Int)) (declare-const y (List Bool))
@@ -96,6 +97,8 @@ private def refused : List (String × String) := [
   ("wrong width", "(declare-const x (_ BitVec 0)) (assert false)"),
   ("unused ill-sorted", "(assert false) (assert (str.len 3))"),
   ("unused ill-sorted definition", "(define-fun x () Bool 1) (assert false)"),
+  ("unused ill-sorted constant", "(define-const x Bool 1) (assert false)"),
+  ("use of a name from :named", "(declare-const p Bool) (assert (! p :named n)) (assert (not n))"),
   ("unused ill-sorted function", "(define-fun f ((x Int)) Bool (str.len x)) (assert false)"),
   ("result of another sort", "(define-fun f ((x Int)) Bool x) (assert false)"),
   ("ill-sorted argument", "(define-fun f ((x Int)) Int 3) (assert (= (f true) 4))"),
