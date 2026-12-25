@@ -4,7 +4,7 @@ set -euo pipefail
 
 if (( $# < 3 )); then
   echo "usage: $0 TELOS_VERIFICATION {solve|test} SIGNATURE [PROBLEM...]" >&2
-  echo "       $0 TELOS_VERIFICATION theories {solve PROBLEM...|test|coverage DIRECTORY...}" >&2
+  echo "       $0 TELOS_VERIFICATION theories {solve PROBLEM...|test|coverage CVC5 DIRECTORY...}" >&2
   exit 2
 fi
 case "$2" in

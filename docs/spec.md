@@ -13,6 +13,11 @@ A definition is meant to be read by a person. A parser is a Lean function from
 a file's characters to a checker's terms, with a theorem that it agrees with the
 definition.
 
+**The goal is such a theorem for the parser of each tool**: Eremos, Kairos with Logos, and
+Telos. Noesis's own readers have one. For the tools' parsers, Noesis so far compares the
+terms for each file, which proves an accepted answer but not that the parser is right on
+other files. [What comes next](#what-comes-next) lists what is in the way.
+
 ## Scope
 
 - **SMT-LIB problems.** Target cvc5's `--safe-mode=safe` with proof production,
@@ -25,6 +30,9 @@ definition.
   and evaluation needed by the target CPC terms. This includes resolving
   overloads and inferring typed nil terminators. Use the Eunoia manual and Ethos
   as references for these constructs.
+
+**Out of scope** is what safe mode refuses, such as constant arrays, floating-point numbers and
+transcendental functions, and also `:named`, `match` and `lambda`. None of these is a milestone.
 
 Reader agreement applies to accepted texts from any producer. Record the cvc5
 revision, invocation and signature snapshot when measuring safe-mode coverage.
@@ -913,31 +921,28 @@ that is never used. It accepts two things that SMT-LIB does not but cvc5 does.
 An integer is read as a real where a real is needed, and `and`, `or`, `+` and `*`
 may have one argument.
 
-**Coverage.** On 2026-12-24 [`coverage.py`](../probes/logos/coverage.py) compared the readings
-on cvc5's `regress0` and `regress1` at `94cdee7037`: the 3,247 problems with one query, no
-`push`, `pop` or `reset`, and an expected answer of `sat` or `unsat`, up to 300 kB each.
+**Coverage.** This counts how often the comparison succeeds. It does not test the theorems: where
+the comparison fails, Noesis gives no answer. On 2026-12-25
+[`coverage.py`](../probes/logos/coverage.py) compared the readings on cvc5's `regress0` and
+`regress1` at `94cdee7037`. They have 3,247 problems of up to 300 kB with one query, no `push`,
+`pop` or `reset`, and an expected answer of `sat` or `unsat`. The safe mode of cvc5 1.5.0 accepts
+2,263 of them without the options that a test gives on its command line, and only those count.
 
 | result | files |
 | --- | ---: |
-| Noesis and Telos read the same terms | 2,362 |
-| neither reads the file | 834 |
-| only Noesis refuses the file | 43 |
-| only Telos refuses the file | 2 |
+| Noesis and Telos read the same terms | 2,206 |
+| neither reads the file | 20 |
+| only Noesis refuses the file | 31 |
+| only Telos refuses the file | 1 |
 | the terms differ, so Noesis refuses | 2 |
 | too large once every `let` is written out, so Noesis refuses | 3 |
-| Telos runs out of stack | 1 |
 
-This measures reading. It does not say that Telos decides those problems. The
-files that neither reads mostly use what safe mode excludes, such as
-floating-point numbers, finite fields, relations, separation logic and
-transcendental functions. In one of the two that differ,
-`regress1/quantifiers/inst-max-level-segf.smt2`, the file declares its own sort
-`Set` and Telos reads cvc5's built-in one. Telos overflows its stack on
-`regress1/datatypes/non-simple-rec-param.smt2`, where a datatype with a parameter
-contains itself at ever larger sorts.
+This measures reading. It does not say that Telos decides those problems. In one of the two
+that differ, `regress1/quantifiers/inst-max-level-segf.smt2`, the file declares its own sort
+`Set` and [Telos reads cvc5's built-in one](upstream-requests.md#telos-and-cvc5-a-declared-sort-with-a-built-in-name).
 
 For Kairos, cvc5 1.5.0 in safe mode gave proofs, within three seconds each, of 1,169 of the
-1,698 problems that are `unsat`. **Kairos and Noesis verified 1,052 of them against the
+1,259 problems that are `unsat`. **Kairos and Noesis verified 1,052 of them against the
 original text.**
 
 | result | proofs |
@@ -953,10 +958,11 @@ original text.**
   as `(and p)`, and the proof assumes `p`. In two, cvc5 prints a quoted symbol without
   its quotes. Two use the rule `str-replace-one-pre`, which cvc5 and Logos both changed after
   cvc5 1.5.0.
-- **Read differently.** In 30 of the 31, Logos's parser leaves an integer in a real
-  position, which has no meaning in Logos. In the other,
+- **Read differently.** In 30 of the 31, [Kairos leaves an integer in a real
+  position](upstream-requests.md#kairos-mixed-integer-and-real-arithmetic-in-a-reference),
+  which has no meaning in Logos. In the other,
   `regress0/quantifiers/dd.sparknacl-stream-bv-var-elim.smt2`, a bound variable has the
-  name of a sort, and Logos's parser takes the variable for the sort.
+  name of a sort. Kairos follows Ethos, which supports neither.
 - **Not finished.** Two proofs are over 11 MB, and cvc5 needs about three seconds for one of
   them, so some runs have 1,168 proofs. The third,
   `regress0/strings/sub-matching-unsat-24.smt2`, compares strings of 54,456 and 235,278
@@ -967,8 +973,7 @@ cvc5's own regressions exclude 44 of these 117 failures from checks against the 
 that Kairos does not have more often, and derives the equation of a definition by `refl`. Kairos
 rejects that, because to it the defined symbol is a new one.
 
-**Not covered.** `lambda`, constant arrays and `match`. Names given with `:named`
-[are left out on purpose](#smt-lib-problem-files). A `define-sort` with parameters cannot pass them on to a datatype with
+**Not covered**, besides what is [out of scope](#scope). A `define-sort` with parameters cannot pass them on to a datatype with
 parameters or to a declared sort, as `(define-sort Swap (X Y) (Pair Y X))` does. Tuples
 have at most nine components, because Logos's terms for longer ones are too large.
 SMT-LIB forbids two datatypes from sharing a constructor name, and
@@ -985,11 +990,11 @@ probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
 probes/kairos/run.sh "$kairos" theories test
 ```
 
-These measure the coverage on directories of problems, and print the tables above with
-the causes of the failures.
+These measure the coverage on directories of problems, with a cvc5 that says which of them safe
+mode accepts, and print the tables above with the causes of the failures.
 
 ```sh
-probes/telos/run.sh "$telos" theories coverage "$cvc5/test/regress/cli"/regress[01]
+probes/telos/run.sh "$telos" theories coverage /path/to/bin/cvc5 "$cvc5/test/regress/cli"/regress[01]
 probes/kairos/run.sh "$kairos" theories coverage /path/to/bin/cvc5 "$cvc5/test/regress/cli"/regress[01]
 ```
 
@@ -1030,19 +1035,19 @@ the bound variables, and it orders the datatypes of a block in its own way.
 `bvsub`, `repeat` and the rotations with a few basic ones.
 
 **Coverage.** This covers Booleans, integers, reals, bit-vectors, arrays, datatypes,
-declared sorts, functions and quantifiers. On the 3,247 problems above, with Eremos `ca96f1c`:
+declared sorts, functions and quantifiers. On the 2,263 problems above, with Eremos `ca96f1c`:
 
 | result | files |
 | --- | ---: |
-| Noesis and Eremos read the same terms | 1,417 |
-| neither reads the file | 1,749 |
-| only Eremos refuses the file | 67 |
-| only Noesis refuses the file | 11 |
+| Noesis and Eremos read the same terms | 1,344 |
+| neither reads the file | 879 |
+| only Eremos refuses the file | 28 |
+| only Noesis refuses the file | 9 |
 | the terms differ, so Noesis refuses | 1 |
 | too large once every `let` is written out, so Noesis refuses | 2 |
 
-On the 1,417, `solve` with a limit of 20,000 steps **answered 1,172 for the original
-text**: 614 `unsat` and 558 `sat`. It gave `unknown` for 243, and two did not finish
+On the 1,344, `solve` with a limit of 20,000 steps **answered 1,101 for the original
+text**: 590 `unsat` and 511 `sat`. It gave `unknown` for 241, and two did not finish
 within 30 seconds. No answer contradicts the one that cvc5's file states.
 
 In the file that differs, a datatype's name needs bars, which Eremos drops. One of the files
@@ -1057,7 +1062,7 @@ eremos=/path/to/eremos/verification
 (cd "$eremos" && lake build EremosProofs Cpc.Proofs.TypePreservation.Full)
 probes/eremos/run.sh "$eremos" solve problem.smt2
 probes/eremos/run.sh "$eremos" test
-probes/eremos/run.sh "$eremos" coverage --solve "$cvc5/test/regress/cli"/regress[01]
+probes/eremos/run.sh "$eremos" coverage --solve /path/to/bin/cvc5 "$cvc5/test/regress/cli"/regress[01]
 ```
 
 ### Standalone CPC reader
@@ -1112,7 +1117,18 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
 
 ## What comes next
 
-1. **Compare terms with sharing**, to lift the limit on a problem's size.
+1. **Prove each tool's parser correct.** The theorem is that for every text a parser accepts, its
+   terms have the values that the definition gives the text's assertions. A parser may refuse a
+   text. An answer then holds for the text without a comparison, so the limit on a problem's size
+   goes away. The order is by how much is in the way, which is set out in the
+   [upstream requests](upstream-requests.md#parsers-that-lean-can-reason-about):
+   - **Eremos.** One reader of about 1,300 lines. Five of its functions are `partial`, about which
+     Lean can prove nothing. A small change to them is enough.
+   - **Kairos and Logos.** Kairos translates a problem to Eunoia, and Logos's parser, of about
+     3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
+     Kairos also accepts mixed arithmetic without giving it a meaning.
+   - **Telos.** 29 of its reader's functions are `partial`. It rewrites a problem several times
+     before it builds terms, and ignores declared sorts with some names.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

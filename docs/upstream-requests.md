@@ -65,3 +65,88 @@ state. Ordered declarations would also preserve the identities of shadowed
 names. The current APIs provide the assumptions and commands. A useful first
 version would expose the bindings from `declare-const` and `declare-fun` with
 a regression for a reference-declared symbol used in a CPC assumption.
+
+## Parsers that Lean can reason about
+
+**Request to Eremos, Kairos, Logos and Telos.** Noesis wants to
+[prove that each parser is correct](spec.md#what-comes-next). Lean gives a `partial def` no
+equations, so nothing can be proved about one, nor about a function that calls it. Please define
+the functions that read a problem without `partial`. Versions checked on 2026-12-25:
+
+| tool | files | `partial` functions |
+| --- | --- | ---: |
+| Eremos `19f0b7d` | `Eremos/Sexp.lean`, `Eremos/Reader.lean` | 5 |
+| Kairos `7169328` | `Kairos/Reference.lean` | 4 |
+| Logos `0f941182` | `Logos/Sexp.lean`, `Logos/Parser/Core.lean`, `Logos/Parser/Datatypes.lean` | 37 |
+| Telos `9a67aee` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 29 |
+
+A `while` loop is no obstacle in Lean 4.36. For a function whose recursive calls all come last,
+as in Eremos, `partial_fixpoint` in place of `partial` gives the equations and needs no proof of
+termination. In `Except` and `StateT` it needs a rule from Lean's own library:
+
+```lean
+import Init.Internal.Order.MonadTail
+attribute [local partial_fixpoint_monotone] Lean.Order.MonadTail.monotone_bind_right
+```
+
+With this, and with `Sexp.next.go` written with plain branches, all five functions of Eremos have
+equations. Its tests pass, its output is the same on the 4,689 files of up to 1 MB in cvc5's
+regressions with a limit of 300 steps, and it reads a file of 7 MB as fast as before.
+
+The other three tools also call themselves in the middle of a computation, such as for each
+argument of a term. There `partial_fixpoint` does not apply in these monads, and Lean needs a
+measure that decreases, such as the size of the S-expression.
+
+## Kairos: mixed integer and real arithmetic in a reference
+
+Logics such as `AUFLIRA` [define](https://github.com/SMT-LIB/SMT-LIB-2/blob/2.7/Logics/AUFLIRA.smt2)
+an operator with an integer and a real argument as shorthand, with `to_real` around the integer.
+Kairos reads the integer as it is, so the assertion has no type, and answers `incorrect` for a
+valid proof. Checked with Kairos `7169328` and cvc5 1.5.0:
+
+```smt2
+(set-logic AUFLIRA)
+(declare-const x Real)
+(assert (> x 1))
+(assert (< x 1))
+(check-sat)
+```
+
+The answer is `correct` with `1.0` for `1`, or in `QF_LRA`, where Kairos reads numerals as
+rationals. The same happens with an integer constant for `1`, and `correct` comes back with
+`to_real` around it. This is the cause of 30 of the 117 proofs that Noesis and Kairos
+[do not verify](spec.md#theories-through-logos).
+
+Ethos does not support this either, and cvc5's regressions exclude such files from the
+comparison. **Request.** Insert `to_real` in the reference where an arithmetic operator or an
+equality has arguments of both sorts, or else refuse the file.
+
+## Telos and cvc5: a declared sort with a built-in name
+
+`Set` is not a name of SMT-LIB's theories, so a problem may declare it. This one is `sat`, since
+nothing limits the size of `(Set Bool)`:
+
+```smt2
+(set-logic ALL)
+(declare-sort Set 1)
+(declare-const a (Set Bool))
+(declare-const b (Set Bool))
+(declare-const c (Set Bool))
+(declare-const d (Set Bool))
+(declare-const e (Set Bool))
+(assert (distinct a b c d e))
+(check-sat)
+```
+
+cvc5 1.5.0 and cvc5 `94cdee7037` answer **`unsat`**, also with `--strict-parsing`, and so does
+Telos (built from `9a67aee` with local changes). They answer `sat` if the sort is called `MySet`. Both ignore the declaration and use their
+own sets, of which there are four over `Bool`.
+
+- **cvc5.** `Smt2State::getParametricSort` compares the name with `Set`, `Bag` and `Seq` before it
+  looks for a declared sort. It does so only if the logic includes the theory, so the answer in
+  `QF_UF` is right.
+- **Telos.** `readSort` in `Telos/Frontend/Elab.lean` does the same with `Set`, `Seq` and `Tuple`,
+  in every logic. In `QF_UF` the example gives `unknown`, because the model that Telos finds fails its
+  own check.
+
+**Request.** Use the declared sort, or refuse the declaration.

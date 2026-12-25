@@ -3,16 +3,16 @@
 
 The `coverage` mode of each runner builds its integration and then starts this script:
 
-    probes/telos/run.sh TELOS_VERIFICATION theories coverage [OPTIONS] DIRECTORY...
-    probes/eremos/run.sh EREMOS_VERIFICATION coverage [OPTIONS] DIRECTORY...
+    probes/telos/run.sh TELOS_VERIFICATION theories coverage [OPTIONS] CVC5 DIRECTORY...
+    probes/eremos/run.sh EREMOS_VERIFICATION coverage [OPTIONS] CVC5 DIRECTORY...
     probes/kairos/run.sh KAIROS_VERIFICATION theories coverage [OPTIONS] CVC5 DIRECTORY...
 
 For Telos and Eremos it compares the terms that each reads with those that Noesis reads. For
 Kairos it asks cvc5 for proofs in safe mode and checks them against the original text. It
 prints tables in Markdown, with a cause for each kind of failure.
 
-Only problems with one query, no `push`, `pop` or `reset`, and one expected answer of `sat` or
-`unsat` count. The answer comes from an `; EXPECT:` line, as in cvc5's regressions, or else
+Only problems that cvc5 accepts in safe mode count, with one query, no `push`, `pop` or `reset`,
+and one expected answer of `sat` or `unsat`. The answer comes from an `; EXPECT:` line, as in cvc5's regressions, or else
 from `:status`. Options that a cvc5 regression gives on its `COMMAND-LINE` are not used.
 """
 
@@ -90,6 +90,23 @@ def select_problems(directories):
                     'push', 'pop', 'check-sat-assuming', 'reset', 'reset-assertions'} & set(commands):
                 problems[path] = answer
     return problems
+
+
+def accepts(cvc5, path, options):
+    """Whether cvc5's safe mode accepts the problem, that is, gives no error before an answer.
+    It refuses what it does not support soon after it starts, so a short run is enough."""
+    try:
+        run = subprocess.run(
+            limited([cvc5, '--safe-mode=safe', '--tlimit=500', path], options.cvc5_memory * 1000),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=10)
+    except subprocess.TimeoutExpired:
+        return True
+    for line in run.stdout.split('\n'):
+        if line in ('sat', 'unsat', 'unknown'):
+            return True
+        if line.startswith('(error '):
+            return 'Expected result' in line  # cvc5's answer is not the file's `:status`
+    return True
 
 
 # Processes
@@ -351,9 +368,9 @@ def difference(words):
         return words[0]
     theirs, ours = (w.removeprefix('Smtm.SmtTerm.').removeprefix('Smtm.SmtType.') for w in words)
     if ours == 'to_real' or (theirs, ours) == ('Numeral', 'Rational'):
-        return "Logos's parser leaves an integer in a real position"
+        return 'Kairos leaves an integer in a real position'
     if theirs == 'None':
-        return 'a part of the problem has no meaning as Logos reads it'
+        return 'a part of the problem has no meaning as Kairos reads it'
     return f'Kairos has `{theirs}` and Noesis `{ours}`'
 
 
@@ -413,7 +430,7 @@ def main():
     parser.add_argument('verification', type=pathlib.Path, help=argparse.SUPPRESS)
     parser.add_argument('program', type=pathlib.Path, help=argparse.SUPPRESS)
     parser.add_argument('paths', nargs='+', type=pathlib.Path, metavar='PATH',
-                        help='directories of problems; for Kairos, first the cvc5 program')
+                        help='the cvc5 program, and then directories of problems')
     parser.add_argument('--jobs', type=int, default=4, help='processes at a time (default: 4)')
     parser.add_argument('--time', type=int, default=30, metavar='SECONDS',
                         help='limit for each reading, answer or check (default: 30)')
@@ -432,11 +449,10 @@ def main():
                         help='print what changed since this results.tsv')
     options = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
-    directories = options.paths
-    if options.checker == 'Kairos':
-        cvc5, *directories = options.paths
-        if not os.access(cvc5, os.X_OK) or cvc5.is_dir():
-            parser.error(f'{cvc5} is not the cvc5 program')
+    cvc5, *directories = options.paths
+    if not os.access(cvc5, os.X_OK) or cvc5.is_dir():
+        parser.error(f'{cvc5} is not the cvc5 program')
+    cvc5 = cvc5.resolve()
     if not directories or not all(d.is_dir() for d in directories):
         parser.error('expected directories of problems')
     if options.out:
@@ -445,15 +461,17 @@ def main():
     print(f'Noesis `{revision(pathlib.Path(__file__).parent)}`, '
           f'{options.checker} `{revision(options.verification)}`, '
           f'problems `{revision(directories[0])}`')
-    problems = select_problems(directories)
+    version = subprocess.run([cvc5, '--version'], capture_output=True, text=True).stdout
+    print(version.split('\n')[0])
+    found = select_problems(directories)
+    safe = each(lambda path: accepts(cvc5, path, options), found, options, 'safe mode')
+    problems = {path: answer for path, answer in found.items() if safe[path]}
     if not problems:
         parser.error('found no problems that count')
-    print(f'{len(problems):,} problems: ' + ', '.join(
+    print(f'{len(problems):,} problems that safe mode accepts, of {len(found):,}: ' + ', '.join(
         f'{n:,} `{a}`' for a, n in sorted(collections.Counter(problems.values()).items())))
     if options.checker == 'Kairos':
-        version = subprocess.run([cvc5, '--version'], capture_output=True, text=True).stdout
-        print(version.split('\n')[0])
-        proofs(options.program, cvc5.resolve(), problems, options)
+        proofs(options.program, cvc5, problems, options)
     else:
         readings(options.checker, options.program, problems, options)
 

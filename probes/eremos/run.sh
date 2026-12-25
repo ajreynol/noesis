@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 EREMOS_VERIFICATION {solve PROBLEM...|test|coverage DIRECTORY...}" >&2
+  echo "usage: $0 EREMOS_VERIFICATION {solve PROBLEM...|test|coverage CVC5 DIRECTORY...}" >&2
   exit 2
 }
 if (( $# < 2 )); then usage; fi
