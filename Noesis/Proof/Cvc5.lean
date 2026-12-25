@@ -277,7 +277,7 @@ def readScript (source : List Sexp) : Option Script := do
   | _ => none
 
 def readText (text : String) : Option Script :=
-  (Lexer.readText .proof text).bind readScript
+  (Lexer.readText .problem text).bind readScript
 
 /-- A structural dump for comparison with cvc5's public Term API. -/
 private def node (kind sort : String) (children : List String) : String :=

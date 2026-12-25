@@ -1334,7 +1334,7 @@ theorem unsatisfiable_of_refuted_assumptions (L : Link N sig)
 
 theorem readText_iff {text : String} {p : Query} :
     readText sig text = some p ↔
-      ∃ xs, Lexer.Reads .proof text.toList xs ∧ readProblem sig xs = some p := by
+      ∃ xs, Lexer.Reads .problem text.toList xs ∧ readProblem sig xs = some p := by
   simp only [readText, SmtLib.Syntax.readProblem, Option.bind_assoc, readProblem,
     Option.bind_eq_some_iff, Lexer.readText_iff]
 

@@ -392,7 +392,7 @@ instance (cs : List Constant) : Decidable (Distinct cs) := by unfold Distinct; i
 its declared sorts that take sorts. -/
 def readProblem (naming : Nat → String → native_String) (text : String) (instances : List Instance := []) :
     Option Problem := do
-  let xs ← Lexer.readText .proof text
+  let xs ← Lexer.readText .problem text
   let cs ← SmtLib.Syntax.problem xs
   let p ← readCommands naming 0 [] (← SmtLib.Syntax.expandSorts cs instances)
   if Distinct p.constants then some p else none
@@ -1700,7 +1700,7 @@ theorem withConstants_world (hM : model_wf M) (hD : Distinct D)
 /-- What `readProblem` returns, given a model and values for the constants. -/
 theorem readProblem_ok {naming : Nat → String → native_String} {text : String} {instances : List Instance}
     {p : Problem} (h : readProblem naming text instances = some p) :
-    Distinct p.constants ∧ ∃ xs, Lexer.Reads .proof text.toList xs ∧
+    Distinct p.constants ∧ ∃ xs, Lexer.Reads .problem text.toList xs ∧
       ∀ (M : SmtModel) (I : String → SmtValue),
         ∃ r, SmtLib.problemMeaning (smt M) I .empty xs instances = some r ∧
           CommandsOk M I p.constants .empty True p r := by

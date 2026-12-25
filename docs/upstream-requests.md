@@ -68,17 +68,17 @@ a regression for a reference-declared symbol used in a CPC assumption.
 
 ## Parsers that Lean can reason about
 
-**Request to Eremos, Kairos, Logos and Telos.** Noesis wants to
+**Request to Kairos, Logos and Telos. Resolved in Eremos.** Noesis wants to
 [prove that each parser is correct](spec.md#what-comes-next). Lean gives a `partial def` no
 equations, so nothing can be proved about one, nor about a function that calls it. Please define
 the functions that read a problem without `partial`. Versions checked on 2026-12-25:
 
 | tool | files | `partial` functions |
 | --- | --- | ---: |
-| Eremos `19f0b7d` | `Eremos/Sexp.lean`, `Eremos/Reader.lean` | 5 |
+| Eremos `73c0968` | `Eremos/Sexp.lean`, `Eremos/Reader.lean` | 0 |
 | Kairos `7169328` | `Kairos/Reference.lean` | 4 |
 | Logos `0f941182` | `Logos/Sexp.lean`, `Logos/Parser/Core.lean`, `Logos/Parser/Datatypes.lean` | 37 |
-| Telos `9a67aee` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 29 |
+| Telos `9842fe7` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 29 |
 
 A `while` loop is no obstacle in Lean 4.36. For a function whose recursive calls all come last,
 as in Eremos, `partial_fixpoint` in place of `partial` gives the equations and needs no proof of
@@ -89,9 +89,8 @@ import Init.Internal.Order.MonadTail
 attribute [local partial_fixpoint_monotone] Lean.Order.MonadTail.monotone_bind_right
 ```
 
-With this, and with `Sexp.next.go` written with plain branches, all five functions of Eremos have
-equations. Its tests pass, its output is the same on the 4,689 files of up to 1 MB in cvc5's
-regressions with a limit of 300 steps, and it reads a file of 7 MB as fast as before.
+Eremos does this since [`1f6df91`](https://github.com/ajreynol/eremos/commit/1f6df91), and Noesis
+now [proves its first layer correct](spec.md#eremos).
 
 The other three tools also call themselves in the middle of a computation, such as for each
 argument of a term. There `partial_fixpoint` does not apply in these monads, and Lean needs a
@@ -121,7 +120,7 @@ Ethos does not support this either, and cvc5's regressions exclude such files fr
 comparison. **Request.** Insert `to_real` in the reference where an arithmetic operator or an
 equality has arguments of both sorts, or else refuse the file.
 
-## Telos and cvc5: a declared sort with a built-in name
+## cvc5: a declared sort with a built-in name
 
 `Set` is not a name of SMT-LIB's theories, so a problem may declare it. This one is `sat`, since
 nothing limits the size of `(Set Bool)`:
@@ -138,15 +137,30 @@ nothing limits the size of `(Set Bool)`:
 (check-sat)
 ```
 
-cvc5 1.5.0 and cvc5 `94cdee7037` answer **`unsat`**, also with `--strict-parsing`, and so does
-Telos (built from `9a67aee` with local changes). They answer `sat` if the sort is called `MySet`. Both ignore the declaration and use their
-own sets, of which there are four over `Bool`.
+cvc5 1.5.0 and cvc5 `94cdee7037` answer **`unsat`**, also with `--strict-parsing`. They answer
+`sat` if the sort is called `MySet`. cvc5 ignores the declaration and uses its own sets, of which
+there are four over `Bool`. `Smt2State::getParametricSort` compares the name with `Set`, `Bag` and
+`Seq` before it looks for a declared sort. It does so only if the logic includes the theory, so the
+answer in `QF_UF` is right.
 
-- **cvc5.** `Smt2State::getParametricSort` compares the name with `Set`, `Bag` and `Seq` before it
-  looks for a declared sort. It does so only if the logic includes the theory, so the answer in
-  `QF_UF` is right.
-- **Telos.** `readSort` in `Telos/Frontend/Elab.lean` does the same with `Set`, `Seq` and `Tuple`,
-  in every logic. In `QF_UF` the example gives `unknown`, because the model that Telos finds fails its
-  own check.
+**Request.** Use the declared sort, or refuse the declaration. Telos did the same, and uses the
+declared sort since `9842fe7`.
 
-**Request.** Use the declared sort, or refuse the declaration.
+## cvc5, Logos and Telos: a comment that ends at a carriage return
+
+In [SMT-LIB](https://smt-lib.org/language.shtml), a comment ends at the first line feed or
+carriage return. The lexers of cvc5 (`smt2_lexer.cpp`), Logos (`Logos/Sexp.lean`, which Kairos
+uses) and Telos (`Telos/Core/Sexp.lean`) end it only at a line feed. In this file, `\r` stands for
+a carriage return:
+
+```
+(set-logic ALL)
+; a comment\r(assert false)
+(check-sat)
+```
+
+cvc5 1.5.0, cvc5 `94cdee7037` and Telos `9842fe7` answer `sat`. Eremos reads the assertion and
+answers `unsat`. A file with `\r\n` at the end of each line is read correctly.
+
+**Request.** End a comment at a carriage return too, or refuse one that no line feed follows.
+Noesis gives [no meaning](spec.md#from-text-to-meaning) to such a file.

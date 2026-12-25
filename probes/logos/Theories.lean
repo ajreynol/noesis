@@ -634,12 +634,12 @@ noncomputable def smt [BlockOrder] (M : SmtModel) : Structure where
 
 /-- Some model satisfies the first query of this text. -/
 def SatisfiableText (text : String) : Prop :=
-  ∃ (_ : BlockOrder) (xs : _) (instances : _), Lexer.Reads .proof text.toList xs ∧
+  ∃ (_ : BlockOrder) (xs : _) (instances : _), Lexer.Reads .problem text.toList xs ∧
     ∃ M, model_wf M ∧ SmtLib.Satisfiable (smt M) xs instances
 
 /-- The first query of this text has a meaning in every model, and none satisfies it. -/
 def UnsatisfiableText (text : String) : Prop :=
-  ∃ (_ : BlockOrder) (xs : _) (instances : _), Lexer.Reads .proof text.toList xs ∧
+  ∃ (_ : BlockOrder) (xs : _) (instances : _), Lexer.Reads .problem text.toList xs ∧
     ∀ M, model_wf M → SmtLib.Unsatisfiable (smt M) xs instances
 
 end Noesis.LogosTheories

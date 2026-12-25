@@ -19,7 +19,7 @@ verification=$1
 shift 2
 src="$root/probes/eremos"
 build_logos_reader
-for module in EremosWords EremosTerms EremosTheories; do
+for module in EremosLexer EremosWords EremosTerms EremosTheories; do
   lean -R "$src" -o "$out/$module.olean" "$src/$module.lean"
 done
 if [[ "$main" == Coverage ]]; then

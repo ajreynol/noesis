@@ -7,7 +7,7 @@ import Noesis.Proof.Cvc5Lowering
 # The `noesis` command
 
 ```
-noesis tokens (--signature | --proof) FILE
+noesis tokens (--signature | --proof | --problem) FILE
 noesis signature FILE
 noesis proof [--signature SIG] FILE
 noesis problem [--signature SIG] FILE
@@ -49,7 +49,7 @@ def escape (tok : List Char) : String :=
     | c => c.toString
 
 def usage : String :=
-  "usage: noesis tokens (--signature | --proof) FILE\n" ++
+  "usage: noesis tokens (--signature | --proof | --problem) FILE\n" ++
   "       noesis signature FILE\n" ++
   "       noesis proof [--signature SIG] FILE\n" ++
   "       noesis problem [--signature SIG] FILE\n" ++
@@ -58,6 +58,7 @@ def usage : String :=
 def lexicon? : String → Option Lexicon
   | "--signature" => some .signature
   | "--proof" => some .proof
+  | "--problem" => some .problem
   | _ => none
 
 def readText (file : System.FilePath) : IO String := do
@@ -142,7 +143,7 @@ def runProblem (sig : Option String) (file : String) : IO UInt32 := do
     | some s => load .signature s (← IO.mkRef [])
     | none => pure []
   let (Γ, _) := readSignature Scope.builtin sigCmds
-  let some cmds := Lexer.readText .proof (← readText file)
+  let some cmds := Lexer.readText .problem (← readText file)
     | throw (IO.userError s!"{file}: the lexical grammar does not read it")
   let lines := Show.readProblem Γ cmds
   let mut read := 0

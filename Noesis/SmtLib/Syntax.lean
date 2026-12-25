@@ -4,7 +4,7 @@ import Noesis.Sexp
 # Concrete SMT-LIB syntax
 
 Our fragment of [SMT-LIB 2.7, Appendix B](https://smt-lib.org/papers/smt-lib-reference-v2.7-r2025-07-07.pdf#page=102).
-The input is already tokenized and bracketed by `Lexer.Reads .proof`.
+The input is already tokenized and bracketed by `Lexer.Reads .problem`.
 The equations below are the grammar.
 They check the nonempty repetitions marked `+` and keep symbol spellings,
 including bars. Name resolution, sorts of terms and values come later.

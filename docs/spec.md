@@ -14,7 +14,8 @@ a file's characters to a checker's terms, with a theorem that it agrees with the
 definition.
 
 **The goal is such a theorem for the parser of each tool**: Eremos, Kairos with Logos, and
-Telos. Noesis's own readers have one. For the tools' parsers, Noesis so far compares the
+Telos. Noesis's own readers have one. [The first layer of Eremos's](#eremos), from characters
+to S-expressions, now has one too. For the rest, Noesis compares the
 terms for each file, which proves an accepted answer but not that the parser is right on
 other files. [What comes next](#what-comes-next) lists what is in the way.
 
@@ -230,7 +231,17 @@ Logos printed `correct` for proofs whose assumptions were satisfiable.
 The grammars are close and not equal. A CPC proof writes the rational `49/100`,
 which is not an SMT-LIB token, where its problem file writes the decimal `0.49`.
 Noesis uses the Ethos proof lexicon for both. The SMT-LIB term grammar then
-rejects rationals and numerals with leading zeros such as `007`. The
+rejects rationals and numerals with leading zeros such as `007`.
+
+**A problem has no reading where tools divide its text differently.** `(+ x 4z)` has the
+arguments `x`, `4` and `z` for cvc5, and Telos and Eremos refuse it. A carriage return in the
+line of a comment ends the comment in the SMT-LIB standard and in Eremos. cvc5, Ethos and Telos
+skip the rest of the line, and so miss an assertion that is there: cvc5 and Telos then answer
+`sat` where Eremos answers `unsat`. Noesis gives such texts no meaning, so no answer holds for
+them. Of the 4,496 files of up to 300 kB in cvc5's `regress0` and `regress1`, two are affected,
+both by tokens that touch.
+
+The
 [concrete grammar guide](frontend.md#31-concrete-grammars) explains which
 checks happen before a scope or model is available. The BNF next to each
 definition describes the supported fragment.
@@ -927,19 +938,18 @@ the comparison fails, Noesis gives no answer. On 2026-12-25
 `regress1` at `94cdee7037`. They have 3,247 problems of up to 300 kB with one query, no `push`,
 `pop` or `reset`, and an expected answer of `sat` or `unsat`. The safe mode of cvc5 1.5.0 accepts
 2,263 of them without the options that a test gives on its command line, and only those count.
+With Telos `9842fe7`:
 
 | result | files |
 | --- | ---: |
-| Noesis and Telos read the same terms | 2,206 |
-| neither reads the file | 20 |
-| only Noesis refuses the file | 31 |
-| only Telos refuses the file | 1 |
-| the terms differ, so Noesis refuses | 2 |
+| Noesis and Telos read the same terms | 2,207 |
+| neither reads the file | 18 |
+| only Noesis refuses the file | 34 |
+| the terms differ, so Noesis refuses | 1 |
 | too large once every `let` is written out, so Noesis refuses | 3 |
 
-This measures reading. It does not say that Telos decides those problems. In one of the two
-that differ, `regress1/quantifiers/inst-max-level-segf.smt2`, the file declares its own sort
-`Set` and [Telos reads cvc5's built-in one](upstream-requests.md#telos-and-cvc5-a-declared-sort-with-a-built-in-name).
+This measures reading. It does not say that Telos decides those problems. The one that differs,
+`regress0/arith/issue8872-msum-types.smt2`, mixes integers and reals.
 
 For Kairos, cvc5 1.5.0 in safe mode gave proofs, within three seconds each, of 1,169 of the
 1,259 problems that are `unsat`. **Kairos and Noesis verified 1,052 of them against the
@@ -1034,28 +1044,49 @@ the bound variables, and it orders the datatypes of a block in its own way.
 [On bit-vectors](../probes/eremos/EremosWords.lean), it writes the signed operators,
 `bvsub`, `repeat` and the rotations with a few basic ones.
 
+**The first layer of Eremos's reader is proved correct**, without a comparison, for every text
+that Noesis's grammar reads. [`EremosLexer.lean`](../probes/eremos/EremosLexer.lean) proves that when Eremos reads
+the next S-expression of a text, it is the one that [`Lexer.Reads`](../Noesis/Lexer.lean) gives.
+
+```lean
+theorem next_cons {b i x xs r} (h : Rest b i (x :: xs)) (hr : Eremos.Sexp.next b i = .ok r) :
+    ∃ j, r = some (ofSexp x, j) ∧ Rest b j xs
+
+theorem readProblem?_ok {text xs q} (hx : Lexer.Reads .problem text.toList xs)
+    (h : readProblem? text = .ok q) : problemOf start (xs.map ofSexp) = .ok q
+```
+
+`Rest b i xs` says that the bytes `b` from position `i` on have the S-expressions `xs`. `ofSexp`
+writes them in Eremos's type, where `|x|` and `x` are one symbol. The second theorem follows: the
+`Problem` that Eremos solves is a function of the text's S-expressions. This covers UTF-8, white
+space, comments, quotes, strings, numerals and nesting. What is left is the second layer, from
+S-expressions to terms, where `solve` still compares.
+
 **Coverage.** This covers Booleans, integers, reals, bit-vectors, arrays, datatypes,
-declared sorts, functions and quantifiers. On the 2,263 problems above, with Eremos `ca96f1c`:
+declared sorts, functions and quantifiers. On the 2,263 problems above, with Eremos `73c0968`:
 
 | result | files |
 | --- | ---: |
-| Noesis and Eremos read the same terms | 1,344 |
-| neither reads the file | 879 |
-| only Eremos refuses the file | 28 |
-| only Noesis refuses the file | 9 |
+| Noesis and Eremos read the same terms | 1,350 |
+| neither reads the file | 409 |
+| only Noesis refuses the file | 480 |
+| only Eremos refuses the file | 21 |
 | the terms differ, so Noesis refuses | 1 |
 | too large once every `let` is written out, so Noesis refuses | 2 |
 
-On the 1,344, `solve` with a limit of 20,000 steps **answered 1,101 for the original
-text**: 590 `unsat` and 511 `sat`. It gave `unknown` for 241, and two did not finish
+Eremos now reads strings, and 471 of the 480 use them. Eremos's dialect here does not have the
+operators on strings yet.
+
+On the 1,350, `solve` with a limit of 20,000 steps **answered 1,176 for the original
+text**: 628 `unsat` and 548 `sat`. It gave `unknown` for 173, and one did not finish
 within 30 seconds. No answer contradicts the one that cvc5's file states.
 
 In the file that differs, a datatype's name needs bars, which Eremos drops. One of the files
 that are too large has 45 nested `or`s with one argument. Eremos reads `(or a)` as `(or a a)`.
 
 **Reproduction.** Build Eremos's verification project and one more module of Logos.
-The [tests](../probes/eremos/TheoryTests.lean) cover 49 `unsat` answers, nine
-`sat` answers, 11 texts that must be refused, and the axioms of both theorems.
+The [tests](../probes/eremos/TheoryTests.lean) cover 52 `unsat` answers, nine
+`sat` answers, 13 texts that must be refused, and the axioms of the theorems.
 
 ```sh
 eremos=/path/to/eremos/verification
@@ -1122,13 +1153,14 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
    text. An answer then holds for the text without a comparison, so the limit on a problem's size
    goes away. The order is by how much is in the way, which is set out in the
    [upstream requests](upstream-requests.md#parsers-that-lean-can-reason-about):
-   - **Eremos.** One reader of about 1,300 lines. Five of its functions are `partial`, about which
-     Lean can prove nothing. A small change to them is enough.
+   - **Eremos.** Nothing is in the way: its reader has no `partial` functions since `1f6df91`. The
+     [first layer](#eremos), from characters to S-expressions, is proved. The second is its
+     `Reader.lean`, with the scripts, sorts, definitions and terms.
    - **Kairos and Logos.** Kairos translates a problem to Eunoia, and Logos's parser, of about
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
      Kairos also accepts mixed arithmetic without giving it a meaning.
-   - **Telos.** 29 of its reader's functions are `partial`. It rewrites a problem several times
-     before it builds terms, and ignores declared sorts with some names.
+   - **Telos.** 29 of its reader's functions are `partial`, and it rewrites a problem several times
+     before it builds terms.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

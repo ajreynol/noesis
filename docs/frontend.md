@@ -97,9 +97,11 @@ ethos's reference reader makes it an assertion. The grammar checks `step`,
 `assume-push` and `step-pop`. They contribute no top-level assumptions.
 The proof checker decides whether the inferences are valid.
 
-**One lexical grammar.** All three files are read with ethos's grammar, as
-ethos reads them, with one difference: `:` continues a symbol in a signature
-and not in a proof or a problem. SMT-LIB's own grammar is narrower, with no
+**One lexical grammar.** All three files are read with ethos's grammar, with two
+differences. `:` continues a symbol in a signature and not in a proof or a problem.
+And a problem has no reading where tools divide the text differently: where two tokens
+without quotes touch, as in `12a`, or where a comment has a carriage return before the
+end of its line. SMT-LIB's own grammar is narrower, with no
 rationals and no numerals with a leading zero. The SMT-LIB definition gives such
 atoms no meaning, so the difference reaches no theorem.
 
@@ -110,7 +112,7 @@ atoms no meaning, so the difference reaches no theorem.
 | type | what it is | file |
 | --- | --- | --- |
 | `Sexp` | an atom, kept as written, or a list of s-expressions | [`Sexp.lean`](../Noesis/Sexp.lean) |
-| `Lexer.Lexicon` | whether `:` continues a symbol: a signature, or a proof or problem | [`Lexer.lean`](../Noesis/Lexer.lean) |
+| `Lexer.Lexicon` | which file it is: whether `:` continues a symbol, and whether a text that tools divide differently has a reading | [`Lexer.lean`](../Noesis/Lexer.lean) |
 | `SmtLib.Syntax.SortExpr`, `Expr`, `Command` | SMT-LIB sorts, expressions and commands before interpretation | [`SmtLib/Syntax.lean`](../Noesis/SmtLib/Syntax.lean) |
 | `Eunoia.Syntax.Expr`, `Declaration`, `Command` | Eunoia expressions, signature declarations and proof commands before elaboration | [`Eunoia/Syntax.lean`](../Noesis/Eunoia/Syntax.lean) |
 | `Eunoia.Term` | a Eunoia term or type: a constant, a variable (a name and a type), a parameter of a `define`, a curried application, or a literal | [`Eunoia.lean`](../Noesis/Eunoia.lean) |
@@ -126,7 +128,7 @@ declarations included, as [`probes/trust/Measure.lean`](../probes/trust/Measure.
 measures them (§10). The footprints overlap: each counts everything it depends
 on.
 
-**Text and concrete grammars (523 lines).**
+**Text and concrete grammars (539 lines).**
 
 - `Lexer.Reads : Lexicon → List Char → List Sexp → Prop` relates characters to s-expressions.
 - `SmtLib.Syntax.problem`, `Eunoia.Syntax.signature` and `Eunoia.Syntax.proof`
@@ -152,7 +154,7 @@ on.
   The terms mean something, and no sorted interpretation of the constants makes
   them all true.
 
-**(B) Eunoia proofs (993 lines).**
+**(B) Eunoia proofs (1,009 lines).**
 
 - `Proof.elaborate : Scope → List Sexp → Option Query`. A proof's declarations
   and assumptions, as terms.
@@ -205,6 +207,7 @@ inductive Sexp where
 
 structure Lexicon where
   colonInSymbols : Bool       -- true for a signature, false for a proof or problem
+  strict : Bool               -- true for a problem, false for a signature or proof
 
 def Reads (L : Lexicon) (cs : List Char) (xs : List Sexp) : Prop :=
   PlainAll xs ∧ Lexes L cs (tokensOfAll xs)
@@ -635,7 +638,7 @@ start at [`SatisfiableText` and `UnsatisfiableText`](../Noesis/SmtLib.lean#L439)
 Follow [`Lexer.Reads`](../Noesis/Lexer.lean) for the characters,
 [`Syntax.problem`](../Noesis/SmtLib/Syntax.lean) for the first query and
 [`BoolInt.smt`](../Noesis/SmtLib/BoolInt.lean) for the meanings of the
-operators. The two conclusions together depend on **930 local source lines**.
+operators. The two conclusions together depend on **946 local source lines**.
 The table below explains what that count covers.
 
 **To review the claim about a file**, start with `Lexer.Reads`, the concrete
@@ -675,54 +678,54 @@ their external proof dependencies.
 
 | part | root | source lines |
 | --- | --- | ---: |
-| lexical grammar | `Lexer.Reads` | 91 |
+| lexical grammar | `Lexer.Reads` | 107 |
 | (A) concrete grammar | `SmtLib.Syntax.problem` | 259 |
 | (B) concrete grammar and standalone policy | `Eunoia.Syntax.proof`, `Eunoia.Syntax.standalone` | 118 |
 | (C) concrete grammar | `Eunoia.Syntax.signature` | 135 |
 | all three concrete grammars | | 436 |
-| lexical and concrete grammars | | 523 |
+| lexical and concrete grammars | | 539 |
 | (C) term elaboration | `Eunoia.readTerm` | 601 |
 | (C) signature elaboration | `Eunoia.elabSignature` | 926 |
 | refuted terms in a model | `Model.RefutedTerms` | 251 |
-| (B) proof refutation over an elaborated signature | `Proof.RefutedText` | 993 |
+| (B) proof refutation over an elaborated signature | `Proof.RefutedText` | 1,009 |
 | (A) over any structure | `SmtLib.Unsatisfiable` | 778 |
-| (A) from text over any structure | `SmtLib.UnsatisfiableText` | 870 |
-| (A) Boolean and integer `unsat` conclusion | `SmtLib.UnsatisfiableText`, `SmtLib.BoolInt.smt` | **927** |
-| (A) Boolean and integer `sat` conclusion | `SmtLib.SatisfiableText`, `SmtLib.BoolInt.smt` | **917** |
-| (A) both Boolean and integer conclusions | | **930** |
+| (A) from text over any structure | `SmtLib.UnsatisfiableText` | 886 |
+| (A) Boolean and integer `unsat` conclusion | `SmtLib.UnsatisfiableText`, `SmtLib.BoolInt.smt` | **943** |
+| (A) Boolean and integer `sat` conclusion | `SmtLib.SatisfiableText`, `SmtLib.BoolInt.smt` | **933** |
+| (A) both Boolean and integer conclusions | | **946** |
 | (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 1,443 |
-| combined generic specification | | **2,076** |
-| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **2,160** |
-| combined with Ethos and the Boolean and integer structure | | **2,217** |
+| combined generic specification | | **2,094** |
+| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **2,178** |
+| combined with Ethos and the Boolean and integer structure | | **2,235** |
 
-**The `unsat` conclusion depends on 927 local source lines** by this
+**The `unsat` conclusion depends on 943 local source lines** by this
 measure. These are 333 lines of SMT-LIB semantics, 444 of concrete grammar and
-sort expansion, 89 of the lexer, 57 of Boolean and integer semantics and four of
-s-expressions. The 57 lines are the increment over the generic 870-line claim from
+sort expansion, 105 of the lexer, 57 of Boolean and integer semantics and four of
+s-expressions. The 57 lines are the increment over the generic 886-line claim from
 text. The `sat` conclusion shares almost all of its lines with `unsat`, since
-`Unsatisfiable` already depends on `Satisfiable`. The combined count of 930
+`Unsatisfiable` already depends on `Satisfiable`. The combined count of 946
 excludes the success conditions, readers, solver, checker and proof bodies.
 Review each success condition to see which inputs are accepted. Lean checks
 the proofs connecting these conditions to the conclusions.
 
-**The definition of SMT-LIB grew for the other theories**, from 458 lines to 930
+**The definition of SMT-LIB grew for the other theories**, from 458 lines to 946
 for both conclusions. It now has sort declarations and definitions, datatypes,
 instances of sorts that take sorts,
 literals, and indexed and qualified operators. The Boolean and integer readers refuse
 all of these. The definition still has to be reviewed as a whole, because both
 sets of results use it.
 
-**The results for [more theories](spec.md#theories-through-logos) depend on 2,686
-lines.** Of these, 867 are the general definitions above, 500 are
+**The results for [more theories](spec.md#theories-through-logos) depend on 2,702
+lines.** Of these, 883 are the general definitions above, 500 are
 [the structure](../probes/logos/Theories.lean) that gives each SMT-LIB name its
 Logos operator, and 1,319 are Logos's own SMT semantics at `0f941182`. The probe
 does not include them, because they need a Logos build. They were counted in the
-same way on 2026-12-24. The count is the same for Eremos, which uses Logos `3f0b4a6`.
+same way on 2026-12-25. The count is the same for Eremos, which uses Logos `3f0b4a6`.
 
 The rows overlap. The two concrete grammar modules contribute 177 Eunoia lines
 and 450 SMT-LIB lines to the combined generic count, including the lines that pass
 sorts to Eunoia. The rest comprises 825 lines of Eunoia, 350 of SMT-LIB, 122 of
-models, 89 of lexical definitions, 59 of proof semantics and four of
+models, 107 of lexical definitions, 59 of proof semantics and four of
 s-expressions. Sort interpretation alone pulls in Eunoia elaboration
 when using `Structure.ofSignature`.
 

@@ -3,7 +3,7 @@ import EremosTheories
 open Noesis Noesis.LogosTheories Noesis.EremosTheories
 
 run_cmd Lean.Elab.Command.liftCoreM do
-  for thm in #[``solve_unsat_correct, ``solve_sat_correct] do
+  for thm in #[``solve_unsat_correct, ``solve_sat_correct, ``readProblem?_ok] do
     let axioms ← Lean.collectAxioms thm
     for ax in axioms do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -37,6 +37,9 @@ private def unsatCases : List (String × String) := [
     (declare-const b U) (declare-const c U) (assert (and (distinct a b c) (= a c)))"),
   ("two arguments", "(declare-fun f (Int Bool) Int) (assert (distinct (f 1 true) (f 1 (not false))))"),
   ("let", "(declare-const x Int) (assert (let ((y (+ x 1))) (let ((x y)) (= x (+ y 1)))))"),
+  ("strings", "(assert (= \"a\" \"b\"))"),
+  ("a quote in a string", "(declare-const s String) (assert (= s \"a\"\"b\")) (assert (= s \"ab\"))"),
+  ("comments", "; (assert true)\r\n(assert ; true)\n false) ; \"\r\n"),
   ("defined function", "(define-fun twice ((x Int)) Int (* 2 x)) (assert (= (twice 3) 7))"),
   ("defined constant", "(declare-const x Int) (define-fun y () Int (+ x 1)) (assert (= x y))"),
   ("define-const", "(declare-const x Int) (define-const y Int (+ x 1)) (assert (= x y))"),
@@ -141,7 +144,9 @@ private def refused : List (String × String × String) := [
     "(define-fun f ((x Int)) Bool x) (assert false)"),
   ("Eremos cannot", "a quoted command", "(|assert| false)"),
   ("Eremos cannot", "a numeral with an underscore", "(assert (= (_ bv1_0 8) #x0a))"),
-  ("Eremos cannot", "strings", "(assert (= \"a\" \"b\"))"),
+  ("Eremos cannot", "a sequence", "(declare-const x (Seq Int)) (assert (distinct x x))"),
+  ("Noesis cannot", "a carriage return in a comment", "; c\r(assert false)\n"),
+  ("Noesis cannot", "two tokens that touch", "(set-info :c #b012) (assert false)"),
   ("Eremos cannot", "a wrong sort", "(assert (+ 1 true))"),
   ("no check-sat", "it exits", "(exit)")]
 

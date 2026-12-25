@@ -209,7 +209,7 @@ def Asserted.fits (a : Asserted) (p : Problem) : Bool :=
 /-- Read the first query of a file in Kairos's way. -/
 def readAssertedProblem (naming : Nat → String → native_String) (text : String)
     (instances : List Instance := []) : Option Asserted := do
-  let xs ← Lexer.readText .proof text
+  let xs ← Lexer.readText .problem text
   let cs ← SmtLib.Syntax.problem xs
   readAsserted naming 0 [] [] (← SmtLib.Syntax.expandSorts cs instances)
 

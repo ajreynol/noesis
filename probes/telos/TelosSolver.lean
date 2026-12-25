@@ -137,70 +137,6 @@ theorem solve_sat_correct {sig text u viaSat} (h : solve sig text u viaSat = .ok
     SmtLib.SatisfiableText SmtLib.BoolInt.smt text :=
   solve_correct h
 
-/-- The assertions the solver takes as input have all been read and cast. -/
-private theorem inputAssertions_cast {sc : Script} {ns : List Node}
-    (h : inputAssertions sc = .ok ns) :
-    ∀ a ∈ sc.assertions, ∃ n, a.cast = .ok n := by
-  intro a ha
-  cases he : a.cast with
-  | ok n => exact ⟨n, rfl⟩
-  | error e =>
-    obtain ⟨xs, ys, hx⟩ := List.append_of_mem ha
-    unfold inputAssertions at h
-    simp only [hx, List.mapM_append, List.mapM_cons, he, bind_assoc] at h
-    simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
-    split at h <;> contradiction
-
-/-- An invariant of a loop over a list holds of its result. -/
-private theorem forIn_inv {α β : Type _} (P : β → Prop) (f : α → β → Id (ForInStep β))
-    (hf : ∀ a b, P b → P (f a b).run.value) (l : List α) (b : β) (hb : P b) :
-    P (forIn l b f).run := by
-  induction l generalizing b with
-  | nil => simpa using hb
-  | cons a l ih =>
-    have hs := hf a b hb
-    rw [List.forIn_cons]
-    change P (Id.run (match (f a b).run with
-      | .done c => pure c
-      | .yield c => forIn l c f))
-    cases h : (f a b).run with
-    | done c => rw [h] at hs; exact hs
-    | yield c => rw [h] at hs; exact ih c hs
-
-/-- Casting an assertion that could not be read is also an error. -/
-private theorem ofRead_node {src r lets n} (h : (Assertion.ofRead src r lets).cast = .ok n) :
-    ∃ n, (Assertion.ofRead src r lets).node = .ok n := by
-  cases r with
-  | error e => simp [Assertion.ofRead] at h
-  | ok m => exact ⟨m, rfl⟩
-
-private theorem readScript_node {text : String} {sc : Script}
-    (h : Telos.Frontend.readScript text = .ok sc) :
-    ∀ a ∈ sc.assertions, ∀ n, a.cast = .ok n → ∃ n, a.node = .ok n := by
-  unfold Telos.Frontend.readScript at h
-  simp only [bind, Except.bind] at h
-  split at h
-  · contradiction
-  split at h
-  · cases h
-    unfold Telos.Frontend.Prepared.build
-    intro a ha
-    refine forIn_inv (fun s : List Telos.Frontend.Query × List Assertion ×
-        Std.HashMap Nat Telos.Frontend.Query × List (String × Node) =>
-        ∀ a ∈ s.2.1, ∀ n, a.cast = .ok n → ∃ n, a.node = .ok n)
-      _ ?_ _ _ (by simp) a (List.mem_reverse.mp ha)
-    intro x s hs
-    dsimp only
-    split
-    · split <;> exact hs
-    · split <;> exact hs
-    · intro a ha
-      rcases List.mem_cons.mp ha with rfl | ha
-      · exact fun _ => ofRead_node
-      · exact hs a ha
-    · split <;> exact hs
-  · contradiction
-
 /-- Telos can record an error on an assertion it could not read and continue
 with the script. Every answer, including unknown, requires all assertions to parse. -/
 theorem solve_assertions_ok {sig text u viaSat a} (h : solve sig text u viaSat = .ok a) :
@@ -212,10 +148,7 @@ theorem solve_assertions_ok {sig text u viaSat a} (h : solve sig text u viaSat =
   | ok sc =>
     refine ⟨sc, rfl, ?_⟩
     cases hn : inputAssertions sc with
-    | ok ns =>
-      intro a ha
-      obtain ⟨n, hc⟩ := inputAssertions_cast hn a ha
-      exact readScript_node hr a ha n hc
+    | ok ns => exact Telos.Frontend.readScript_assertions_read hr hn
     | error msg =>
       rw [hr] at h
       change (certify sig text sc u viaSat).map Subtype.val = .ok a at h

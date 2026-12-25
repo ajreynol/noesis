@@ -79,6 +79,9 @@ def skipComment : List Char → List Char
   | '\n' :: cs => cs
   | _ :: cs => skipComment cs
 
+/-- The rest of the line. -/
+def lineOf (cs : List Char) : List Char := cs.takeWhile (· != '\n')
+
 /-! ## Lemmas about lists and characters -/
 
 theorem mem_takeWhile {p : α → Bool} : ∀ {l : List α} {x : α}, x ∈ l.takeWhile p → p x = true
@@ -447,10 +450,12 @@ def tokenize (L : Lexicon) : List Char → Option (List (List Char))
   | [] => some []
   | c :: cs =>
     if isWhitespace c then tokenize L cs
-    else if c = ';' then tokenize L (skipComment cs)
+    else if c = ';' then
+      if L.isLine (lineOf cs) then tokenize L (skipComment cs) else none
     else
       match _h : nextToken L (c :: cs) with
-      | some (tok, rest) => (tok :: ·) <$> tokenize L rest
+      | some (tok, rest) =>
+        if L.separates tok rest then (tok :: ·) <$> tokenize L rest else none
       | none => none
 termination_by cs => cs.length
 decreasing_by
@@ -462,17 +467,28 @@ decreasing_by
     have : tok.length ≠ 0 := by simpa using hne
     omega
 
+theorem lineOf_line {s : List Char} (hs : ∀ c ∈ s, c ≠ '\n') (cs : List Char) :
+    lineOf (s ++ '\n' :: cs) = s := by
+  simp [lineOf, List.takeWhile_append_of_pos (p := (· != '\n')) (l₁ := s)
+    (fun c hc => by simpa using hs c hc)]
+
+theorem lineOf_last {s : List Char} (hs : ∀ c ∈ s, c ≠ '\n') : lineOf s = s := by
+  have := List.takeWhile_append_of_pos (p := (· != '\n')) (l₁ := s) (l₂ := [])
+    (fun c hc => by simpa using hs c hc)
+  simpa [lineOf] using this
+
 theorem skipComment_spec : ∀ cs : List Char,
-    (∃ s, (∀ c ∈ s, c ≠ '\n') ∧ cs = s ++ '\n' :: skipComment cs) ∨
+    ((∀ c ∈ lineOf cs, c ≠ '\n') ∧ cs = lineOf cs ++ '\n' :: skipComment cs) ∨
     ((∀ c ∈ cs, c ≠ '\n') ∧ skipComment cs = [])
   | [] => .inr ⟨by simp, rfl⟩
   | c :: cs => by
     by_cases hc : c = '\n'
-    · subst hc; exact .inl ⟨[], by simp, by simp [skipComment]⟩
+    · subst hc; exact .inl ⟨by simp [lineOf], by simp [lineOf, skipComment]⟩
     · have hsk : skipComment (c :: cs) = skipComment cs := by simp [skipComment]
-      rw [hsk]
-      rcases skipComment_spec cs with ⟨s, hs, he⟩ | ⟨hs, he⟩
-      · refine .inl ⟨c :: s, ?_, by simp [← he]⟩
+      have hl : lineOf (c :: cs) = c :: lineOf cs := by simp [lineOf, hc]
+      rw [hsk, hl]
+      rcases skipComment_spec cs with ⟨hs, he⟩ | ⟨hs, he⟩
+      · refine .inl ⟨?_, by rw [List.cons_append, ← he]⟩
         intro d hd; simp at hd; rcases hd with rfl | hd; exact hc; exact hs d hd
       · refine .inr ⟨?_, he⟩
         intro d hd; simp at hd; rcases hd with rfl | hd; exact hc; exact hs d hd
@@ -500,15 +516,18 @@ theorem tokenize_sound {L : Lexicon} {cs : List Char} {toks : List (List Char)}
   fun_induction tokenize L cs generalizing toks with
   | case1 => simp at h; subst h; exact .nil
   | case2 c cs hw ih => exact .space hw (ih h)
-  | case3 cs hw ih =>
-    rcases skipComment_spec cs with ⟨s, hs, he⟩ | ⟨hs, he⟩
-    · rw [he]; exact .comment hs (ih h)
-    · rw [he, tokenize.eq_def] at h; simp at h; subst h; exact .lastComment hs
-  | case4 c cs hw hsc tok rest hn ih =>
+  | case3 cs hl hw ih =>
+    rcases skipComment_spec cs with ⟨hs, he⟩ | ⟨hs, he⟩
+    · rw [he]; exact .comment hs hl (ih h)
+    · rw [he, tokenize.eq_def] at h; simp at h; subst h
+      rw [lineOf_last hs] at hl; exact .lastComment hs hl
+  | case4 => simp at h
+  | case5 c cs hw hsc tok rest hn hs ih =>
     simp only [Option.map_eq_some_iff, Functor.map] at h
     obtain ⟨toks', h1, rfl⟩ := h
-    exact .token (nextToken_sound hn) (ih h1)
-  | case5 c cs hw hsc hn => simp at h
+    exact .token (nextToken_sound hn) hs (ih h1)
+  | case6 => simp at h
+  | case7 => simp at h
 
 /-- No token begins with whitespace or `;`. -/
 theorem Token.head {L : Lexicon} {cs tok rest : List Char} (h : Token L cs tok rest) :
@@ -530,13 +549,13 @@ theorem tokenize_complete {L : Lexicon} {cs : List Char} {toks : List (List Char
   induction h with
   | nil => simp [tokenize]
   | space hw _ ih => rw [tokenize.eq_def]; simp [hw, ih]
-  | comment hs _ ih =>
+  | comment hs hl _ ih =>
     rw [tokenize.eq_def]
-    simp [isWhitespace, skipComment_line hs, ih]
-  | lastComment hs =>
+    simp [isWhitespace, skipComment_line hs, lineOf_line hs, hl, ih]
+  | lastComment hs hl =>
     rw [tokenize.eq_def]
-    simp [isWhitespace, skipComment_last hs, tokenize.eq_def]
-  | token ht _ ih =>
+    simp [isWhitespace, skipComment_last hs, lineOf_last hs, hl, tokenize.eq_def]
+  | token ht hs _ ih =>
     obtain ⟨c, cs', rfl, hw, hsc⟩ := ht.head
     rw [tokenize.eq_def]
     simp only [hw, hsc, Bool.false_eq_true, ite_false]
@@ -545,7 +564,7 @@ theorem tokenize_complete {L : Lexicon} {cs : List Char} {toks : List (List Char
       rw [nextToken_complete ht] at h
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      simp [ih]
+      simp [ih, hs]
     · rename_i h
       rw [nextToken_complete ht] at h
       simp at h
@@ -733,6 +752,20 @@ example : readText .proof "(f |a b| 49/100 \"say \"\"hi\"\"\")" =
 example : readText .proof "#b012 a\"b\" 1.5.3 -5" =
     some [.atom "#b01", .atom "2", .atom "a", .atom "\"b\"", .atom "1.5", .atom ".3",
       .atom "-5"] := by decide +kernel
+
+/-- In a problem file, tokens without quotes have to be separated. -/
+example : readText .problem "#b01 2(a\"b\"|c|)d" =
+    some [.atom "#b01", .atom "2", .expr [.atom "a", .atom "\"b\"", .atom "|c|"], .atom "d"] := by
+  decide +kernel
+example : readText .problem "#b012" = none := by decide +kernel
+example : readText .problem "12a" = none := by decide +kernel
+example : readText .problem "a:b" = none := by decide +kernel
+
+/-- A comment ends at the end of the line, and a carriage return before that ends it for some
+tools only. So a problem file cannot have one. -/
+example : readText .problem "a ; b\r\nc ; d\r" = some [.atom "a", .atom "c"] := by decide +kernel
+example : readText .problem "a ; b\rc\n" = none := by decide +kernel
+example : readText .proof "a ; b\rc\n" = some [.atom "a"] := by decide +kernel
 
 /-- `eo::add` is one symbol in a signature, and no token in a proof. -/
 example : readText .signature "(eo::add 1 2)" =

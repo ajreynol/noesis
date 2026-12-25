@@ -45,11 +45,11 @@ end Eunoia
 namespace SmtLib.Syntax
 
 def readProblem (text : String) : Option (List Command) :=
-  (Lexer.readText .proof text).bind problem
+  (Lexer.readText .problem text).bind problem
 
 theorem readProblem_iff {text cmds} :
     readProblem text = some cmds ↔
-      ∃ xs, Lexer.Reads .proof text.toList xs ∧ problem xs = some cmds := by
+      ∃ xs, Lexer.Reads .problem text.toList xs ∧ problem xs = some cmds := by
   simp only [readProblem, Option.bind_eq_some_iff, Lexer.readText_iff]
 
 end SmtLib.Syntax

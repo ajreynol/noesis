@@ -420,7 +420,7 @@ def follow (numbered : Bool) : Command → SearchM Unit
 /-- The instances that the first query of a file needs, as a checker that read the terms `ts`
 from it numbers them. -/
 def findInstances (text : String) (ts : List Term) : List Instance :=
-  let commands := (Lexer.readText .proof text).bind SmtLib.Syntax.problem |>.getD []
+  let commands := (Lexer.readText .problem text).bind SmtLib.Syntax.problem |>.getD []
   let generic := commands.any fun
     | .declareDatatypes block => block.any fun d => !d.params.isEmpty
     | _ => false

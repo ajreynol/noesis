@@ -22,7 +22,7 @@ def allowed : Command → Bool
 
 /-- The grammar stops at the first query. Only an optional exit may follow. -/
 def readText (text : String) : Option Script := do
-  let xs ← Lexer.readText .proof text
+  let xs ← Lexer.readText .problem text
   let cmds ← SmtLib.Syntax.problem xs
   let tail := xs.drop cmds.length
   if tail ≠ [] ∧ tail ≠ [.expr [.atom "exit"]] then none else
@@ -266,7 +266,7 @@ private theorem commands (H : Operations A e) (I : String → Value) {logic : Lo
   | .exit :: _, _, _, _, _, ha, _, _, _, _ => by simp [allowed] at ha
 
 private theorem readText_spec {text p} (h : readText text = some p) :
-    ∃ xs, Lexer.Reads .proof text.toList xs ∧
+    ∃ xs, Lexer.Reads .problem text.toList xs ∧
       ∀ (I : String → Value) (A : Algebra α) (e : Value → α), Operations A e →
       (∀ d ∈ p.declarations, A.atom d.name = e (I d.name)) →
       Decls [] p.declarations ∧ ∃ r, SmtLib.problemMeaning smt I .empty xs = some r ∧
@@ -292,7 +292,7 @@ private theorem readText_spec {text p} (h : readText text = some p) :
 /-- Every source assertion is defined and agrees with its typed tree under
 every sorted interpretation. -/
 theorem readText_agrees {text p} (h : readText text = some p) :
-    ∃ xs, Lexer.Reads .proof text.toList xs ∧
+    ∃ xs, Lexer.Reads .problem text.toList xs ∧
       ∀ (I : String → Value) (A : Algebra α) (e : Value → α), Operations A e →
       (∀ d ∈ p.declarations, A.atom d.name = e (I d.name)) →
       ∃ r, SmtLib.problemMeaning smt I .empty xs = some r ∧

@@ -438,11 +438,11 @@ def Unsatisfiable (problem : List Sexp) (instances : List Syntax.Instance := [])
 
 /-- A sorted assignment satisfies the first query in this problem text. -/
 def SatisfiableText (text : String) : Prop :=
-  ∃ xs, Lexer.Reads .proof text.toList xs ∧ Satisfiable M xs
+  ∃ xs, Lexer.Reads .problem text.toList xs ∧ Satisfiable M xs
 
 /-- The first query in this problem text has a meaning and is unsatisfiable. -/
 def UnsatisfiableText (text : String) : Prop :=
-  ∃ xs, Lexer.Reads .proof text.toList xs ∧ Unsatisfiable M xs
+  ∃ xs, Lexer.Reads .problem text.toList xs ∧ Unsatisfiable M xs
 
 /-! ## The structure of a signature
 

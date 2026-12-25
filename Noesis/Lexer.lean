@@ -22,9 +22,13 @@ write an `eo::` name. `Lexicon` says which.
 
 **SMT-LIB's grammar is close to this one and not equal to it.** SMT-LIB has no
 rationals, so in a problem file `1/2` is not a token. It does not allow a numeral
-with a leading zero, such as `007`. Ethos reads problem files with this grammar,
-in a proof's lexicon, and so does noesis for now. Neither definition gives such
-atoms a meaning.
+with a leading zero, such as `007`. Neither definition gives such atoms a meaning.
+
+**A problem file has no reading where tools divide it differently.** There are two
+such cases. Tokens without quotes that touch, as in `#b012` and `12a`, are two tokens
+to cvc5 and an error to other tools. A carriage return inside the line of a comment
+ends the comment in SMT-LIB, but cvc5 and Ethos skip the rest of the line, which may
+have an assertion.
 -/
 
 namespace Noesis.Lexer
@@ -49,12 +53,17 @@ def isSymbolStart (c : Char) : Bool := isLetter c || extraSymbolChars.contains c
 structure Lexicon where
   /-- Whether `:` may continue a symbol, as in `eo::add`. -/
   colonInSymbols : Bool
+  /-- Whether a text that tools divide differently has no reading. -/
+  strict : Bool
 
 /-- A signature: `eo::add` is one symbol. -/
-def Lexicon.signature : Lexicon := ⟨true⟩
+def Lexicon.signature : Lexicon := ⟨true, false⟩
 
-/-- A proof, or a problem file. -/
-def Lexicon.proof : Lexicon := ⟨false⟩
+/-- A proof. -/
+def Lexicon.proof : Lexicon := ⟨false, false⟩
+
+/-- A problem file. -/
+def Lexicon.problem : Lexicon := ⟨false, true⟩
 
 def isSymbolChar (L : Lexicon) (c : Char) : Bool :=
   isSymbolStart c || isDigit c || (L.colonInSymbols && c == ':')
@@ -115,6 +124,22 @@ inductive Token (L : Lexicon) : List Char → List Char → List Char → Prop
   | symbol : isSymbolStart c = true → (∀ x ∈ s, isSymbolChar L x = true) →
       Ends (isSymbolChar L) rest → Token L (c :: s ++ rest) (c :: s) rest
 
+/-- A character that ends every token without quotes. -/
+def isDelimiter (c : Char) : Bool :=
+  isWhitespace c || c == '(' || c == ')' || c == '|' || c == '"' || c == ';'
+
+/-- `tok` is a parenthesis or has quotes, so that it ends with its last character. -/
+def isClosed (tok : List Char) : Bool :=
+  tok.head?.any fun c => c == '(' || c == ')' || c == '|' || c == '"'
+
+/-- In a problem file, `rest` does not touch a token `tok` without quotes. -/
+def Lexicon.separates (L : Lexicon) (tok rest : List Char) : Bool :=
+  !L.strict || isClosed tok || rest.head?.all isDelimiter
+
+/-- In a problem file, the comment `s` has no carriage return before its last character. -/
+def Lexicon.isLine (L : Lexicon) (s : List Char) : Bool :=
+  !L.strict || s.dropLast.all (· != '\r')
+
 /--
 `Lexes L cs toks`: the characters `cs` are the tokens `toks`, in order, with
 whitespace and comments between them. A comment runs from `;` to the end of the
@@ -123,9 +148,11 @@ line.
 inductive Lexes (L : Lexicon) : List Char → List (List Char) → Prop
   | nil : Lexes L [] []
   | space : isWhitespace c = true → Lexes L cs toks → Lexes L (c :: cs) toks
-  | comment : (∀ c ∈ s, c ≠ '\n') → Lexes L cs toks → Lexes L (';' :: s ++ '\n' :: cs) toks
-  | lastComment : (∀ c ∈ s, c ≠ '\n') → Lexes L (';' :: s) []
-  | token : Token L cs tok rest → Lexes L rest toks → Lexes L cs (tok :: toks)
+  | comment : (∀ c ∈ s, c ≠ '\n') → L.isLine s = true → Lexes L cs toks →
+      Lexes L (';' :: s ++ '\n' :: cs) toks
+  | lastComment : (∀ c ∈ s, c ≠ '\n') → L.isLine s = true → Lexes L (';' :: s) []
+  | token : Token L cs tok rest → L.separates tok rest = true → Lexes L rest toks →
+      Lexes L cs (tok :: toks)
 
 mutual
 
