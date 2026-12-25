@@ -368,9 +368,36 @@ theorem literal_eval {l : Literal} {t : SmtTerm} (h : literalTerm l = some t) (W
 
 /-! ## Dialects -/
 
+/-! ## The order of the datatypes in a block -/
+
+/-- Whether some constructor needs no datatype of its block but those in `placed`. -/
+def ready (placed : List (native_String × SmtDatatype)) : SmtDatatype → Bool
+  | .null => false
+  | .sum c rest => fieldsReady c || ready placed rest
+where
+  fieldsReady : SmtDatatypeCons → Bool
+    | .unit => true
+    | .cons (.TypeRef x) c => placed.any (·.1 = x) && fieldsReady c
+    | .cons _ c => fieldsReady c
+
+/-- As Logos's parser does it: put all that are ready before those in `placed`, and repeat. -/
+def inRounds : (fuel : Nat) → (placed rest : List (native_String × SmtDatatype)) →
+    List (native_String × SmtDatatype)
+  | 0, placed, rest => rest ++ placed
+  | n + 1, placed, rest =>
+    inRounds n (rest.filter (fun d => ready placed d.2) ++ placed)
+      (rest.filter fun d => !ready placed d.2)
+
+theorem inRounds_perm : ∀ n placed rest, (inRounds n placed rest).Perm (rest ++ placed)
+  | 0, _, _ => .refl _
+  | n + 1, placed, rest => by
+    refine (inRounds_perm n _ _).trans ?_
+    rw [← List.append_assoc]
+    exact (List.perm_append_comm.trans (List.filter_append_perm _ rest)).append_right placed
+
 /-- How a checker writes the terms that it reads. Its operators may be other terms than those of
 `builders`, but we prove that they have the meanings of `Theories.lean`. -/
-class Dialect extends Style where
+class Dialect extends Style, BlockOrder where
   builder : String → Option Builder
   /-- The same for an operator that is a whole assertion. -/
   assertedBuilder : String → Option Builder
@@ -392,6 +419,8 @@ class Dialect extends Style where
 /-- The terms that Logos translates CPC to. -/
 @[reducible] def cpc (style : Style) : Dialect where
   toStyle := style
+  order block := inRounds block.length [] block
+  perm block := by simpa using inRounds_perm block.length [] block
   builder := (builders.lookup ·)
   assertedBuilder := (builders.lookup ·)
   indexedBuilder := indexedTerm

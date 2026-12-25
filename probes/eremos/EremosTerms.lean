@@ -852,9 +852,37 @@ private theorem builder_ok {x : String} {g : Builder} (h : builder x = some g)
   · exact builders_ok M _ h
   · exact EremosWords.builders_ok M _ h
 
+/-- Put datatypes that are ready before those in `placed` one at a time, and repeat. So one may
+need the one just before it. -/
+def oneByOne : (fuel : Nat) → (placed rest : List (native_String × SmtDatatype)) →
+    List (native_String × SmtDatatype)
+  | 0, placed, rest => rest ++ placed
+  | n + 1, placed, rest =>
+    let (placed, later) := rest.foldl step (placed, [])
+    oneByOne n placed later.reverse
+where
+  step | (placed, later), d => if ready placed d.2 then (d :: placed, later) else (placed, d :: later)
+
+private theorem step_perm : ∀ (rest : List (native_String × SmtDatatype))
+    (s : List (native_String × SmtDatatype) × List (native_String × SmtDatatype)), ((rest.foldl oneByOne.step s).2 ++
+    (rest.foldl oneByOne.step s).1).Perm (rest ++ (s.2 ++ s.1))
+  | [], _ => .refl _
+  | d :: rest, (placed, later) => by
+    refine (step_perm rest _).trans (.trans ?_ List.perm_middle)
+    refine .append_left rest ?_
+    by_cases h : ready placed d.2 <;> simp [oneByOne.step, h, List.perm_middle]
+
+private theorem oneByOne_perm : ∀ n placed rest, (oneByOne n placed rest).Perm (rest ++ placed)
+  | 0, _, _ => .refl _
+  | n + 1, placed, rest =>
+    (oneByOne_perm n _ _).trans
+      (((List.reverse_perm _).append_right _).trans (step_perm rest (placed, [])))
+
 /-- Eremos has `forall`, and it numbers the variables. -/
 instance : Dialect where
   toStyle := EremosWords.style
+  order block := oneByOne block.length [] block
+  perm block := by simpa using oneByOne_perm block.length [] block
   builder := builder
   assertedBuilder := assertedBuilder
   indexedBuilder := indexedBuilder

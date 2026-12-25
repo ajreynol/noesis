@@ -15,11 +15,15 @@ Nothing here is trusted, and nothing is proved. A list that is wrong or not comp
 namespace Noesis.LogosTheories.Search
 
 set_option autoImplicit false
+-- `BlockOrder` is an instance with no parameters, so it is given wherever it is needed.
+set_option linter.concreteInstances false
 
 open Smtm SmtEval
 open Eo (Term DatatypeDecl DatatypeCons)
 open SmtLib (symbolName)
 open SmtLib.Syntax (SortExpr Expr Command Datatype Instance)
+
+variable [BlockOrder]
 
 /-! ## The datatypes in a checker's terms -/
 

@@ -1736,7 +1736,7 @@ theorem satisfiableText {naming : Nat → String → native_String} {text : Stri
     · rename_i h
       simpa using List.find?_eq_none.mp h c hc
   have hW : World M I p.constants M := ⟨⟨hM, rfl, rfl, fun _ _ _ => rfl⟩, hI⟩
-  refine ⟨xs, instances, hxs, M, hM, I, r, hr, hok.sorted.mpr fun c hc => ?_, fun v hv => ?_⟩
+  refine ⟨inferInstance, xs, instances, hxs, M, hM, I, r, hr, hok.sorted.mpr fun c hc => ?_, fun v hv => ?_⟩
   · rw [← hI c hc]
     exact ⟨hM.1 _ _ _ (hok.ids c hc).2, hM.2.1 _ _ _ (hok.ids c hc).2⟩
   · rw [hok.assertions trivial (List.Subset.refl _) hW] at hv
@@ -1750,7 +1750,7 @@ theorem unsatisfiableText {naming : Nat → String → native_String} {text : St
     (hf : ∀ W, model_wf W → ¬∀ t ∈ p.assertions, __smtx_model_eval W t = .Boolean true) :
     UnsatisfiableText text := by
   obtain ⟨hd, xs, hxs, hp⟩ := readProblem_ok h
-  refine ⟨xs, instances, hxs, fun M hM => ⟨fun I => ?_, ?_⟩⟩
+  refine ⟨inferInstance, xs, instances, hxs, fun M hM => ⟨fun I => ?_, ?_⟩⟩
   · obtain ⟨r, hr, hok⟩ := hp M I
     refine ⟨r, hr, fun hs v hv => ?_⟩
     have hW := withConstants_world hM hd hok.ids (hok.sorted.mp hs)

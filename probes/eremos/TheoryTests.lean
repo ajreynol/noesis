@@ -98,7 +98,16 @@ private def unsatCases : List (String × String) := [
     (assert (distinct (f 1.5) 1))"),
   ("select is declared after a function that uses it", "(declare-const a (Array Int Int))
     (define-fun f ((i Int)) Int (select (store a i 1) i)) (declare-fun select (Int) Int)
-    (assert (or (distinct (f 5) 1) (distinct (select 1) (select 1))))")]
+    (assert (or (distinct (f 5) 1) (distinct (select 1) (select 1))))"),
+  ("datatypes that are all ready", "(declare-datatypes ((A 0) (B 0) (C 0)) (((a) (toB (b1 B)))
+    ((b) (toA (a1 A))) ((c (a2 A) (b2 B))))) (declare-const x C)
+    (assert (or (distinct (a2 (c a b)) a) (distinct (c (a2 x) (b2 x)) x)))"),
+  ("datatypes that need the one before", "(declare-datatypes ((A 0) (B 0) (C 0))
+    (((a (b1 B))) ((b (c1 C))) ((c) (d (a1 A))))) (declare-const x A)
+    (assert (not (= x (a (b (c1 (b1 x)))))))"),
+  ("datatypes that need the one after", "(declare-datatypes ((A 0) (B 0) (C 0))
+    (((a)) ((b (a1 A))) ((c (b1 B) (a2 A))))) (declare-const x C)
+    (assert (distinct (a1 (b1 x)) (a2 x)))")]
 
 private def satCases : List (String × String) := [
   ("no assertions", ""),
@@ -119,9 +128,8 @@ private def nested (n : Nat) : String :=
 
 /-- Eremos's answer must not be given for these texts. -/
 private def refused : List (String × String × String) := [
-  ("differently", "Eremos orders these datatypes in another way",
-    "(declare-datatypes ((A 0) (B 0)) (((a) (c (g B))) ((b) (d (f A)))))
-    (declare-const x B) (assert (distinct x x))"),
+  ("differently", "Eremos drops the bars of a datatype's name",
+    "(declare-datatype |a b| ((c) (d))) (declare-const x |a b|) (assert (distinct x x))"),
   ("Noesis cannot", "a reserved name", "(declare-const @x Int) (assert (distinct @x @x))"),
   ("too large", "terms that are repeated", nested 40),
   ("Eremos cannot", "a function uses a symbol that is declared after it",

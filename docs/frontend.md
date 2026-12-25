@@ -711,8 +711,8 @@ literals, and indexed and qualified operators. The Boolean and integer readers r
 all of these. The definition still has to be reviewed as a whole, because both
 sets of results use it.
 
-**The results for [more theories](spec.md#theories-through-logos) depend on 2,693
-lines.** Of these, 864 are the general definitions above, 510 are
+**The results for [more theories](spec.md#theories-through-logos) depend on 2,683
+lines.** Of these, 864 are the general definitions above, 500 are
 [the structure](../probes/logos/Theories.lean) that gives each SMT-LIB name its
 Logos operator, and 1,319 are Logos's own SMT semantics at `0f941182`. The probe
 does not include them, because they need a Logos build. They were counted in the

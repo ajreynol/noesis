@@ -25,7 +25,9 @@ needed: with a real argument of the same arithmetic operator, `=`, `distinct` or
 result of a `define-fun` of sort `Real`.
 
 **Datatypes.** What a selector gives for a value of another constructor is also the
-model's choice.
+model's choice. Logos's terms have the datatypes of a block in an order, which has no meaning.
+So a problem is satisfiable, or not, with *some* order that Logos calls well formed
+(`BlockOrder`).
 
 **Instances.** Logos has no datatypes with parameters: `(List Int)` is a datatype of its own,
 with a numbered name. A declared sort of a sort has a number too. No answer depends on the
@@ -40,6 +42,9 @@ Not covered: `lambda` and constant arrays.
 -/
 
 namespace Noesis.LogosTheories
+
+-- `BlockOrder` is an instance with no parameters, so it is given wherever it is needed.
+set_option linter.concreteInstances false
 
 open Smtm SmtEval
 open SmtLib (Literal Structure symbolName numeralValue literalValue)
@@ -67,24 +72,16 @@ def tupleName : native_String := native_string_lit "@Tuple"
 def tupleBlock (Ts : List SmtType) : SmtDatatypeDecl :=
   .cons tupleName (.sum (Ts.foldr .cons .unit) .null) .nil
 
-/-- Whether some constructor needs no datatype of its block but those in `placed`. -/
-def ready (placed : SmtDatatypeDecl) : SmtDatatype → Bool
-  | .null => false
-  | .sum c rest => fieldsReady c || ready placed rest
-where
-  fieldsReady : SmtDatatypeCons → Bool
-    | .unit => true
-    | .cons (.TypeRef x) c => __smtx_dd_has_dt x placed && fieldsReady c
-    | .cons _ c => fieldsReady c
+/-- How Logos's terms list the datatypes of a block, given in the order of the file. Each must
+have a value whose fields need only the ones after it. Often several orders do, and checkers
+choose different ones. `sort` below refuses an order that does not. -/
+class BlockOrder where
+  order : List (native_String × SmtDatatype) → List (native_String × SmtDatatype)
+  perm : ∀ block, (order block).Perm block
 
-/-- Logos lists a block's datatypes so that each has a value whose fields need only the ones
-after it. So the first ones ready go last. -/
-def ordered : (fuel : Nat) → (placed : SmtDatatypeDecl) → List (native_String × SmtDatatype) →
-    SmtDatatypeDecl
-  | 0, placed, rest => rest.foldr (fun d => .cons d.1 d.2) placed
-  | n + 1, placed, rest =>
-    let (now, later) := rest.partition fun d => ready placed d.2
-    ordered n (now.foldr (fun d => .cons d.1 d.2) placed) later
+section
+
+variable [BlockOrder]
 
 /-- A sort expression's sort. `sort` below adds that Logos calls it well formed. -/
 def readSort : SortExpr → Option SmtType
@@ -108,7 +105,8 @@ def readSort : SortExpr → Option SmtType
   | .declared n => some (.USort (n + 1))
   | .datatype x block => do
     if x.startsWith "@" then none else
-    return .Datatype (datatypeName x) (ordered block.length .nil (← readBlock block))
+    let block := BlockOrder.order (← readBlock block)
+    return .Datatype (datatypeName x) (block.foldr (fun d => .cons d.1 d.2) .nil)
   | .member x => some (.TypeRef (datatypeName x))
   | _ => none
 where
@@ -131,6 +129,8 @@ where
 def sort (s : SortExpr) : Option SmtType := do
   let T ← readSort s
   if __smtx_type_wf T then some T else none
+
+end
 
 /-- The values of a sort in a model. Logos has one canonical value for each
 array, set, and element of a declared sort. -/
@@ -614,7 +614,7 @@ def Meaning.inModel (f : Meaning) (M : SmtModel) (vs : List SmtValue) : Option S
   (f M vs).bind value?
 
 /-- The SMT-LIB structure of a Logos model. -/
-noncomputable def smt (M : SmtModel) : Structure where
+noncomputable def smt [BlockOrder] (M : SmtModel) : Structure where
   Val := SmtValue
   Ty := SmtType
   sort := sort
@@ -634,12 +634,12 @@ noncomputable def smt (M : SmtModel) : Structure where
 
 /-- Some model satisfies the first query of this text. -/
 def SatisfiableText (text : String) : Prop :=
-  ∃ xs instances, Lexer.Reads .proof text.toList xs ∧
+  ∃ (_ : BlockOrder) (xs : _) (instances : _), Lexer.Reads .proof text.toList xs ∧
     ∃ M, model_wf M ∧ SmtLib.Satisfiable (smt M) xs instances
 
 /-- The first query of this text has a meaning in every model, and none satisfies it. -/
 def UnsatisfiableText (text : String) : Prop :=
-  ∃ xs instances, Lexer.Reads .proof text.toList xs ∧
+  ∃ (_ : BlockOrder) (xs : _) (instances : _), Lexer.Reads .proof text.toList xs ∧
     ∀ M, model_wf M → SmtLib.Unsatisfiable (smt M) xs instances
 
 end Noesis.LogosTheories
