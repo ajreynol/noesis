@@ -1,6 +1,6 @@
-import EremosCommands
+import EremosAnswers
 
-/-! Which axioms the theorems about Eremos's reader use. -/
+/-! Which axioms the theorems about Eremos's reader use, and some texts that they cover or leave out. -/
 
 open Noesis
 
@@ -13,3 +13,21 @@ run_cmd Lean.Elab.Command.liftCoreM do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on unexpected axiom {ax}"
     IO.println s!"{thm} axioms: {axioms}"
+
+run_cmd do
+  for (text, expected) in [
+      ("(declare-const x Int) (assert (> x 0)) (check-sat)", true),
+      ("(set-logic QF_LRA) (set-info :status sat) (declare-fun f (Real) Real) (assert (< (f 1) 2)) (check-sat)", true),
+      ("(define-sort I () Int) (declare-sort U 0) (declare-fun f (U) I) (assert (forall ((x U)) (! (= (f x) 1) :pattern ((f x))))) (check-sat)", true),
+      -- Nothing after the first `check-sat` matters.
+      ("(assert true) (check-sat) (define-fun f () Int 1) (check-sat)", true),
+      ("(assert true)", false),
+      ("(define-fun f () Int 1) (assert (= f 1)) (check-sat)", false),
+      ("(declare-datatype E ((a) (b))) (declare-const x E) (assert (= x a)) (check-sat)", false),
+      -- Eremos does not know that this logic has no integers.
+      ("(set-logic QF_NRAT) (assert (= (+ 1 2) 4)) (check-sat)", false),
+      ("(declare-sort U 0) (declare-const a U) (assert (distinct a a)) (check-sat)", true),
+      ("(declare-sort U 0) (declare-const a U) (assert (! (distinct a a) :weight 3)) (check-sat)", false),
+      ("(declare-sort U 0) (declare-const a U) (assert (! (= a a) :weight 3)) (check-sat)", true)] do
+    unless EremosTheories.covers text = expected do throwError "covered: {!expected}, expected {expected}: {text}"
+  Lean.logInfo "the texts that the theorem covers are as expected"

@@ -8,7 +8,7 @@ The `coverage` mode of each runner builds its integration and then starts this s
     probes/kairos/run.sh KAIROS_VERIFICATION theories coverage [OPTIONS] CVC5 DIRECTORY...
 
 For Telos and Eremos it compares the terms that each reads with those that Noesis reads, except
-where the proof about Telos's parser covers the file. For Kairos it asks cvc5 for proofs in safe
+where the proof about its parser covers the file. For Kairos it asks cvc5 for proofs in safe
 mode and checks them against the original text. It prints tables in Markdown, with a cause for
 each kind of failure.
 

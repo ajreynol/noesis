@@ -1,4 +1,4 @@
-import EremosTheories
+import EremosAnswers
 
 open Noesis Noesis.LogosTheories Noesis.EremosTheories
 
@@ -134,6 +134,9 @@ private def satCases : List (String × String) := [
 private def nested (n : Nat) : String :=
   "(declare-const p Bool) (assert " ++ (List.range n).foldl (fun s _ => s!"(or {s})") "p" ++ ")"
 
+/-- The theorem covers this text, so its size does not matter. -/
+private def large : List (String × String) := [("terms that are repeated", nested 40)]
+
 /-- Eremos's answer must not be given for these texts. -/
 private def refused : List (String × String × String) := [
   ("differently", "Eremos drops the bars of a datatype's name",
@@ -150,7 +153,8 @@ private def refused : List (String × String × String) := [
     "(declare-const seq.empty String) (assert (distinct (as seq.empty String) \"\"))"),
   ("Noesis cannot", "use of a name from :named",
     "(declare-const p Bool) (assert (! p :named n)) (assert (not n))"),
-  ("too large", "terms that are repeated", nested 40),
+  -- The theorem about Eremos's reader does not cover definitions, so `solve` compares.
+  ("too large", "terms that are repeated", "(define-fun f () Bool true) " ++ nested 40),
   ("Eremos cannot", "a function uses a symbol that is declared after it",
     "(define-fun f ((x Int)) Int (+ x y)) (declare-const y Int) (assert (= (f 1) y))"),
   ("Eremos cannot", "a function that is not used has a wrong sort",
@@ -180,6 +184,7 @@ private def expect (expected : String) (cases : List (String × String)) : IO Un
 def main : IO Unit := do
   expect "unsat" unsatCases
   expect "sat" satCases
+  expect "sat" large
   for (reason, what, text) in refused do
     match answer text with
     | .ok a => throw (IO.userError s!"{what}: {name a}")

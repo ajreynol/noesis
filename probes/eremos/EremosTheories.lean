@@ -8,9 +8,10 @@ import EremosProofs.Correct
 # Eremos answers about SMT-LIB text
 
 Eremos proves that its answers are right for the `Problem` that it solves. That this is the problem
-in the file is up to its reader, which is not proven. Here we read the text as `Reader.lean` does,
-which is proven, and give an answer only if both readings have the same terms. So the answer is
-right for the text.
+in the file is up to its reader. Here we read the text as `Reader.lean` does, which is proven, and
+give an answer only if both readings have the same terms. So the answer is right for the text.
+`EremosAnswers.lean` has `solve`, which compares only where the proof about Eremos's reader does not
+cover the text.
 -/
 
 namespace Noesis.EremosTheories
@@ -136,6 +137,8 @@ theorem readProblem?_ok {text : String} {xs q} (hx : Lexer.Reads .problem text.t
     (h : readProblem? text = .ok q) : problemOf start (xs.map EremosLexer.ofSexp) = .ok q :=
   readFrom_ok (EremosLexer.rest_start hx) h
 
+/-- Solve by comparison. The problem `q` is not trusted: its assertions must be the terms that Noesis
+reads. -/
 def certify (text : String) (q : Eremos.Problem) (limits : Limits) :
     Except String { a : Result // Correct text a } :=
   match hp : readProblem naming text with
@@ -144,25 +147,5 @@ def certify (text : String) (q : Eremos.Problem) (limits : Limits) :
     if p.size > maxSize then throw "this problem is too large to compare without sharing" else
     if he : termsOf q = p.assertions then return ⟨Eremos.solve q limits, correct_of_equal hp he⟩
     else throw "Noesis and Eremos read this problem differently"
-
-def solve (text : String) (limits : Limits := {}) : Except String Result := do
-  return (← certify text (← readProblem? text) limits).val
-
-theorem solve_correct {text limits a} (h : solve text limits = .ok a) : Correct text a := by
-  unfold solve at h
-  cases hq : readProblem? text with
-  | error => simp [hq, bind, Except.bind] at h
-  | ok q =>
-    cases hc : certify text q limits with
-    | error => simp [hq, hc, bind, Except.bind] at h
-    | ok r =>
-      simp only [hq, hc, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
-      exact h ▸ r.property
-
-theorem solve_unsat_correct {text limits} (h : solve text limits = .ok .unsat) :
-    UnsatisfiableText text := solve_correct h
-
-theorem solve_sat_correct {text limits m} (h : solve text limits = .ok (.sat m)) :
-    SatisfiableText text := solve_correct h
 
 end Noesis.EremosTheories

@@ -543,12 +543,46 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
               · exact h3
         · exact absurd rfl hne
 
-/-- **Eremos solves the terms that Noesis reads in the text.** The text has only the commands that
-are covered so far, and no assertion that is a `distinct` with annotations. -/
+/-- The commands of `Covered`, as a program. -/
+def okCommand : Command → Bool
+  | .declareConst .. | .declareFun .. | .declareSort .. | .defineSort .. | .setInfo .. | .setOption ..
+  | .assertion _ | .checkSat => true
+  | .setLogic l => match symbolName l with
+    | some n => (["LRA", "NRA", "RDL"].any fun x => n.endsWith x) == realLogic l
+    | none => true
+  | _ => false
+
+theorem okCommand_covered {c : Command} (h : okCommand c = true) : Covered c := by
+  unfold okCommand at h
+  split at h <;> try first
+    | contradiction
+    | exact .inr (.inl ⟨_, rfl⟩)
+    | exact .inr (.inr rfl)
+    | exact .inl ⟨trivial, trivial⟩
+  refine .inl ⟨trivial, fun n hn => ?_⟩
+  rw [hn] at h
+  exact eq_of_beq h
+
+/-- `Noted`, as a program. -/
+def noted : Sexp → Bool
+  | .expr [.atom "assert", .expr (.atom "!" :: y :: _)] => match SmtLib.Syntax.term y with
+    | some (.app f _) => symbolName f == some "distinct"
+    | _ => false
+  | _ => false
+
+theorem noted_of {x : Sexp} (h : Noted x) : noted x = true := by
+  obtain ⟨_, rfl, y, ys, f, args, rfl, hy, hf⟩ := h
+  simp [noted, hy, hf]
+
+/-- The scripts that the theorem covers. They have only the commands that are covered so far, and no
+assertion that is a `distinct` with annotations. -/
+def okScript (xs : List Sexp) : Bool :=
+  (SmtLib.Syntax.problem xs).any (·.all okCommand) && xs.all (!noted ·)
+
+/-- **Eremos solves the terms that Noesis reads in the text**, if `okScript` accepts it. -/
 theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
     {q : Eremos.Problem} (hp : readProblem naming text = some p)
-    (hc : ∀ xs cs, Lexer.readText .problem text = some xs → SmtLib.Syntax.problem xs = some cs →
-      (∀ c ∈ cs, Covered c) ∧ ∀ x ∈ xs, ¬Noted x)
+    (hc : ∀ xs, Lexer.readText .problem text = some xs → okScript xs = true)
     (h : EremosTheories.readProblem? text = .ok q) :
     EremosTheories.termsOf q = p.assertions := by
   simp only [readProblem, Option.bind_eq_bind, Option.bind_eq_some_iff] at hp
@@ -564,8 +598,10 @@ theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
         · contradiction
       · rename_i hb
         exact .inr ⟨rfl, by simpa using hb, (Option.some.inj he).symm⟩
-    obtain ⟨hc, hnote⟩ := hc xs cs hxs hcs
-    exact problemOf_ok hcs hc hnote hread agree_start rfl (by simp [EremosTheories.start])
+    have hok := hc xs hxs
+    simp only [okScript, hcs, Option.any_some, Bool.and_eq_true, List.all_eq_true] at hok
+    exact problemOf_ok hcs (fun c h => okCommand_covered (hok.1 c h))
+      (fun x h hn => by simpa [noted_of hn] using hok.2 x h) hread agree_start rfl (by simp [EremosTheories.start])
       (EremosTheories.readProblem?_ok (Lexer.readText_iff.mp hxs) h)
   · contradiction
 

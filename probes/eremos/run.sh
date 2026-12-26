@@ -18,13 +18,11 @@ prepare_logos_build "$1"
 verification=$1
 shift 2
 src="$root/probes/eremos"
-modules=("${logos_reader[@]}" "$src"/Eremos{Lexer,Words,Terms,Theories}.lean)
-if [[ "$main" == TheoryTests ]]; then
-  # Proofs about Eremos's reader, which the answers do not need yet.
-  modules+=("$reader_syntax" "$src"/Eremos{Nodes,Sorts,Names,Syntax,Literals,Typing,Steps,Operators}.lean
-    "$src"/Eremos{WordOperators,Frames,OperatorFrames,TextFrames,Tasks,Patterns,Reader}.lean
-    "$src"/Eremos{Assertions,Commands}.lean)
-fi
+# `solve` uses the proof that Eremos reads the right terms, so every mode needs its modules.
+modules=("${logos_reader[@]}" "$reader_syntax"
+  "$src"/Eremos{Lexer,Words,Terms,Theories,Nodes,Sorts,Names,Syntax,Literals,Typing,Steps}.lean
+  "$src"/Eremos{Operators,WordOperators,Frames,OperatorFrames,TextFrames,Tasks,Patterns}.lean
+  "$src"/Eremos{Reader,Assertions,Commands,Answers}.lean)
 build_modules "${modules[@]}"
 if [[ "$main" == Coverage ]]; then
   run_coverage Eremos "$verification" "$src/Coverage.lean" "$@"
