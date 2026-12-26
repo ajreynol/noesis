@@ -625,17 +625,18 @@ def okCommand (ds : Defs) : Sexp → Bool
   | .expr [.atom "declare-sort", .atom a, _] => match symbolName a with
     | some x => !(used ds).contains x
     | none => false
-  | .expr (.atom c :: xs) => ["set-info", "set-option", "check-sat", "exit", "get-model", "get-proof", "get-unsat-core"].contains c &&
-    xs.all isAtom
+  | .expr (.atom c :: xs) => ["set-info", "set-option"].contains c && xs.all isAtom
   | _ => false
 
-/-- The text without its defined sorts, if it is covered. `ok` says which sorts are. -/
+/-- The text without its defined sorts, if it is covered. `ok` says which sorts are. What comes after the
+`check-sat` stays, as the problem ends there. -/
 def inlineFile (ok : Defs → Sexp → Bool) : Defs → List Sexp → Option (List Sexp)
   | _, [] => some []
   | ds, .expr [.atom "define-sort", .atom a, .expr [], s] :: xs =>
     match symbolName a with
     | some x => if ok ds (.expr [.atom "define-sort", .atom a, .expr [], s]) then inlineFile ok ((x, inlineSort ds s) :: ds) xs else none
     | none => none
+  | _, .expr [.atom "check-sat"] :: xs => some (.expr [.atom "check-sat"] :: xs)
   | ds, x :: xs =>
     if ds.isEmpty then (x :: ·) <$> inlineFile ok ds xs
     else if okCommand ds x && ok ds x then (inlineCommand ds x :: ·) <$> inlineFile ok ds xs else none
@@ -844,20 +845,18 @@ theorem command_inline (h : Alias ds A S) {x : Sexp} {c : Command} (hok : okComm
     simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_cons, List.not_mem_nil, or_false] at hw
     have hi : inlineCommand ds (.expr (.atom w :: xs)) = .expr (.atom w :: xs) := by
       unfold inlineCommand
-      split <;> rename_i heq <;> first | rfl | (rcases hw with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp at heq)
+      split <;> rename_i heq <;> first | rfl | (rcases hw with rfl | rfl <;> simp at heq)
     rw [hi]
     refine ⟨c, hc, follows_one h id (fun h1 h2 => ⟨h1, h2⟩) (fun _ => rfl) fun {real n cs es} h' => ?_⟩
-    have hk : (∃ k v, c = .setInfo k v) ∨ (∃ k v, c = .setOption k v) ∨ c = .checkSat ∨ c = .exit := by
+    have hk : (∃ k v, c = .setInfo k v) ∨ (∃ k v, c = .setOption k v) := by
       unfold command at hc
       split at hc <;> rename_i heq <;> try contradiction
-      all_goals try (rcases hw with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> (simp at heq; done))
-      all_goals first
-        | (split at hc <;> try contradiction
-           obtain rfl := Option.some.inj hc
-           simp)
-        | (obtain rfl := Option.some.inj hc
-           simp)
-    rcases hk with ⟨k, v, rfl⟩ | ⟨k, v, rfl⟩ | rfl | rfl <;>
+      all_goals try (rcases hw with rfl | rfl <;> (simp at heq; done))
+      all_goals
+        split at hc <;> try contradiction
+        obtain rfl := Option.some.inj hc
+        simp
+    rcases hk with ⟨k, v, rfl⟩ | ⟨k, v, rfl⟩ <;>
     · simp only [numerals, expandCommands, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h' ⊢
       obtain ⟨es', h6, rfl⟩ := h'
       exact ⟨_, _, rfl, h6, fun ds' fs hf => ⟨fs, hf, rfl⟩⟩
@@ -930,6 +929,12 @@ theorem problem_inline {ok : Defs → Sexp → Bool} : ∀ {xs : List Sexp} {ds 
         simp only [Option.bind_eq_some_iff, List.map_nil, List.nil_append] at he
         obtain ⟨t', h8, he⟩ := he
         exact ih hi h7 (hA.define hs' h8) he
+    · -- `check-sat`
+      rename_i heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+      obtain rfl := Option.some.inj hi
+      obtain rfl : [Command.checkSat] = cs := Option.some.inj hp
+      exact ⟨_, rfl, he⟩
     · rename_i heq
       obtain ⟨rfl, rfl⟩ := List.cons.inj heq
       split at hi
@@ -971,6 +976,10 @@ theorem problem_same {ok : Defs → Sexp → Bool} : ∀ {xs xs' : List Sexp} {c
         Option.pure_def]) (by simp) (by simp)] at hp
       obtain ⟨rest, -, rfl⟩ := Option.map_eq_some_iff.mp hp
       simp [readNumerals, Command.bindsSort] at hb
+    · obtain rfl := Option.some.inj hi
+      rename_i heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+      exact hp
     · rename_i heq
       obtain ⟨rfl, rfl⟩ := List.cons.inj heq
       rw [ite_eq_left (by rfl)] at hi

@@ -63,8 +63,7 @@ def okTermTexts : List Sexp → Bool
 end
 
 /-- The commands that have no sorts. -/
-def others : List String :=
-  ["declare-sort", "set-info", "set-option", "check-sat", "exit", "get-model", "get-proof", "get-unsat-core"]
+def others : List String := ["declare-sort", "set-info", "set-option"]
 
 /-- The commands of a script with defined sorts in which Telos finds them as Noesis does. -/
 def okText (_ : Defs) : Sexp → Bool
@@ -395,6 +394,19 @@ theorem atoms_term {c : String} {xs : List Sexp} (h : xs.all isAtom = true) (hc 
     rw [h2]
     rfl
 
+/-- Telos has the `check-sat` as it is. -/
+theorem check_expand {z : Telos.Sexp} (hz : expandSorts (macrosOf ds) (ofSexp (.expr [.atom "check-sat"])) = .ok z) (hd : Named ds) :
+    z = ofSexp (.expr [.atom "check-sat"]) := by
+  obtain ⟨h1, h2⟩ := atoms_term (ds := ds) (c := "check-sat") (xs := []) rfl (by decide)
+  cases ds with
+  | nil => cases hz; rfl
+  | cons d ds => exact (term_expand hd h2 hz).trans (by rw [h1])
+
+/-- No other command becomes one. -/
+theorem check_inline {x : Sexp} (h : inlineCommand ds x = .expr [.atom "check-sat"]) : x = .expr [.atom "check-sat"] := by
+  unfold inlineCommand at h
+  split at h <;> first | exact h | (simp at h)
+
 /-- **Telos has the commands without the defined sorts.** -/
 theorem command_expand (hd : Named ds) {x : Sexp} (h : SortDefinitions.okCommand ds x = true) (h' : okText ds x = true)
     {z : Telos.Sexp} (hz : expandSorts (macrosOf ds) (ofSexp x) = .ok z) (hne : ds ≠ []) : z = ofSexp (inlineCommand ds x) := by
@@ -442,7 +454,7 @@ theorem command_expand (hd : Named ds) {x : Sexp} (h : SortDefinitions.okCommand
         "declare-datatypes"] := by
       have h3 := h'.1
       simp only [others, List.mem_cons, List.not_mem_nil, or_false] at h3
-      rcases h3 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+      rcases h3 with rfl | rfl | rfl <;> decide
     have hi : inlineCommand ds (.expr (.atom c :: xs)) = .expr (.atom c :: xs) := by
       unfold inlineCommand
       split <;> first

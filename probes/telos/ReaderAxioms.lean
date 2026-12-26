@@ -54,6 +54,12 @@ run_cmd do
       (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :pattern ((f (f x)))))) (check-sat)", false),
       (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :pattern (f x)))) (check-sat)", false),
       (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :named n))) (check-sat)", false),
-      (f ++ "(assert (! (> (f 1) 0) :pattern ((f 1)))) (check-sat)", false)] do
+      (f ++ "(assert (! (> (f 1) 0) :pattern ((f 1)))) (check-sat)", false),
+      -- There may be anything after the first `check-sat`, and Noesis reads nothing of it.
+      ("(declare-const x Int) (assert (> x 0)) (check-sat) (get-value (x (+ x 1)))", true),
+      ("(declare-const x Int) (assert (> x 0)) (check-sat) (get-value ((! x :named y))) (check-sat) (get-info :all-statistics)", true),
+      ("(define-sort I () Int) (declare-const x I) (assert (> x 0)) (check-sat) (define-sort P (X) X) (declare-const y (P I))", true),
+      ("(declare-const x Int) (get-value (x)) (assert (> x 0)) (check-sat)", false),
+      ("(declare-const x Int) (assert (> x 0))", false)] do
     unless covers text = expected do throwError "covered: {!expected}, expected {expected}: {text}"
   Lean.logInfo "the texts that the theorem covers are as expected"

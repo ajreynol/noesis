@@ -252,17 +252,19 @@ def okCommand (seen taken : List String) : Sexp → Option (List String × List 
   | .expr [.atom "assert", y] => if okTerm taken y && clean y then some (seen, taken) else none
   | _ => none
 
-/-- A command after the `check-sat` that does nothing to the query before it. -/
-def okAfter : Sexp → Bool
-  | .expr [.atom c] => ["check-sat", "exit", "get-model", "get-proof", "get-unsat-core"].contains c
-  | _ => false
-
+/-- The commands before the `check-sat` are covered. There may be any after it. -/
 def okFile (seen taken : List String) : List Sexp → Bool
   | [] => false
-  | .expr [.atom "check-sat"] :: xs => xs.all okAfter
+  | .expr [.atom "check-sat"] :: _ => true
   | x :: xs => match okCommand seen taken x with
     | some (seen', taken') => okFile seen' taken' xs
     | none => false
+
+/-- The commands before the `check-sat`. -/
+def before : List Sexp → List Sexp
+  | [] => []
+  | .expr [.atom "check-sat"] :: _ => []
+  | x :: xs => x :: before xs
 
 /-- The commands that `okCommand` accepts. -/
 inductive Covered (seen taken : List String) : Sexp → List String → List String → Prop
@@ -401,19 +403,6 @@ inductive Right : List Telos.Frontend.ItemKind → List (Except String Node) →
   | assertion {ks rs ts r} {q : Read} : (∀ n, r = .ok n → Shows n q) → Right ks rs ts →
       Right (.assert :: ks) (r :: rs) (q.term :: ts)
 
-theorem after_nothing {xs : List Sexp} (h : xs.all okAfter = true) : xs.flatMap inputOf = [] ∧ xs.flatMap kindOf = [] := by
-  induction xs with
-  | nil => exact ⟨rfl, rfl⟩
-  | cons x xs ih =>
-    rw [List.all_cons, Bool.and_eq_true] at h
-    obtain ⟨h1, h2⟩ := ih h.2
-    have h3 := h.1
-    unfold okAfter at h3
-    split at h3 <;> try contradiction
-    rename_i c
-    simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_cons, List.not_mem_nil, or_false] at h3
-    rcases h3 with rfl | rfl | rfl | rfl | rfl <;> exact ⟨by rw [List.flatMap_cons, h1]; rfl, by rw [List.flatMap_cons, h2]; rfl⟩
-
 theorem conv_command {c : String} (xs : List Sexp) (h : c ∈ declaring) :
     inputOf (.expr (.atom c :: xs)) = [.cmd (.expr (.atom c :: xs.map conv))] := by
   have hc : (c ≠ "assert" ∧ c ≠ "define-const") ∧ unquote c = c ∧ ["and", "or", "+", "*"].contains c = false := by
@@ -499,8 +488,8 @@ theorem reads_inputs : ∀ {xs : List Sexp} {cs : List SmtLib.Syntax.Command} {s
     {scope : SortScope} {n k : Nat} {items : List (String × Item)} {p : LogosTheories.Problem},
     okFile seen taken xs = true → SmtLib.Syntax.problem xs = some cs →
     ReadsFrom TelosTheories.naming real scope n k items cs p → Top E real scope n items seen taken →
-    ∀ out : Out, Reach E (forIn (xs.flatMap inputOf) out step) fun _ out' =>
-      ∃ rs, out'.toList = out.toList ++ rs ∧ Right (xs.flatMap kindOf) rs p.assertions := by
+    ∀ out : Out, Reach E (forIn ((before xs).flatMap inputOf) out step) fun _ out' =>
+      ∃ rs, out'.toList = out.toList ++ rs ∧ Right ((before xs).flatMap kindOf) rs p.assertions := by
   intro xs
   induction xs with
   | nil => intro cs seen taken E real scope n k items p h; contradiction
@@ -512,7 +501,6 @@ theorem reads_inputs : ∀ {xs : List Sexp} {cs : List SmtLib.Syntax.Command} {s
     · -- `check-sat`
       rename_i heq
       obtain ⟨rfl, rfl⟩ := List.cons.inj heq
-      obtain ⟨h1, h2⟩ := after_nothing hok
       obtain rfl : cs = [.checkSat] := by simpa [SmtLib.Syntax.problem, SmtLib.Syntax.command] using hx.symm
       have hp' : p.assertions = [] := by
         obtain ⟨cs', hcs, hp⟩ := hp
@@ -522,7 +510,7 @@ theorem reads_inputs : ∀ {xs : List Sexp} {cs : List SmtLib.Syntax.Command} {s
           · rfl
         obtain rfl := Option.some.inj hp
         rfl
-      rw [List.flatMap_cons, List.flatMap_cons, h1, h2, hp']
+      rw [before, hp']
       exact reach_pure ⟨[], by simp, .nil⟩
     · rename_i hne heq
       obtain ⟨rfl, rfl⟩ := List.cons.inj heq
@@ -531,10 +519,10 @@ theorem reads_inputs : ∀ {xs : List Sexp} {cs : List SmtLib.Syntax.Command} {s
       obtain ⟨c, hxc, ⟨rfl, rfl⟩ | ⟨-, rest, hrest, rfl⟩⟩ := problem_cons hx
       · obtain rfl := command_check hxc
         exact (hne rfl).elim
-      rw [List.flatMap_cons, List.flatMap_cons]
+      rw [before.eq_3 _ _ hne, List.flatMap_cons, List.flatMap_cons]
       have next : ∀ {E' real' scope' n' k' items' p'}, ReadsFrom TelosTheories.naming real' scope' n' k' items' rest p' →
-          Top E' real' scope' n' items' seen' taken' → ∀ out : Out, Reach E' (forIn (xs.flatMap inputOf) out step) fun _ out' =>
-            ∃ rs, out'.toList = out.toList ++ rs ∧ Right (xs.flatMap kindOf) rs p'.assertions :=
+          Top E' real' scope' n' items' seen' taken' → ∀ out : Out, Reach E' (forIn ((before xs).flatMap inputOf) out step) fun _ out' =>
+            ∃ rs, out'.toList = out.toList ++ rs ∧ Right ((before xs).flatMap kindOf) rs p'.assertions :=
         fun hp ht => ih hok hrest hp ht
       cases okCommand_ok hc with
       | const h h1 h2 =>
@@ -665,5 +653,83 @@ theorem reads_inputs : ∀ {xs : List Sexp} {cs : List SmtLib.Syntax.Command} {s
         refine ⟨_, rfl, (next hp' ht _).mono ?_⟩
         rintro _ out' ⟨rs, h8, h9⟩
         exact ⟨z :: rs, by simp [h8], .assertion hz h9⟩
+
+/-! ## What comes after the `check-sat` -/
+
+theorem run_bind {x : M α} {f : α → M β} {s s' : Telos.Frontend.Elab.State} {b : β} (h : (x >>= f) s = .ok b s') :
+    ∃ a s1, x s = .ok a s1 ∧ f a s1 = .ok b s' := by
+  change EStateM.bind x f s = _ at h
+  unfold EStateM.bind at h
+  split at h
+  · exact ⟨_, _, ‹_›, h⟩
+  · contradiction
+
+theorem run_catch {x : M α} {f : String → M α} {s s' : Telos.Frontend.Elab.State} {a : α} (h : tryCatch x f s = .ok a s') :
+    x s = .ok a s' ∨ ∃ e s1, f e s1 = .ok a s' := by
+  change EStateM.tryCatch x f s = _ at h
+  unfold EStateM.tryCatch at h
+  dsimp only at h
+  cases hx : x s with
+  | ok a1 s1 => rw [hx] at h; exact .inl h
+  | error e s1 => rw [hx] at h; exact .inr ⟨_, _, h⟩
+
+/-- A round only adds to what was read. -/
+theorem step_adds {i : Input} {out : Out} {s s' : Telos.Frontend.Elab.State} {r : ForInStep Out} (h : step i out s = .ok r s') :
+    ∃ l, r = .yield (out ++ l) := by
+  unfold step at h
+  cases i <;> dsimp only at h <;> generalize Telos.Frontend.Elab.checkAtoms _ = c at h
+  · cases c
+    · obtain ⟨_, _, h1, -⟩ := run_bind h
+      cases h1
+    · obtain ⟨n, _, -, h⟩ := run_bind h
+      rcases n with _ | n
+      · cases h
+        exact ⟨#[], by simp⟩
+      · obtain ⟨_, _, -, h⟩ := run_bind h
+        cases h
+        exact ⟨#[.ok n], by simp⟩
+  · obtain ⟨p, _, h1, h⟩ := run_bind h
+    obtain ⟨_, _, -, h⟩ := run_bind h
+    cases h
+    rcases run_catch h1 with h1 | ⟨e, _, h1⟩
+    · cases c
+      · obtain ⟨_, _, h2, -⟩ := run_bind h1
+        cases h2
+      · obtain ⟨_, _, -, h1⟩ := run_bind h1
+        obtain ⟨n, _, -, h1⟩ := run_bind h1
+        cases h1
+        exact ⟨#[.ok n], by simp⟩
+    · cases h1
+      exact ⟨#[.error e], by simp⟩
+
+theorem loop_adds : ∀ {is : List Input} {out out' : Out} {s s' : Telos.Frontend.Elab.State}, forIn is out step s = .ok out' s' →
+    ∃ l, out'.toList = out.toList ++ l
+  | [], out, out', s, s', h => by
+    cases h
+    exact ⟨[], by simp⟩
+  | i :: is, out, out', s, s', h => by
+    rw [List.forIn_cons] at h
+    obtain ⟨r, s1, hr, h⟩ := run_bind h
+    obtain ⟨l, rfl⟩ := step_adds hr
+    obtain ⟨l', h'⟩ := loop_adds h
+    exact ⟨l.toList ++ l', by simp [h']⟩
+
+/-- Telos has read the first inputs when it comes to the others, and keeps what it read. -/
+theorem loop_split : ∀ {is js : List Input} {out out' : Out} {s s' : Telos.Frontend.Elab.State},
+    forIn (is ++ js) out step s = .ok out' s' → ∃ out1 s1 l, forIn is out step s = .ok out1 s1 ∧ out'.toList = out1.toList ++ l
+  | [], js, out, out', s, s', h => by
+    obtain ⟨l, hl⟩ := loop_adds h
+    exact ⟨out, s, l, rfl, hl⟩
+  | i :: is, js, out, out', s, s', h => by
+    rw [List.cons_append, List.forIn_cons] at h
+    obtain ⟨r, s1, hr, h⟩ := run_bind h
+    obtain ⟨l, rfl⟩ := step_adds hr
+    obtain ⟨out1, s2, l', h1, h2⟩ := loop_split h
+    refine ⟨out1, s2, l', ?_, h2⟩
+    rw [List.forIn_cons]
+    change EStateM.bind (step i out) _ s = _
+    unfold EStateM.bind
+    rw [hr]
+    exact h1
 
 end Noesis.TelosInputs

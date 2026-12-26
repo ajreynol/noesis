@@ -1058,8 +1058,9 @@ leaves out:
   `define-fun` uses. Telos then renames a variable, so that its term is another one.
 - **Logics** for which Telos and Noesis disagree on whether `1` is a real. None of the files above
   has one.
-- **Later queries.** After the first `check-sat` there may only be commands such as `get-model`,
-  without arguments.
+
+What comes after the first `check-sat` does not matter, as the problem ends there. It may be a
+`get-value`, more declarations or another query. Telos refuses an assertion there.
 
 The proof follows Telos through the text:
 
@@ -1090,12 +1091,12 @@ The proof follows Telos through the text:
   sides together, so each assertion is the same.
 - [`TelosScript.lean`](../probes/telos/TelosScript.lean): Telos rewrites a script before it reads
   the terms. In these texts this only writes out the defined sorts, and the assertions come out in
-  their order.
+  their order. What it reads after the `check-sat` adds no assertion and changes none.
 
-**Coverage.** `okScript` accepts 2,025 of the 2,208 files above that both read. The first command that
+**Coverage.** `okScript` accepts 2,064 of the 2,208 files above that both read. The first command that
 it does not accept is an assertion in 70 of the others. About half of these have a `:named`, or a
-pattern that does not occur in the body. In 39 it is a command such as `get-value` after the
-`check-sat`, in 35 a datatype, in 35 another declaration and in 4 a definition.
+pattern that does not occur in the body. In 35 it is a datatype, in 35 another declaration and in 4 a
+definition.
 
 #### Eremos
 
@@ -1278,8 +1279,8 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
      Kairos also accepts mixed arithmetic without giving it a meaning.
    - **Telos.** [This is proved](#teloss-parser) for most texts, also with definitions and with
-     datatypes that have no parameters. Nothing in Telos is in the way of the rest. Commands
-     such as `get-value` come next. `solve` can then use the theorem in place of the comparison.
+     datatypes that have no parameters. Nothing in Telos is in the way of the rest. Next,
+     `solve` can use the theorem in place of the comparison for the texts that it covers.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.
