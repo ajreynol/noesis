@@ -14,9 +14,10 @@ a file's characters to a checker's terms, with a theorem that it agrees with the
 definition.
 
 **The goal is such a theorem for the parser of each tool**: Eremos, Kairos with Logos, and
-Telos. Noesis's own readers have one. [Eremos's](#eremos) and [Telos's](#teloss-parser) now have
-one for texts without definitions and datatypes. For the rest, Noesis compares the terms for each
-file, which proves an accepted answer but not that the parser is right on other files.
+Telos. Noesis's own readers have one. [Eremos's](#eremos) now has one for texts without definitions
+and datatypes, and [Telos's](#teloss-parser) for texts without definitions. For the rest, Noesis
+compares the terms for each file, which proves an accepted answer but not that the parser is right
+on other files.
 [What comes next](#what-comes-next) lists what is in the way.
 
 ## Scope
@@ -235,9 +236,9 @@ rejects rationals and numerals with leading zeros such as `007`.
 
 **A problem has no reading where tools divide its text differently.** `(+ x 4z)` has the
 arguments `x`, `4` and `z` for cvc5, and Telos and Eremos refuse it. A carriage return in the
-line of a comment ends the comment in the SMT-LIB standard and in Eremos. cvc5, Ethos and Telos
-skip the rest of the line, and so miss an assertion that is there: cvc5 and Telos then answer
-`sat` where Eremos answers `unsat`. Noesis gives such texts no meaning, so no answer holds for
+line of a comment ends the comment in the SMT-LIB standard, in Eremos and in Telos. cvc5 and Ethos
+skip the rest of the line, and so miss an assertion that is there: cvc5 then answers `sat` where
+Eremos and Telos answer `unsat`. Noesis gives such texts no meaning, so no answer holds for
 them. Of the 4,496 files of up to 300 kB in cvc5's `regress0` and `regress1`, two are affected,
 both by tokens that touch.
 
@@ -476,7 +477,7 @@ The optional Kairos and Telos integrations use their respective verification bui
 | SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `SatisfiableText` and `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. The definition has no `match` or recursive definitions |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
 | CPC | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
-| Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text, and [the same for more theories](../probes/telos/TelosTheories.lean). [`readScript_terms`](../probes/telos/TelosScript.lean): its parser reads the right terms in a text without definitions and datatypes | validation of printed models |
+| Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text, and [the same for more theories](../probes/telos/TelosTheories.lean). [`readScript_terms`](../probes/telos/TelosScript.lean): its parser reads the right terms in a text without definitions, also with datatypes | validation of printed models |
 | Kairos | [`correct_reference`](../probes/kairos/Reference.lean) for the original Boolean/integer problem and [`refutedText_of_check`](../probes/kairos/Standalone.lean) for the standalone proof. [`check_correct`](../probes/kairos/KairosTheories.lean) for problems in more theories | broader coverage of standalone proofs |
 
 **The lexical grammar is ethos's, as far as testing can show.** The theorem
@@ -842,8 +843,8 @@ The [runner](../probes/telos/run.sh) builds the shared Logos module and
 the solver integration in a temporary directory. It needs no Kairos build.
 The [tests](../probes/telos/SolverTests.lean) audit the axioms of all three
 theorems and allow only `propext`, `Classical.choice` and `Quot.sound`.
-On 2026-12-23, all 46 cases passed against the Telos verification
-build at `26f8a9e` with Logos `0f941182`. The 37 solver tests cover 14 `unsat` answers,
+On 2026-12-26, all 46 cases passed against the Telos verification
+build at `7b30394` with Logos `0f941182`. The 37 solver tests cover 14 `unsat` answers,
 10 `sat` answers, one `unknown` under a resource limit, nine rejected
 problems and three deliberate mismatches between text and parsed script.
 
@@ -944,7 +945,7 @@ the comparison fails, Noesis gives no answer. On 2026-12-26
 `regress1` at `94cdee7037`. They have 3,247 problems of up to 300 kB with one query, no `push`,
 `pop` or `reset`, and an expected answer of `sat` or `unsat`. The safe mode of cvc5 1.5.0 accepts
 2,263 of them without the options that a test gives on its command line, and only those count.
-With Telos `70accb0`:
+With Telos `7b30394`:
 
 | result | files |
 | --- | ---: |
@@ -1020,18 +1021,18 @@ the check.
 The Kairos runs need the compiled Mathlib module `Mathlib.Analysis.Real.Cardinality`, which
 Kairos itself does not use. Mathlib's cache has it.
 
-The [Telos tests](../probes/telos/TheoryTests.lean) cover 41 `unsat` answers,
-eight `sat` answers, 23 refusals, ten deliberate mismatches and the size limit. The
+The [Telos tests](../probes/telos/TheoryTests.lean) cover 42 `unsat` answers,
+nine `sat` answers, 24 refusals, ten deliberate mismatches and the size limit. The
 [Kairos tests](../probes/kairos/TheoryTests.lean) cover 19 cvc5 proofs, one proof with a numeral in a logic of reals, ten
 deliberate mismatches and three refusals. Both fail if a theorem depends on an
 axiom other than `propext`, `Classical.choice` and `Quot.sound`.
 
 #### Telos's parser
 
-**Telos's parser is proved correct for texts without definitions and datatypes.** If Noesis and
-Telos both read such a text, then the terms that Telos solves are those that Noesis reads, and
-those [have the text's meaning](../probes/logos/Reader.lean). Lean checks this theorem in
-[`TelosScript.lean`](../probes/telos/TelosScript.lean).
+**Telos's parser is proved correct for texts without definitions.** They may declare datatypes that
+have no parameters. If Noesis and Telos both read such a text, then the terms that Telos solves are
+those that Noesis reads, and those [have the text's meaning](../probes/logos/Reader.lean). Lean
+checks this theorem in [`TelosScript.lean`](../probes/telos/TelosScript.lean).
 
 ```lean
 theorem readScript_terms {text p sc ns} (hp : LogosTheories.readProblem naming text = some p)
@@ -1044,8 +1045,10 @@ theorem readScript_terms {text p sc ns} (hp : LogosTheories.readProblem naming t
 yet, and still compares. [`okFile`](../probes/telos/TelosInputs.lean) is a program that says
 whether the theorem covers a text. It leaves out:
 
-- **Definitions, datatypes and tuples**, and sorts with arguments that the text declares.
-- **Annotations**, `(as c T)`, and the operators `divisible`, `is` and `update`.
+- **Definitions, tuples, datatypes with parameters**, and other sorts with arguments that the text
+  declares.
+- **Annotations**, `(as c T)`, the operators `divisible` and `update`, and `is-C` for a test. The
+  standard's `(_ is C)` is covered.
 - **Names used twice**: by two declarations, by a quantifier inside another one, or by a
   declaration and a theory.
 - **Logics** for which Telos and Noesis disagree on whether `1` is a real. None of the files above
@@ -1055,7 +1058,8 @@ whether the theorem covers a text. It leaves out:
 
 The proof follows Telos through the text:
 
-- [`TelosLexer.lean`](../probes/telos/TelosLexer.lean): Telos divides the text into the
+- [`TelosSexp.lean`](../probes/telos/TelosSexp.lean) and
+  [`TelosLexer.lean`](../probes/telos/TelosLexer.lean): Telos divides the text into the
   S-expressions of Noesis's grammar.
 - [`TelosState.lean`](../probes/telos/TelosState.lean): Telos keeps each term once, in tables. What
   is in them stays right.
@@ -1067,14 +1071,20 @@ The proof follows Telos through the text:
   [`TelosLiterals.lean`](../probes/telos/TelosLiterals.lean): names, sorts and literals are the same.
 - [`TelosTerms.lean`](../probes/telos/TelosTerms.lean): so by induction each term is, with `let`
   and quantifiers.
+- [`TelosBlocks.lean`](../probes/telos/TelosBlocks.lean),
+  [`TelosSorts.lean`](../probes/telos/TelosSorts.lean) and
+  [`TelosBlockCommands.lean`](../probes/telos/TelosBlockCommands.lean): datatypes that are declared
+  together get the same sorts, also where they use each other, and so do their constructors,
+  selectors and tests.
 - [`TelosInputs.lean`](../probes/telos/TelosInputs.lean): declarations keep the names of both
   sides together, so each assertion is the same.
 - [`TelosScript.lean`](../probes/telos/TelosScript.lean): Telos rewrites a script before it reads
   the terms. This changes nothing in these texts, and the assertions come out in their order.
 
-**Coverage.** `okFile` accepts 1,773 of the 2,208 files above that both read. The first command that
-it does not accept is a definition in 106 of the others, a datatype in 167 and an assertion in 97.
-Of the remaining 65, 34 have a command such as `get-value` after the `check-sat`.
+**Coverage.** `okFile` accepts 1,868 of the 2,208 files above that both read. The first command that
+it does not accept is a definition in 123 of the others, an assertion in 113 and a datatype in 33,
+of which 29 have parameters. Of the remaining 71, 37 have a command such as `get-value` after the
+`check-sat`.
 
 #### Eremos
 
@@ -1256,8 +1266,9 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
    - **Kairos and Logos.** Kairos translates a problem to Eunoia, and Logos's parser, of about
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
      Kairos also accepts mixed arithmetic without giving it a meaning.
-   - **Telos.** [This is proved](#teloss-parser) for texts without definitions and datatypes.
-     Nothing in Telos is in the way of the rest. Datatypes come next here too.
+   - **Telos.** [This is proved](#teloss-parser) for texts without definitions, also with
+     datatypes that have no parameters. Nothing in Telos is in the way of the rest. Definitions
+     come next.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

@@ -1,4 +1,4 @@
-import TelosCommands
+import TelosBlockCommands
 
 /-!
 # Telos reads the right assertions
@@ -21,6 +21,7 @@ open Telos.Frontend (unquote sexpText)
 open Telos.Frontend.Elab (Input M Entry canon varName readTerm)
 open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosNames TelosAtoms
 open TelosApplications TelosConstants TelosQuantifiers TelosScopes TelosVariables TelosTerms TelosDeclarations TelosCommands
+open DatatypeSyntax TelosBinds TelosFields TelosSorts TelosBlockCommands
 
 attribute [local instance] TelosTheories.style
 
@@ -182,35 +183,42 @@ theorem step_term {t : Telos.Sexp} {P : Node → Prop} (h : Yields E (readTerm E
 
 /-! ## The scripts that the theorem covers -/
 
-/-- Neither `(as c S)` nor `(! t …)` occurs, and what is not a name does not become one. Telos
-rewrites the first two before it reads a term. -/
+/-- None of `(as c S)`, `(! t …)` and `(is-C t)` occurs, and what is not a name does not become one.
+Telos rewrites the first three before it reads a term. -/
 def clean : Sexp → Bool
   | .atom _ => true
   | .expr xs => cleanHead xs && cleanAll xs
 where
   cleanHead : List Sexp → Bool
     | [] => true
-    | .atom h :: _ => unquote h != "as" && unquote h != "!"
+    | .atom h :: _ => unquote h != "as" && unquote h != "!" && !h.startsWith "is-"
     | .expr ys :: _ => match conv (.expr ys) with | .atom _ => false | _ => true
   cleanAll : List Sexp → Bool
     | [] => true
     | x :: xs => clean x && cleanAll xs
 
-/-- The name that is declared, if the theorem covers it: it is new, and Telos reads it so. -/
-def okNew (seen : List String) (a : String) : Option String :=
-  match symbolName a with
-  | some x => if okBind a && unquote a == unquote ("|" ++ x ++ "|") && !seen.contains x then some x else none
-  | none => none
-
 /-- A command before the `check-sat` that the theorem covers, and the names declared after it. -/
 def okCommand (seen : List String) : Sexp → Option (List String)
   | .expr [.atom "declare-const", .atom a, y] =>
-    if okSort y && clean y && !same (conv y) (.atom "Type") then (okNew seen a).map (· :: seen) else none
+    if okSort y && clean y then (okNew seen a).map (· :: seen) else none
   | .expr [.atom "declare-fun", .atom a, .expr ys, y] =>
     if okSorts ys && okSort y && clean (.expr ys) && clean y && same (conv (.expr ys)) (.expr (ys.map conv)) then
       (okNew seen a).map (· :: seen) else none
   | .expr [.atom "declare-sort", .atom a, .atom "0"] =>
     (okNew seen a).bind fun x => if theorySorts.contains x then none else some (x :: seen)
+  | .expr [.atom "declare-datatype", .atom a, .expr cs] =>
+    match rawConstructors cs with
+    | some cs' =>
+      if same (conv (.expr cs)) (bodySexp (toTelos (a, cs'))) && clean (.expr cs) then okBlock seen [(a, cs')] else none
+    | none => none
+  | .expr [.atom "declare-datatypes", .expr ds, .expr bodies] =>
+    match rawBodies ds bodies with
+    | some B =>
+      if same (conv (.expr ds)) (.expr ((telosNames B).map fun x => .expr [.atom x, .atom "0"])) &&
+          same (conv (.expr bodies)) (.expr ((B.map toTelos).map bodySexp)) && clean (.expr ds) && clean (.expr bodies) then
+        okBlock seen B
+      else none
+    | none => none
   | .expr [.atom "set-logic", .atom l] =>
     if SmtLib.Syntax.realLogic l == telosReal (unquote l) then some seen else none
   | .expr (.atom "set-option" :: _) | .expr (.atom "set-info" :: _) => some seen
@@ -231,14 +239,23 @@ def okFile (seen : List String) : List Sexp → Bool
 
 /-- The commands that `okCommand` accepts. -/
 inductive Covered (seen : List String) : Sexp → List String → Prop
-  | const {a x : String} {y : Sexp} (h : okNew seen a = some x) (h1 : okSort y = true) (h2 : clean y = true)
-      (h3 : conv y ≠ .atom "Type") : Covered seen (.expr [.atom "declare-const", .atom a, y]) (x :: seen)
+  | const {a x : String} {y : Sexp} (h : okNew seen a = some x) (h1 : okSort y = true) (h2 : clean y = true) :
+      Covered seen (.expr [.atom "declare-const", .atom a, y]) (x :: seen)
   | func {a x : String} {ys : List Sexp} {y : Sexp} (h : okNew seen a = some x) (h1 : okSorts ys = true)
       (h2 : okSort y = true) (h3 : clean (.expr ys) = true) (h4 : clean y = true)
       (h5 : conv (.expr ys) = .expr (ys.map conv)) :
       Covered seen (.expr [.atom "declare-fun", .atom a, .expr ys, y]) (x :: seen)
   | sort {a x : String} (h : okNew seen a = some x) (h1 : x ∉ theorySorts) :
       Covered seen (.expr [.atom "declare-sort", .atom a, .atom "0"]) (x :: seen)
+  | datatype {a : String} {cs : List Sexp} {cs' : List RawConstructor} (h : BlockOk seen [(a, cs')])
+      (h1 : rawConstructors cs = some cs') (h2 : conv (.expr cs) = bodySexp (toTelos (a, cs')))
+      (h3 : clean (.expr cs) = true) :
+      Covered seen (.expr [.atom "declare-datatype", .atom a, .expr cs]) (blockNames [(a, cs')] ++ seen)
+  | datatypes {ds bodies : List Sexp} {B : List RawDatatype} (h : BlockOk seen B) (h1 : rawBodies ds bodies = some B)
+      (h2 : conv (.expr ds) = .expr ((telosNames B).map fun x => .expr [.atom x, .atom "0"]))
+      (h3 : conv (.expr bodies) = .expr ((B.map toTelos).map bodySexp)) (h4 : clean (.expr ds) = true)
+      (h5 : clean (.expr bodies) = true) :
+      Covered seen (.expr [.atom "declare-datatypes", .expr ds, .expr bodies]) (blockNames B ++ seen)
   | logic {l : String} (h : SmtLib.Syntax.realLogic l = telosReal (unquote l)) :
       Covered seen (.expr [.atom "set-logic", .atom l]) seen
   | option {c : String} {xs : List Sexp} (h : c = "set-option" ∨ c = "set-info") :
@@ -251,12 +268,9 @@ theorem okCommand_ok {x : Sexp} {seen' : List String} (h : okCommand seen x = so
   split at h
   · split at h <;> try contradiction
     rename_i hok
-    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hok
+    simp only [Bool.and_eq_true] at hok
     obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.mp h
-    refine .const hx hok.1.1 hok.1.2 fun he => ?_
-    have := hok.2
-    rw [he] at this
-    exact absurd this (by decide)
+    exact .const hx hok.1 hok.2
   · split at h <;> try contradiction
     rename_i hok
     simp only [Bool.and_eq_true] at hok
@@ -267,6 +281,20 @@ theorem okCommand_ok {x : Sexp} {seen' : List String} (h : okCommand seen x = so
     rename_i hok
     obtain rfl := Option.some.inj h
     exact .sort hx (by simpa using hok)
+  · split at h <;> try contradiction
+    rename_i cs' h1
+    split at h <;> try contradiction
+    rename_i hok
+    rw [Bool.and_eq_true] at hok
+    obtain ⟨hB, rfl⟩ := okBlock_ok h
+    exact .datatype hB h1 (same_eq hok.1) hok.2
+  · split at h <;> try contradiction
+    rename_i B h1
+    split at h <;> try contradiction
+    rename_i hok
+    simp only [Bool.and_eq_true] at hok
+    obtain ⟨hB, rfl⟩ := okBlock_ok h
+    exact .datatypes hB h1 (same_eq hok.1.1.1) (same_eq hok.1.1.2) hok.1.2 hok.2
   · split at h <;> try contradiction
     rename_i hok
     obtain rfl := Option.some.inj h
@@ -282,23 +310,17 @@ theorem okCommand_ok {x : Sexp} {seen' : List String} (h : okCommand seen x = so
     exact .assertion hok.1 hok.2
   · contradiction
 
-theorem okNew_ok {a x : String} (h : okNew seen a = some x) : okBind a = true ∧ symbolName a = some x ∧
-    unquote a = unquote ("|" ++ x ++ "|") ∧ x ∉ seen := by
-  unfold okNew at h
-  split at h <;> try contradiction
-  split at h <;> try contradiction
-  rename_i hx hok
-  obtain rfl := Option.some.inj h
-  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hok
-  exact ⟨hok.1.1, hx, hok.1.2, by simpa using hok.2⟩
-
 /-! ## The inputs of a script, and what is read -/
+
+/-- The commands that Telos's reader is given. -/
+def declaring : List String :=
+  ["declare-const", "declare-fun", "declare-sort", "declare-datatype", "declare-datatypes", "set-logic"]
 
 /-- What Telos's reader is given for a command. -/
 def inputOf : Sexp → List Input
   | .expr [.atom "assert", y] => [.term (conv y)]
   | .expr (.atom c :: xs) =>
-    if ["declare-const", "declare-fun", "declare-sort", "set-logic"].contains c then [.cmd (conv (.expr (.atom c :: xs)))]
+    if declaring.contains c then [.cmd (conv (.expr (.atom c :: xs)))]
     else []
   | _ => []
 
@@ -328,11 +350,12 @@ theorem after_nothing {xs : List Sexp} (h : xs.all okAfter = true) : xs.flatMap 
     simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_cons, List.not_mem_nil, or_false] at h3
     rcases h3 with rfl | rfl | rfl | rfl | rfl <;> exact ⟨by rw [List.flatMap_cons, h1]; rfl, by rw [List.flatMap_cons, h2]; rfl⟩
 
-theorem conv_command {c : String} (xs : List Sexp) (h : c ∈ ["declare-const", "declare-fun", "declare-sort", "set-logic"]) :
+theorem conv_command {c : String} (xs : List Sexp) (h : c ∈ declaring) :
     inputOf (.expr (.atom c :: xs)) = [.cmd (.expr (.atom c :: xs.map conv))] := by
   have hc : c ≠ "assert" ∧ unquote c = c ∧ ["and", "or", "+", "*"].contains c = false := by
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-    rcases h with rfl | rfl | rfl | rfl <;> exact ⟨by decide, unquote_plain (by decide), by decide +kernel⟩
+    simp only [declaring, List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;>
+      exact ⟨by decide, unquote_plain (by decide), by decide +kernel⟩
   unfold inputOf
   split
   · rename_i heq
@@ -346,7 +369,7 @@ theorem conv_command {c : String} (xs : List Sexp) (h : c ∈ ["declare-const", 
 
 theorem option_nothing {c : String} (xs : List Sexp) (h : c = "set-option" ∨ c = "set-info") :
     inputOf (.expr (.atom c :: xs)) = [] ∧ kindOf (.expr (.atom c :: xs)) = [] := by
-  have hc : c ≠ "assert" ∧ c ∉ ["declare-const", "declare-fun", "declare-sort", "set-logic"] := by
+  have hc : c ≠ "assert" ∧ c ∉ declaring := by
     rcases h with rfl | rfl <;> exact ⟨by decide, by decide⟩
   constructor
   · unfold inputOf
@@ -429,7 +452,7 @@ theorem reads_inputs : ∀ {xs : List Sexp} {cs : List SmtLib.Syntax.Command} {s
             ∃ rs, out'.toList = out.toList ++ rs ∧ Right (xs.flatMap kindOf) rs p'.assertions :=
         fun hp ht => ih hok hrest hp ht
       cases okCommand_ok hc with
-      | const h h1 h2 h3 =>
+      | const h h1 h2 =>
         rename_i a x y
         obtain ⟨h4, h5, h6, h7⟩ := okNew_ok h
         simp only [SmtLib.Syntax.command, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -438,8 +461,8 @@ theorem reads_inputs : ∀ {xs : List Sexp} {cs : List SmtLib.Syntax.Command} {s
         obtain ⟨rfl, -⟩ := symbol_ok ha
         obtain ⟨s', T, name, c, item, p', he, hT, hname, hd, hp', heq⟩ := reads_const hp
         obtain rfl := Option.some.inj (h5.symm.trans hname)
-        rw [conv_command _ (by simp), ← heq]
-        refine reach_loop (step_cmd (moves_const ht h4 h5 h6 h7 h1 h3 hy he hT hd) out) ?_
+        rw [conv_command _ (by simp [declaring]), ← heq]
+        refine reach_loop (step_cmd (moves_const ht h4 h5 h6 h7 h1 hy he hT hd) out) ?_
         rintro E' r ⟨ht', o, ⟨m, rfl⟩, rfl⟩
         refine ⟨_, rfl, (next hp' ht' _).mono ?_⟩
         rintro _ out' ⟨rs, h8, h9⟩
@@ -453,7 +476,7 @@ theorem reads_inputs : ∀ {xs : List Sexp} {cs : List SmtLib.Syntax.Command} {s
         obtain ⟨rfl, -⟩ := symbol_ok ha
         obtain ⟨ss', s', Ts, T, name, c, item, p', hes, he, hTs, hT, hname, hd, hp', heq⟩ := reads_fun hp
         obtain rfl := Option.some.inj (h7.symm.trans hname)
-        rw [conv_command _ (by simp), ← heq, List.map_cons, List.map_cons, List.map_cons, List.map_nil, h5]
+        rw [conv_command _ (by simp [declaring]), ← heq, List.map_cons, List.map_cons, List.map_cons, List.map_nil, h5]
         refine reach_loop (step_cmd (moves_fun ht h6 h7 h8 h9 h1 h2 hys hes hTs hy he hT hd) out) ?_
         rintro E' r ⟨ht', o, ⟨m, rfl⟩, rfl⟩
         refine ⟨_, rfl, (next hp' ht' _).mono ?_⟩
@@ -471,10 +494,24 @@ theorem reads_inputs : ∀ {xs : List Sexp} {cs : List SmtLib.Syntax.Command} {s
           exact Option.some.inj (hm.symm.trans this)
         obtain ⟨name, hname, hp'⟩ := reads_sort hp rfl
         obtain rfl := Option.some.inj (h5.symm.trans hname)
-        rw [conv_command _ (by simp)]
+        rw [conv_command _ (by simp [declaring])]
         have hz : conv (.atom "0") = .atom "0" := by rw [conv, unquote_plain (by decide)]
         rw [List.map_cons, List.map_cons, List.map_nil, hz]
         refine reach_loop (step_cmd (moves_sort ht h4 h5 h7 h1) out) ?_
+        rintro E' r ⟨ht', o, rfl, rfl⟩
+        exact ⟨_, rfl, next hp' ht' _⟩
+      | datatype hB h1 h2 h3 =>
+        rename_i a cs' rs
+        obtain ⟨sorts, new, hr, hp'⟩ := block_read hB (by rw [rawBlock, h1]; rfl) hxc hp
+        rw [conv_command _ (by simp [declaring]), List.map_cons, List.map_cons, List.map_nil, conv, h2]
+        refine reach_loop (step_cmd (moves_datatype ht hB hr) out) ?_
+        rintro E' r ⟨ht', o, rfl, rfl⟩
+        exact ⟨_, rfl, next hp' ht' _⟩
+      | datatypes hB h1 h2 h3 h4 h5 =>
+        rename_i ds bodies B
+        obtain ⟨sorts, new, hr, hp'⟩ := block_read hB (by rw [rawBlock]; exact h1) hxc hp
+        rw [conv_command _ (by simp [declaring]), List.map_cons, List.map_cons, List.map_nil, h2, h3]
+        refine reach_loop (step_cmd (moves_datatypes ht hB hr) out) ?_
         rintro E' r ⟨ht', o, rfl, rfl⟩
         exact ⟨_, rfl, next hp' ht' _⟩
       | logic h =>
@@ -482,7 +519,7 @@ theorem reads_inputs : ∀ {xs : List Sexp} {cs : List SmtLib.Syntax.Command} {s
         obtain ⟨l', hl, rfl⟩ := Option.map_eq_some_iff.mp (show SmtLib.Syntax.Command.setLogic <$> SmtLib.Syntax.symbol l = some c from hxc)
         obtain ⟨rfl, -⟩ := symbol_ok hl
         have hp' := reads_skip rfl rfl (fun _ => rfl) (fun _ => rfl) hp
-        rw [conv_command _ (by simp), List.map_cons, List.map_nil, conv]
+        rw [conv_command _ (by simp [declaring]), List.map_cons, List.map_nil, conv]
         refine reach_loop (step_cmd (moves_logic ht (unquote l')) out) ?_
         rintro E' r ⟨ht', o, rfl, rfl⟩
         exact ⟨_, rfl, next hp' (h ▸ ht') _⟩

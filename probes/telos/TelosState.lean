@@ -95,7 +95,7 @@ structure Good (E : Env) (s : State) : Prop where
   input : s.cvc5Output = false
   sorts : s.sorts.size = E.sorts
   interned : ∀ (n m : Node), s.interned[(⟨n⟩ : Key)]? = some m → m = n
-  bvars : ∀ (k : String × String) (n : Node), s.bvars[k]? = some n → E.bvars k n
+  bvars : ∀ (k : String × String × Nat) (n : Node), s.bvars[k]? = some n → E.bvars (k.1, k.2.1) n
 
 /-- What a computation gives, if the tables are right. They stay so. -/
 def Yields (E : Env) (x : M α) (P : α → Prop) : Prop :=

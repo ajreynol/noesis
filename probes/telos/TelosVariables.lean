@@ -49,7 +49,7 @@ theorem yields_name (a : String) : Yields E (Telos.Frontend.Elab.symbol a) (· =
   exact yields_ite (fun _ => yields_fail) fun _ => yields_pure rfl
 
 /-- Telos reads a sort for a variable that it keeps. -/
-theorem yields_varSort (hs : SortsAgree E scope) (hl : Terms l) {y : Sexp} {s s' : SortExpr} {T' : SmtType}
+theorem yields_varSort (hs : SortsAgree (sortOf E) scope) (hl : Terms l) {y : Sexp} {s s' : SortExpr} {T' : SmtType}
     {name : String} (hc : clear y = true) (hok : okSort y = true) (h1 : SmtLib.Syntax.sort y = some s)
     (h2 : Expands scope s s') (h3 : LogosTheories.readSort s' = some T') :
     Yields E (Telos.Frontend.Elab.readSort E.commands l (conv y)) (fun T =>
@@ -79,7 +79,7 @@ structure Loop (E : Env) (scope : SortScope) (body : LogosTheories.Scope → Opt
 theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
     {body : LogosTheories.Scope → Option Read} {bound' : List String} {r : Read}
     {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t ≤ sizeOf b → M Node}
-    (hs : SortsAgree E scope) (hl : Terms l) (h : Loop E scope body bound' r vs (l, #[]))
+    (hs : SortsAgree (sortOf E) scope) (hl : Terms l) (h : Loop E scope body bound' r vs (l, #[]))
     (hb : ∀ t ts, b ≠ .expr (.atom "!" :: t :: ts))
     (hbody : ∀ sc' l' r1, Inside E scope sc' l' bound' → body sc' = some r1 → ∀ hz, Yields E (read l' b hz)
       (fun n => ∃ rb : Read, Shows n rb ∧ rb.sort = .Bool ∧ r1 = rb.notIf univ)) :
@@ -135,7 +135,7 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
       refine (yields_name _).bind fun z hz => ?_
       subst hz
       rw [ha.var, ha.canon]
-      refine Yields.bind (P := fun s0 => ∀ k n, s0.bvars[k]? = some n → E.bvars k n)
+      refine Yields.bind (P := fun s0 => ∀ (k : String × String × Nat) (n : Node), s0.bvars[k]? = some n → E.bvars (k.1, k.2.1) n)
         (yields_get fun s0 h0 => h0.bvars) fun s0 h0 => ?_
       -- The rest of the step, for the variable found or made.
       have hrep : ∀ T, l'.binders.contains ⟨.boundVar x T⟩ = false := by
@@ -172,7 +172,7 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
       · refine hread.bind fun T hT => ?_
         refine (yields_intern _).bind fun bv hbv => ?_
         subst hbv
-        refine (yields_modifyGet (P := fun m => ∀ (k : String × String) (n : Node), m[k]? = some n → E.bvars k n)
+        refine (yields_modifyGet (P := fun m => ∀ (k : String × String × Nat) (n : Node), m[k]? = some n → E.bvars (k.1, k.2.1) n)
           fun s1 h21 => ⟨⟨h21.globals, h21.commands, h21.real, h21.input, h21.sorts, h21.interned, by simp⟩, h21.bvars⟩).bind
             fun m hm => ?_
         refine Yields.bind (P := fun _ => True) (yields_modify (fun s1 h21 => ⟨h21.globals, h21.commands, h21.real,

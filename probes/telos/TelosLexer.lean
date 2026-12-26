@@ -1,10 +1,10 @@
 import Noesis.Proof.Lexer
-import TelosProofs.Core.Sexp
+import TelosSexp
 
 /-!
 # Telos reads the right S-expressions
 
-Telos proves what its reader of S-expressions computes (`Telos.Lex.readSexps_eq`), with a function
+Telos proves what its reader of S-expressions computes (`readSexps_eq`), with a function
 on the characters of the text. Here we compare that function with the grammar of `Noesis.Lexer`:
 a text that has a reading there is one that Telos reads, with the same S-expressions
 (`readSexps_ok`).
@@ -15,7 +15,7 @@ namespace Noesis.TelosLexer
 set_option autoImplicit false
 
 open Lexer hiding readChars
-open Telos.Lex
+open TelosSexp
 open Telos (endsSymbol)
 
 mutual
@@ -45,21 +45,6 @@ theorem ends_eq (c : Char) : endsSymbol c = isDelimiter c := by
   simp only [endsSymbol, isDelimiter, whitespace_eq]
   cases isWhitespace c <;> cases c == '(' <;> cases c == ')' <;> cases c == ';' <;>
     cases c == '|' <;> cases c == '"' <;> rfl
-
-theorem afterLine_line {s : List Char} (hs : ∀ c ∈ s, c ≠ '\n') (cs : List Char) :
-    afterLine (s ++ '\n' :: cs) = cs := by
-  induction s with
-  | nil => simp [afterLine]
-  | cons c s ih =>
-    have := hs c (by simp)
-    simp [afterLine, this, ih fun d hd => hs d (by simp [hd])]
-
-theorem afterLine_last {s : List Char} (hs : ∀ c ∈ s, c ≠ '\n') : afterLine s = [] := by
-  induction s with
-  | nil => rfl
-  | cons c s ih =>
-    have := hs c (by simp)
-    simp [afterLine, this, ih fun d hd => hs d (by simp [hd])]
 
 theorem quoted_bar {s rest : List Char} (hs : ∀ c ∈ s, isQuotedChar c = true) :
     quoted '|' (s ++ '|' :: rest) = some (s ++ ['|'], rest) := by
@@ -167,13 +152,45 @@ variable {parents : List (List Telos.Sexp)} {items : List Telos.Sexp}
 
 theorem read_space {c : Char} {cs : List Char} (h : isWhitespace c = true) :
     readChars parents items (c :: cs) = readChars parents items cs := by
-  rw [Telos.Lex.readChars.eq_def]
+  rw [TelosSexp.readChars.eq_def]
   simp [whitespace_eq, h]
 
 theorem read_comment {cs : List Char} :
     readChars parents items (';' :: cs) = readChars parents items (afterLine cs) := by
-  rw [Telos.Lex.readChars.eq_def]
+  rw [TelosSexp.readChars.eq_def]
   simp [show (';').isWhitespace = false by decide]
+
+/-- Telos ends a comment at a carriage return too. Before the line feed, it is a space of the next line. -/
+theorem read_line {s : List Char} (hs : ∀ c ∈ s, c ≠ '\n') (hr : s.dropLast.all (· != '\r') = true) (cs : List Char) :
+    readChars parents items (afterLine (s ++ '\n' :: cs)) = readChars parents items cs := by
+  induction s with
+  | nil => simp [afterLine]
+  | cons c s ih =>
+    have hc := hs c (by simp)
+    cases s with
+    | nil =>
+      by_cases h : c = '\r'
+      · simp [afterLine, h, read_space (c := '\n') (cs := cs) (by decide)]
+      · simp [afterLine, hc, h]
+    | cons d s =>
+      rw [List.dropLast_cons_cons, List.all_cons, Bool.and_eq_true, bne_iff_ne] at hr
+      rw [List.cons_append, afterLine]
+      simp only [hc, hr.1, beq_iff_eq, Bool.or_eq_true, or_self, ite_false]
+      exact ih (fun d hd => hs d (by simp [hd])) hr.2
+
+theorem afterLine_last {s : List Char} (hs : ∀ c ∈ s, c ≠ '\n') (hr : s.dropLast.all (· != '\r') = true) :
+    afterLine s = [] := by
+  induction s with
+  | nil => rfl
+  | cons c s ih =>
+    have hc := hs c (by simp)
+    cases s with
+    | nil => simp [afterLine]
+    | cons d s =>
+      rw [List.dropLast_cons_cons, List.all_cons, Bool.and_eq_true, bne_iff_ne] at hr
+      rw [afterLine]
+      simp only [hc, hr.1, beq_iff_eq, Bool.or_eq_true, or_self, ite_false]
+      exact ih (fun d hd => hs d (by simp [hd])) hr.2
 
 /-- What Telos does at a token. -/
 theorem read_token {cs tok rest : List Char} (h : Token .problem cs tok rest)
@@ -189,7 +206,7 @@ theorem read_token {cs tok rest : List Char} (h : Token .problem cs tok rest)
   have closed {q : Char} {s r : List Char} (hq : quoted q s = some (r, rest))
       (hc : q = '"' ∨ q = '|') : readChars parents items (q :: s) =
         readChars parents (.atom (String.ofList (q :: r)) :: items) rest := by
-    rw [Telos.Lex.readChars.eq_def]
+    rw [TelosSexp.readChars.eq_def]
     have : q.isWhitespace = false ∧ q ≠ ';' ∧ q ≠ '(' ∧ q ≠ ')' ∧ (q == '"' || q == '|') = true := by
       rcases hc with rfl | rfl <;> decide
     simp only [this, Bool.false_eq_true, ite_false, ite_true]
@@ -203,10 +220,10 @@ theorem read_token {cs tok rest : List Char} (h : Token .problem cs tok rest)
   | true =>
     cases h with
     | lparen =>
-      rw [Telos.Lex.readChars.eq_def]
+      rw [TelosSexp.readChars.eq_def]
       simp [show ('(').isWhitespace = false by decide]
     | rparen =>
-      rw [Telos.Lex.readChars.eq_def]
+      rw [TelosSexp.readChars.eq_def]
       simp [show (')').isWhitespace = false by decide]
       cases parents <;> rfl
     | quoted hq => simpa using closed (quoted_bar hq) (.inr rfl)
@@ -229,7 +246,7 @@ theorem read_token {cs tok rest : List Char} (h : Token .problem cs tok rest)
     have hd := hin c (by simp)
     simp only [isDelimiter, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at hd
     have hspan := span_of_ends (s := t) (fun x hx => by simp [hin x (by simp [hx])]) hrest
-    rw [List.cons_append, Telos.Lex.readChars.eq_def]
+    rw [List.cons_append, TelosSexp.readChars.eq_def]
     simp only [whitespace_eq, ends_eq, hd, hspan.1, hspan.2]
     simp [hd]
 
@@ -249,17 +266,17 @@ def Goes (parents : List (List Telos.Sexp)) (items : List Telos.Sexp) (cs : List
 theorem read_lexes {cs : List Char} {toks : List (List Char)} (h : Lexes .problem cs toks) :
     Goes parents items cs toks := by
   induction h with
-  | nil => rw [Goes, Telos.Lex.readChars.eq_def]
+  | nil => rw [Goes, TelosSexp.readChars.eq_def]
   | space hc _ ih =>
     unfold Goes at ih ⊢
     rw [read_space hc]
     exact ih
-  | comment hs _ _ ih =>
+  | comment hs hr _ ih =>
     unfold Goes at ih ⊢
-    rw [List.cons_append, read_comment, afterLine_line hs]
+    rw [List.cons_append, read_comment, read_line hs (by simpa [Lexicon.isLine, Lexicon.problem] using hr)]
     exact ih
-  | lastComment hs _ =>
-    rw [Goes, read_comment, afterLine_last hs, Telos.Lex.readChars.eq_def]
+  | lastComment hs hr =>
+    rw [Goes, read_comment, afterLine_last hs (by simpa [Lexicon.isLine, Lexicon.problem] using hr), TelosSexp.readChars.eq_def]
   | token ht hs hr _ => exact ⟨_, hr, read_token ht hs⟩
 
 /-! ## S-expressions -/

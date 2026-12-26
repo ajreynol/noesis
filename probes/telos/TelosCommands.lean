@@ -42,19 +42,29 @@ theorem moves_bind {name : String} {e : Entry} (hf : E.globals.find? (canon name
   · simp at h
   exact moves_modify fun s hs => ⟨by rw [← hs.globals], hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars⟩
 
-/-- The next command. -/
-theorem moves_next {o : Option Node} {scope' : SortScope} {k : String} {e : Entry} {m : Nat} (hc : ∀ k n, E.bvars k n ↔ Cached scope k n)
-    (hl : Later scope scope') :
-    Moves { E with globals := E.globals.insert k [(E.commands, [e])], sorts := m } (declared E k e m scope')
-      (do modify fun st => { st with commands := E.commands + 1 }; pure o) (· = o) := by
-  refine (moves_modify (E' := declared E k e m scope') fun s hs => ?_).bind fun _ _ => (yields_pure rfl).moves
-  exact ⟨hs.globals, rfl, hs.real, hs.input, hs.sorts, hs.interned, fun k n hk => ((hc _ _).mp (hs.bvars k n hk)).later hl⟩
+/-- The name that is declared, if the theorem covers it: it is new, and Telos reads it so. -/
+def okNew (seen : List String) (a : String) : Option String :=
+  match symbolName a with
+  | some x => if okBind a && unquote a == unquote ("|" ++ x ++ "|") && !seen.contains x then some x else none
+  | none => none
 
-theorem not_type (t : Telos.Sexp) : t ≠ .atom "Type" → (match t with | .atom "Type" => true | _ => false) = false := by
-  intro h
-  split
-  · exact absurd rfl ‹_›
-  · rfl
+theorem okNew_ok {a x : String} (h : okNew seen a = some x) : okBind a = true ∧ symbolName a = some x ∧
+    unquote a = unquote ("|" ++ x ++ "|") ∧ x ∉ seen := by
+  unfold okNew at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  rename_i hx hok
+  obtain rfl := Option.some.inj h
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hok
+  exact ⟨hok.1.1, hx, hok.1.2, by simpa using hok.2⟩
+
+/-- The next command. -/
+theorem moves_next {o : Option Node} {scope' : SortScope} {es : List (String × Entry)} {m : Nat} (hc : ∀ k n, E.bvars k n ↔ Cached scope k n)
+    (hl : Later scope scope') :
+    Moves { E with globals := es.foldl (fun g d => g.insert d.1 [(E.commands, [d.2])]) E.globals, sorts := m } (declared E es m scope')
+      (do modify fun st => { st with commands := E.commands + 1 }; pure o) (· = o) := by
+  refine (moves_modify (E' := declared E es m scope') fun s hs => ?_).bind fun _ _ => (yields_pure rfl).moves
+  exact ⟨hs.globals, rfl, hs.real, hs.input, hs.sorts, hs.interned, fun k n hk => ((hc _ _).mp (hs.bvars k n hk)).later hl⟩
 
 theorem moves_symbol (h : Top E real scope n items seen) {a x : String} {T : SmtType} {F : TypeNode}
     {c : LogosTheories.Constant} {i : Item} {k : Nat} (hb : okBind a = true) (hx : symbolName a = some x)
@@ -75,7 +85,7 @@ theorem moves_symbol (h : Top E real scope n items seen) {a x : String} {T : Smt
   refine (yields_intern _).moves.bind fun m hm => ?_
   subst hm
   refine (moves_bind hf).bind fun _ _ => ?_
-  have := moves_next (o := some (.var (unquote a) F)) (e := .term (.var (unquote a) F)) (k := canon (unquote a))
+  have := moves_next (o := some (.var (unquote a) F)) (es := [(canon (unquote a), .term (.var (unquote a) F))])
     (m := E.sorts) h.inside.cached (Later.refl scope)
   rw [ha.canon] at this ⊢
   exact this.mono fun o ho => ⟨_, ho⟩
@@ -92,23 +102,11 @@ def newSort (x : String) (k : Nat) : M (Option Node) := do
     Telos.Frontend.Elab.bind x (if k == 0 then .sort (.sort i) else .sortCons i k) : M PUnit)
   pure none
 
-theorem declare_const' (upto : Nat) (x : String) (ty : Telos.Sexp) :
+theorem declare_const (upto : Nat) (x : String) (ty : Telos.Sexp) :
     Telos.Frontend.Elab.command.declare (.expr [.atom "declare-const", .atom x, ty]) upto = (do
-      if (match ty with | .atom "Type" => true | _ => false) && ((← get).globals.find? "Type").isNone then
-        newSort x 0
-      else
-        let n ← Telos.Frontend.Elab.intern (.var x (← Telos.Frontend.Elab.readSort upto {} ty))
-        Telos.Frontend.Elab.bind x (.term n)
-        pure (some n)) := rfl
-
-theorem declare_const (upto : Nat) (x : String) {ty : Telos.Sexp} (h : ty ≠ .atom "Type") :
-    Telos.Frontend.Elab.command.declare (.expr [.atom "declare-const", .atom x, ty]) upto = (do
-      let _ ← get
       let n ← Telos.Frontend.Elab.intern (.var x (← Telos.Frontend.Elab.readSort upto {} ty))
       Telos.Frontend.Elab.bind x (.term n)
-      pure (some n)) := by
-  rw [declare_const', not_type _ h]
-  rfl
+      pure (some n)) := rfl
 
 theorem declare_fun (upto : Nat) (x : String) (args : List Telos.Sexp) (ret : Telos.Sexp) :
     Telos.Frontend.Elab.command.declare (.expr [.atom "declare-fun", .atom x, .expr args, ret]) upto = (do
@@ -148,7 +146,7 @@ theorem command_eq (t : Telos.Sexp) : Telos.Frontend.Elab.command t = (do
 
 theorem moves_const (h : Top E real scope n items seen) {a x : String} {y : Sexp} {s s' : SortExpr} {T : SmtType}
     {c : LogosTheories.Constant} {i : Item} {k : Nat} (hb : okBind a = true) (hx : symbolName a = some x)
-    (hu : unquote a = unquote ("|" ++ x ++ "|")) (hn : x ∉ seen) (hok : okSort y = true) (ht : conv y ≠ .atom "Type")
+    (hu : unquote a = unquote ("|" ++ x ++ "|")) (hn : x ∉ seen) (hok : okSort y = true)
     (h1 : SmtLib.Syntax.sort y = some s) (h2 : Expands scope s s') (h3 : LogosTheories.sort s' = some T)
     (hd : LogosTheories.declare TelosTheories.naming k x T = some (c, i)) :
     Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen))
@@ -157,9 +155,8 @@ theorem moves_const (h : Top E real scope n items seen) {a x : String} {y : Sexp
   rw [command_eq]
   refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bindSteps fun s1 h4 => ?_
   dsimp only
-  rw [h4, declare_const _ _ ht]
+  rw [h4, declare_const]
   simp only [bind_assoc, pure_bind]
-  refine (yields_get (P := fun _ => True) fun _ _ => trivial).moves.bindSteps fun _ _ => ?_
   refine (yields_readSort h.inside.sorts h.inside.terms y h1 h2 (sort_read h3) hok).moves.bindSteps fun F hF => ?_
   exact moves_symbol h hb hx hu hn hF hd
 
@@ -242,7 +239,7 @@ theorem moves_sort (h : Top E real scope n items seen) {a x : String} (hb : okBi
   have hf := h.fresh ha.name hn
   rw [← ha.canon] at hf
   refine (moves_bind (E := { E with sorts := n + 1 }) hf).bind fun _ _ => ?_
-  have := moves_next (E := E) (o := none) (e := .sort (.sort (n + 1))) (k := canon (unquote a)) (m := n + 1)
+  have := moves_next (E := E) (o := none) (es := [(canon (unquote a), .sort (.sort (n + 1)))]) (m := n + 1)
     h.inside.cached h2
   rw [ha.canon] at this ⊢
   exact this

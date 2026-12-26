@@ -96,6 +96,11 @@ def okIndexed (f : String) : Bool :=
   | some x => canon (unquote f) == x && indexedNames.contains x
   | none => false
 
+/-- `(_ is C)` -/
+def okTester (f : String) : List Sexp → Bool
+  | [.atom c] => symbolName f == some "is" && canon (unquote f) == "is" && (symbolName c).isSome && okName c
+  | _ => false
+
 /-- Words that Telos reads in a way of their own at the start of a term. -/
 def specials : List String := ["_", "as", "let", "forall", "exists", "lambda", "!"]
 
@@ -109,7 +114,8 @@ def okTerm (bound : List String) : Sexp → Bool
     else if h = "forall" ∨ h = "exists" then okQuantifier bound args
     else if h = "_" then okConstant args
     else !specials.contains (unquote h) && okSymbol h && okTerms bound args
-  | .expr (.expr (.atom u :: .atom f :: _) :: args) => u == "_" && okIndexed f && okTerms bound args
+  | .expr (.expr (.atom u :: .atom f :: is) :: args) =>
+    u == "_" && (okIndexed f || okTester f is) && okTerms bound args
   | _ => false
 
 def okTerms (bound : List String) : List Sexp → Bool
@@ -201,6 +207,7 @@ theorem Inside.congr {l' : Telos.Frontend.Elab.Scope} (h : Inside E scope sc l b
     items := fun x hx => by rw [hm]; exact h.items x hx
     names := fun k hk => h.names k (by rwa [hm] at hk)
     operators := h.operators
+    testers := h.testers
     terms := fun k e he => h.terms k e (by rwa [h1] at he)
     binders := fun v hv => h.binders v (by rwa [h2] at hv)
     vars := h.vars
@@ -215,6 +222,11 @@ theorem meanings_insert (k k' : String) (e : Entry) :
   by_cases h : k = k'
   · rw [ite_eq_left h, ite_eq_left h]
   · rw [ite_eq_right h, ite_eq_right h]
+
+/-- The name of a tester is not a name. -/
+theorem testerName_ne {x y : String} (hx : Name x) : SmtLib.testerName y ≠ x := by
+  rintro rfl
+  exact hx (by simp [SmtLib.testerName])
 
 /-- Bring a name into scope for both. -/
 theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.Scope} (h : Inside E scope sc l bound)
@@ -236,12 +248,15 @@ theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.
     split at hk
     · rename_i hx; rw [← hx, hl]; rfl
     · exact h.names k hk
-  operators y hy := by
+  operators y hy' hy := by
     rw [hs, List.lookup_cons] at hy
     by_cases hxy : y = x
     · subst hxy; exact ho
     · rw [beq_eq_false_iff_ne.mpr hxy] at hy
-      exact h.operators y hy
+      exact h.operators y hy' hy
+  testers y hy j hj := by
+    rw [hs, List.lookup_cons, beq_eq_false_iff_ne.mpr (testerName_ne ha.name)] at hj
+    exact h.testers y hy j hj
   terms k e he := by
     unfold Telos.Frontend.Elab.Scope.insert at he
     dsimp only at he
@@ -263,7 +278,7 @@ theorem Inside.letE {a x : String} {n : Node} {r : Read} (h : Inside E scope sc 
     (hw : key x ∉ ["forall", "exists", "and", "or", "+", "*"]) (hn : Shows n r) (fs : List LogosTheories.Variable) :
     Inside E scope { sc with items := (x, .term r) :: sc.items, replaced := fs } (l.insertLet (key x) n) bound := by
   refine (h.insert ha hl ho hw (i := .term r) (n := n) (sc' :=
-    { sc with items := (x, .term r) :: sc.items, replaced := fs }) ⟨n, rfl, hn⟩ rfl h.vars).congr ?_ ?_ <;>
+    { sc with items := (x, .term r) :: sc.items, replaced := fs }) (.inl ⟨n, rfl, hn⟩) rfl h.vars).congr ?_ ?_ <;>
   · unfold Telos.Frontend.Elab.Scope.insertLet
     dsimp only
     split <;> rfl

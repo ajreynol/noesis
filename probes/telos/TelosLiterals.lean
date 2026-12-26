@@ -15,7 +15,7 @@ set_option autoImplicit false
 open SmtLib (literalValue numeralValue symbolName digitsValue escape)
 open ReaderSyntax
 open Telos (Node Const)
-open Telos.Lex (At at_start)
+open TelosSexp (At at_start)
 open private isHexDigit from Noesis.SmtLib.Syntax
 open private digit escape? bits number from Telos.Frontend.Atom
 open Telos.Frontend.Elab (literal)

@@ -78,7 +78,7 @@ the functions that read a problem without `partial`. Checked on 2026-12-25, and 
 | Eremos `73c0968` | `Eremos/Sexp.lean`, `Eremos/Reader.lean` | 0 |
 | Kairos `7169328` | `Kairos/Reference.lean` | 4 |
 | Logos `0f941182` | `Logos/Sexp.lean`, `Logos/Parser/Core.lean`, `Logos/Parser/Datatypes.lean` | 37 |
-| Telos `70accb0` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 0 |
+| Telos `7b30394` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 0 |
 
 A `while` loop is no obstacle in Lean 4.36. For a function whose recursive calls all come last,
 as in Eremos, `partial_fixpoint` in place of `partial` gives the equations and needs no proof of
@@ -96,7 +96,7 @@ The other tools also call themselves in the middle of a computation, such as for
 term. There `partial_fixpoint` does not apply in these monads, and Lean needs a measure that
 decreases, such as the size of the S-expression. Telos does this since
 [`1b22289`](https://github.com/ajreynol/telos/commit/1b22289), and Noesis now
-[proves its parser correct](spec.md#teloss-parser) for the same kind of texts.
+[proves its parser correct](spec.md#teloss-parser) for texts without definitions.
 
 ## Kairos: mixed integer and real arithmetic in a reference
 
@@ -159,8 +159,9 @@ whole numbers are the same for both. **Request.** Read numerals by the logic, wi
 
 ## Telos: a datatype called `Type`
 
-Telos gives **wrong answers** when a datatype is called `Type` and a constant has that sort. This
-file is `unsat`, and cvc5 1.5.0 says so. Telos `70accb0` and `9842fe7` answer `sat`:
+**Resolved** by [`7b30394`](https://github.com/ajreynol/telos/commit/7b30394).
+Telos `70accb0` gave wrong answers when a datatype was called `Type` and a constant had that sort. It
+answered `sat` for this file, which is `unsat`:
 
 ```smt2
 (set-logic ALL)
@@ -171,36 +172,16 @@ file is `unsat`, and cvc5 1.5.0 says so. Telos `70accb0` and `9842fe7` answer `s
 (check-sat)
 ```
 
-With `(assert (not p))` and `(assert true)` in place of `(assert false)`, the file is `sat` and
-Telos answers `unsat`.
-
-`prepareScript` takes `(declare-const x Type)` for Eunoia's way to declare a sort, unless
-`typeDeclared` is set. It is set for `(declare-sort Type 0)`, but not for a datatype. So the
-constant gets no entry in `items`, while `Elab.readInputs` does return a node for it. Every later
-item then gets the node of the one before it, and the last assertion is lost.
-
-Telos's theorems are about the nodes that `inputAssertions` returns, so they do not rule this out.
-Noesis refuses both files, since the terms differ. **Request.** Set `typeDeclared` for datatypes
-too, or let the reader say which item each node belongs to.
+Telos took `(declare-const x Type)` for Eunoia's way to declare a sort, and so gave each later
+assertion the term of the one before it. It no longer has that form, and it refuses a script if
+there are not as many terms as commands that need one. Noesis refused such files.
 
 ## Telos: bound variables are kept by the text of their sort
 
-Telos builds a bound variable once for each name and *text* of a sort (`State.bvars`). If the text
-later stands for another sort, a quantifier gets variables of the old one. Here the second
-assertion is about the declared sort `Int`, and may be true if that has one element:
-
-```smt2
-(set-logic UF)
-(assert (forall ((x Int) (y Int)) (= x x)))
-(declare-sort Int 0)
-(assert (forall ((x Int) (y Int)) (= x y)))
-(check-sat)
-```
-
-Telos `70accb0` answers `unsat`. This is not a wrong answer to a valid problem, since `UF` has no
-`Int` before the declaration, and cvc5 1.5.0 refuses the file for that. We know of no file that
-cvc5 accepts and that has this problem. Noesis refuses it. **Request.** Use the sort itself in the
-key of `bvars`, or empty `bvars` when a sort is declared.
+**Resolved** by [`7b30394`](https://github.com/ajreynol/telos/commit/7b30394).
+Telos builds a bound variable once for each name and text of a sort. In `70accb0`, a quantifier got
+variables of the old sort if the text later stood for another one. Telos now also tells them apart by
+how many commands come before. No file that cvc5 accepts was known to be affected.
 
 ## cvc5: a declared sort with a built-in name
 
@@ -230,13 +211,14 @@ answer in `QF_UF` is right.
 **Request.** Use the declared sort, or refuse the declaration. Telos did the same, and uses the
 declared sort since `9842fe7`.
 
-## cvc5, Logos and Telos: a comment that ends at a carriage return
+## cvc5 and Logos: a comment that ends at a carriage return
 
 **Reported** to cvc5 as [cvc5#13462](https://github.com/cvc5/cvc5/issues/13462).
+**Resolved in Telos** by [`7b30394`](https://github.com/ajreynol/telos/commit/7b30394).
 
 In [SMT-LIB](https://smt-lib.org/language.shtml), a comment ends at the first line feed or
-carriage return. The lexers of cvc5 (`smt2_lexer.cpp`), Logos (`Logos/Sexp.lean`, which Kairos
-uses) and Telos (`Telos/Core/Sexp.lean`) end it only at a line feed. In this file, `\r` stands for
+carriage return. The lexers of cvc5 (`smt2_lexer.cpp`) and Logos (`Logos/Sexp.lean`, which Kairos
+uses) end it only at a line feed. In this file, `\r` stands for
 a carriage return:
 
 ```
@@ -245,8 +227,8 @@ a carriage return:
 (check-sat)
 ```
 
-cvc5 1.5.0, cvc5 `94cdee7037` and Telos `9842fe7` answer `sat`. Eremos reads the assertion and
-answers `unsat`. A file with `\r\n` at the end of each line is read correctly.
+cvc5 1.5.0 and cvc5 `94cdee7037` answer `sat`. Eremos and Telos read the assertion and answer
+`unsat`. A file with `\r\n` at the end of each line is read correctly.
 
 **Request.** End a comment at a carriage return too, or refuse one that no line feed follows.
 Noesis gives [no meaning](spec.md#from-text-to-meaning) to such a file.

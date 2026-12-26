@@ -1,4 +1,5 @@
 import TelosVariables
+import TelosTesters
 
 /-!
 # Telos reads the right terms
@@ -19,7 +20,7 @@ open Telos (Node Op Kind TypeNode)
 open Telos.Frontend (unquote sexpText)
 open Telos.Frontend.Elab (M Entry canon varName readTerm)
 open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosNames TelosAtoms
-open TelosApplications TelosConstants TelosQuantifiers TelosScopes TelosVariables
+open TelosApplications TelosTesters TelosConstants TelosQuantifiers TelosScopes TelosVariables
 
 attribute [local instance] TelosTheories.style
 
@@ -385,7 +386,7 @@ theorem yields_application (hs : Inside E scope sc l bound) {h : String} {xs : L
       rcases h12 with h12 | h12 | h12 | h12 <;> rw [h12] <;> exact canon_plain (by decide) (by decide)
     have hnone : sc.items.lookup (unquote h) = none := by
       by_contra hc
-      have := hs.operators _ hc
+      have := hs.operators _ (okSymbol_ok hs2 hx).1.name hc
       rw [hplain] at this
       revert this
       simp only [List.mem_cons, List.not_mem_nil, or_false] at h12
@@ -441,6 +442,55 @@ theorem yields_family (hs : Inside E scope sc l bound) {f : String} {is xs : Lis
   have hall := fun Q => agree_all (Q := Q) hxs hs hok' (means_all h5 h6 h7)
   have key := @yields_indexed E l (xs.map conv) rs f x js r hx hc hw g _ h8 h9
   exact @key (fun locals t _ => readTerm E.commands locals t) (fun upto' _ scope body => readTerm upto' scope body) (hall _)
+
+theorem indexed_is {f : String} {is : List String} (hf : symbolName f = some "is") :
+    LogosTheories.Dialect.indexedBuilder f is = none := by
+  change LogosTheories.indexedTerm f is = none
+  unfold LogosTheories.indexedTerm
+  rw [hf]
+  change (LogosTheories.bvConstant "is" is).map _ = none
+  rw [bv_none (by decide)]
+  rfl
+
+/-- `((_ is C) x)` -/
+theorem yields_is (hs : Inside E scope sc l bound) {f : String} {is xs : List Sexp} {r : Read}
+    (hxs : ∀ x ∈ xs, Agrees E scope x) (hok : okTester f is = true) (hok' : okTerms bound xs = true)
+    (hr : Means E.real scope sc (.expr (.expr (.atom "_" :: .atom f :: is) :: xs)) r) :
+    Yields E (readTerm E.commands l (conv (.expr (.expr (.atom "_" :: .atom f :: is) :: xs)))) (Shows · r) := by
+  unfold okTester at hok
+  split at hok <;> try contradiction
+  rename_i c
+  simp only [Bool.and_eq_true, beq_iff_eq] at hok
+  obtain ⟨⟨⟨hf, hcanon⟩, hc⟩, hname⟩ := hok
+  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp hc
+  have hn := okName_ok hname hy
+  obtain ⟨F, F', h1, h2, h3⟩ := hr
+  obtain ⟨js, es, rfl, -, h4, h5⟩ := term_indexedApp h1
+  obtain ⟨es', rfl, h6⟩ := expands_indexed h2
+  obtain rfl : js = [c] := by
+    simp only [List.mapM_cons, List.mapM_nil, SmtLib.Syntax.index, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at h4
+    obtain ⟨j, h6, _, rfl, rfl⟩ := h4
+    split at h6 <;> try contradiction
+    rw [Option.some.inj h6]
+  have hd : SmtLib.declaredIndexed f [c] = some (SmtLib.testerName y) := by
+    simp only [SmtLib.declaredIndexed, hf, hy, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+  simp only [LogosTheories.read, Option.bind_eq_bind, Option.bind_eq_some_iff, hd, Option.bind_some] at h3
+  obtain ⟨rs, h7, h8⟩ := h3
+  cases hl : sc.items.lookup (SmtLib.testerName y) with
+  | none =>
+    rw [hl] at h8
+    simp only [indexed_is hf, Option.bind_eq_some_iff] at h8
+    obtain ⟨g, h9, -⟩ := h8
+    contradiction
+  | some i =>
+    rw [hl] at h8
+    rw [conv_indexed, readTerm.eq_def]
+    dsimp only
+    have hall := fun Q => agree_all (Q := Q) hxs hs hok' (means_all h5 h6 h7)
+    have key := @yields_tester E l (xs.map conv) rs f c y ([Sexp.atom c].map conv) i r sc.binders hcanon hn
+      (by rw [List.map_cons, List.map_nil, conv]) (hs.testers y hn.name i hl) h8
+    exact @key (fun locals t _ => readTerm E.commands locals t) (fun upto' _ scope body => readTerm upto' scope body) (hall _)
 
 theorem yields_constant {xs : List Sexp} {r : Read} (hok : okConstant xs = true)
     (hr : Means E.real scope sc (.expr (.atom "_" :: xs)) r) :
@@ -525,12 +575,15 @@ theorem agrees_below {E : Env} {scope : SortScope} : ∀ (n : Nat) (x : Sexp), s
       · rename_i u f is args heq
         obtain ⟨h1, rfl⟩ := List.cons.inj (Sexp.expr.inj heq)
         obtain rfl := Sexp.expr.inj h1
-        simp only [Bool.and_eq_true, beq_iff_eq] at hok
+        simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
         obtain ⟨⟨rfl, h2⟩, h3⟩ := hok
-        refine yields_family hs (fun x hx => ih x ?_) h2 h3 hr
-        have := List.sizeOf_lt_of_mem hx
-        simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at hn
-        omega
+        have hargs : ∀ x ∈ xs, Agrees E scope x := fun x hx => ih x (by
+          have := List.sizeOf_lt_of_mem hx
+          simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at hn
+          omega)
+        rcases h2 with h2 | h2
+        · exact yields_family hs hargs h2 h3 hr
+        · exact yields_is hs hargs h2 h3 hr
 
 /-- **Telos reads a term as Noesis does**: if Telos accepts it, then the two have the same SMT
 term and the same sort. -/

@@ -16,6 +16,8 @@ private def lists := "(declare-datatypes ((List 1))
   ((par (T) ((nil) (cons (head T) (tail (List T)))))))"
 private def pairs := "(declare-datatypes ((Pair 2)) ((par (X Y) ((pair (fst X) (snd Y))))))"
 private def boxes := "(declare-datatypes ((Box 1)) ((par (T) ((empty) (box (open T))))))"
+-- Telos once gave wrong answers for a datatype of this name.
+private def type := "(declare-datatypes ((Type 0)) (((a) (b)))) (declare-const x Type) (declare-const p Bool)"
 
 private def unsatCases : List (String × String) := [
   ("functions", "(declare-sort U 0) (declare-fun f (U) U) (declare-const a U)
@@ -43,6 +45,7 @@ private def unsatCases : List (String × String) := [
   ("mutual datatypes", "(declare-datatypes ((T 0) (F 0))
       (((node (label Int) (children F))) ((none) (more (first T) (rest F)))))
     (declare-const t T) (assert (= (children t) none)) (assert ((_ is more) (children t)))"),
+  ("datatype called Type", type ++ " (assert false)"),
   ("defined sort", "(define-sort Bits () (_ BitVec 2)) (declare-const x Bits)
     (assert (= x #b00)) (assert (= (bvnot x) #b00))"),
   ("defined function", "(define-fun twice ((x Int)) Int (* 2 x))
@@ -85,6 +88,7 @@ private def unsatCases : List (String × String) := [
 private def satCases : List (String × String) := [
   ("bit-vector model", "(declare-const x (_ BitVec 4)) (assert (= (bvadd x #x1) #x0))"),
   ("array model", "(declare-const a (Array Int Int)) (assert (= (select a 1) 2))"),
+  ("model with a datatype called Type", type ++ " (assert (not p)) (assert true)"),
   ("datatype model", list ++ " (declare-const x Lst) (assert ((_ is cons) x))"),
   -- The value of a selector for another constructor is the model's choice.
   ("wrong selector", list ++ " (assert (= (head nil) 7))"),
@@ -93,6 +97,7 @@ private def satCases : List (String × String) := [
   ("tuple model", "(declare-const t (Tuple Int Bool)) (assert ((_ tuple.select 1) t))")]
 
 private def refused : List (String × String) := [
+  ("carriage return in a comment", "; a comment\r(assert false)\n"),
   ("ill-sorted", "(assert (= #b01 #b001))"),
   ("wrong width", "(declare-const x (_ BitVec 0)) (assert false)"),
   ("unused ill-sorted", "(assert false) (assert (str.len 3))"),

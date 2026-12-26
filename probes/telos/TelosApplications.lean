@@ -22,7 +22,7 @@ open Telos.Frontend.Elab (M Entry canon opTable resolveOp readArgs app)
 
 attribute [local irreducible] opTable
 
-open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosNames TelosAtoms
+open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosDatatypes TelosNames TelosAtoms
 
 attribute [local instance] TelosTheories.style
 
@@ -68,13 +68,6 @@ theorem yields_readArgs {ts : List Telos.Sexp} {rs : List Read} {read : (t : Tel
       simpa using h1
   · exact yields_before.bind fun _ _ => yields_pure hcs
 
-theorem yields_filterOne {α β : Type} {f : α → M (Option β)} {x : α} {b : β}
-    (h : Yields E (f x) (· = some b)) : Yields E ([x].filterMapM f) (· = [b]) := by
-  rw [List.filterMapM_cons, List.filterMapM_nil]
-  refine h.bind fun o ho => ?_
-  rw [ho]
-  exact yields_pure rfl
-
 /-! ## Applications of a name -/
 
 /-- An operator without indices has no declaration for `(f i x)`. -/
@@ -98,7 +91,7 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
     Yields E (app E.commands l (.atom (unquote f)) xs read expand) (Shows · r) := by
   obtain ⟨ha, htuple, -, -⟩ := okSymbol_ok hok hx
   have hi := hs.items x ha.name
-  have ho := hs.operators x
+  have ho := hs.operators x ha.name
   rw [← ha.canon] at hi ho
   simp only [LogosTheories.readApplication, hx, Option.bind_eq_bind, Option.bind_some] at hr
   have hall : ∀ {P : (t : Telos.Sexp) → t ∈ xs → sizeOf t < sizeOf (Telos.Sexp.expr (.atom (unquote f) :: xs))},
@@ -111,40 +104,61 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
   | some i =>
     rw [hl] at hr hi
     replace ho := ho (by rw [hl]; simp)
-    cases i with
-    | function => exact hi.elim
-    | term r0 =>
-      cases rs with
-      | nil => contradiction
-      | cons => contradiction
-    | value r0 =>
-      obtain ⟨n, h1, h2, h3⟩ := hi
-      rw [hes, h1]
-      dsimp only [List.head?_cons]
-      refine hall.bind fun cs hcs => ?_
-      have hne : cs.toList ≠ [] := by
-        intro h
-        rw [h] at hcs
-        cases hcs
-        exact hn rfl
-      refine Yields.bind (P := (· = [castNode (.node .APPLY_UF n) cs])) ?_ fun bound hb => ?_
-      · refine yields_filterOne ?_
-        refine Yields.tryCatch ?_ fun e => yields_throw
-        refine Yields.map ?_
+    -- Telos has one meaning for the name, and applies it.
+    obtain ⟨e, h1, h2, h3⟩ : ∃ e, meanings E l (canon (unquote f)) = [e] ∧
+        ((∃ n, e = .term n) ∨ ∃ k c, Part e k c) ∧ ∀ {cs : Array Node}, List.Forall₂ Shows cs.toList rs →
+          ∃ m, Yields E (Telos.Frontend.Elab.applyEntry (unquote f) e cs) (· = m) ∧ Shows m r := by
+      cases i with
+      | function n g =>
+        obtain ⟨e, k, c, h1, h2, h3⟩ := hi
+        simp only [LogosTheories.Item.applyTo] at hr
+        split at hr <;> try contradiction
+        rename_i hlen
+        exact ⟨e, h1, .inr ⟨k, c, h2⟩, fun hcs => ⟨_, yields_part h2 _ _ _, h3 hlen hcs hr⟩⟩
+      | term r0 =>
+        cases rs with
+        | nil => contradiction
+        | cons => contradiction
+      | value r0 =>
+        obtain ⟨n, h1, h2, h3⟩ := hi
+        refine ⟨_, h1, .inl ⟨n, rfl⟩, fun {cs} hcs => ?_⟩
+        have hne : cs.toList ≠ [] := by
+          intro h
+          rw [h] at hcs
+          cases hcs
+          exact hn rfl
+        refine ⟨castNode (.node .APPLY_UF n) cs, ?_, by simpa using apply_shows h2 h3 hcs hne hr⟩
         unfold Telos.Frontend.Elab.applyEntry
         dsimp only
-        refine yields_ite (fun h => absurd (by simpa using h) hne) fun _ => ?_
-        exact (yields_mkApp _ _).mono fun m hm => by rw [hm]
-      · subst hb
-        rw [opTable_look, ho]
-        refine Yields.bind (P := (· = none)) (Yields.tryCatch (yields_pure rfl) fun e => yields_pure rfl) fun op hop => ?_
-        subst hop
-        refine Yields.bind (P := (· = [castNode (.node .APPLY_UF n) cs])) ?_ fun bound hb => ?_
-        · exact yields_pure rfl
-        · subst hb
-          refine yields_pure ?_
-          have := apply_shows h2 h3 hcs hne hr
-          simpa using this
+        exact yields_ite (fun h => absurd (by simpa using h) hne) fun _ => yields_mkApp _ _
+    rw [hes, h1]
+    dsimp only [List.head?_cons]
+    split
+    · rename_i hm
+      obtain rfl := Option.some.inj hm
+      rcases h2 with ⟨n, h2⟩ | ⟨k, c, h2⟩
+      · contradiction
+      · cases h2
+    refine hall.bind fun cs hcs => ?_
+    obtain ⟨m, h4, h5⟩ := h3 hcs
+    have h6 : ∀ {P : List Node → Prop}, P [m] → Yields E ([e].filterMapM fun e => (match e with
+        | .sort _ | .macro .. | .ptype .. | .sortCons .. => pure none
+        | e => tryCatch (some <$> Telos.Frontend.Elab.applyEntry (unquote f) e cs true)
+            fun err => if [e].length == 1 then throw err else pure none : M (Option Node))) P := by
+      intro P hP
+      refine (yields_filterOne (b := m) ?_).mono fun _ h => h ▸ hP
+      rcases h2 with ⟨n, rfl⟩ | ⟨k, c, h2⟩
+      · exact Yields.tryCatch (Yields.map (h4.mono fun _ h => by rw [h])) fun _ => yields_throw
+      · cases h2 <;> exact Yields.tryCatch (Yields.map (h4.mono fun _ h => by rw [h])) fun _ => yields_throw
+    refine Yields.bind (P := (· = [m])) (h6 rfl) fun bound hb => ?_
+    subst hb
+    rw [opTable_look, ho]
+    refine Yields.bind (P := (· = none)) (Yields.tryCatch (yields_pure rfl) fun e => yields_pure rfl) fun op hop => ?_
+    subst hop
+    refine Yields.bind (P := (· = [m])) ?_ fun bound hb => ?_
+    · exact yields_pure rfl
+    · subst hb
+      exact yields_pure h5
   | none =>
     rw [hl] at hr hi
     simp only [Option.bind_eq_some_iff] at hr

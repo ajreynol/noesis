@@ -1,4 +1,5 @@
-import TelosTyping
+import TelosDatatypes
+import TelosNames
 
 /-!
 # The atoms that Telos reads
@@ -21,7 +22,7 @@ open Telos.Frontend (unquote)
 open Telos.Frontend.Elab (M Entry canon opTable)
 attribute [local irreducible] opTable
 
-open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosNames TelosLiterals
+open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosDatatypes TelosNames TelosLiterals
 
 attribute [local instance] TelosTheories.style
 
@@ -88,21 +89,38 @@ def meanings (E : Env) (l : Telos.Frontend.Elab.Scope) (k : String) : List Entry
   | some e => [e]
   | none => entries E.globals E.commands k
 
+/-- What Telos keeps for a constructor or a selector, and how it applies it. -/
+inductive Part : Entry → Kind → Telos.Const → Prop
+  | constructor (T : TypeNode) (i : Nat) :
+      Part (.cons T i (.const (.dtCons T i))) .APPLY_CONSTRUCTOR (.dtCons T i)
+  | selector (T : TypeNode) (i j : Nat) :
+      Part (.sel T i j (.const (.dtSel T i j))) .APPLY_SELECTOR (.dtSel T i j)
+
+/-- Applied to what stands for `n` arguments, the constructor or selector stands for what `f` gives. -/
+def Runs (k : Kind) (c : Telos.Const) (n : Nat) (f : List LogosTheories.Variable → List Read → Option Read) : Prop :=
+  ∀ {vs cs rs r}, rs.length = n → List.Forall₂ Shows cs rs → f vs rs = some r → Shows (part k c cs) r
+
 /-- Telos and Noesis have the same for a name. Telos may also have a sort of that name. -/
 def Stands (es : List Entry) : Option Item → Prop
   | none => ∀ e ∈ es, e.isSort = true
   | some (.value r) => ∃ n, es = [.term n] ∧ Symbol n ∧ Shows n r
-  | some (.term r) => ∃ n, es = [.term n] ∧ Shows n r
-  | some (.function ..) => False
+  | some (.term r) => (∃ n, es = [.term n] ∧ Shows n r) ∨ ∃ e k c, es = [e] ∧ Part e k c ∧ Shows (part k c []) r
+  | some (.function n f) => ∃ e k c, es = [e] ∧ Part e k c ∧ Runs k c n f
+
+/-- `(_ is C)` is the tester of the constructor that Telos has for `C`. -/
+def Tests (es : List Entry) (i : Item) : Prop :=
+  ∃ T j f, es = [.cons T j (.const (.dtCons T j))] ∧ i = .function 1 f ∧ Runs .APPLY_TESTER (.dtCons T j) 1 f
 
 /-- The scopes that the two read a term in. `bound` has the names that the enclosing quantifiers
 bind. -/
 structure InScope (E : Env) (scope : SortScope) (sc : LogosTheories.Scope) (l : Telos.Frontend.Elab.Scope)
     (bound : List String) : Prop where
-  sorts : SortsAgree E scope
+  sorts : SortsAgree (sortOf E) scope
   items : ∀ x, Name x → Stands (meanings E l (key x)) (sc.items.lookup x)
   names : ∀ k, meanings E l k ≠ [] → (Telos.Frontend.Elab.literal k).isNone
-  operators : ∀ x, sc.items.lookup x ≠ none → look (key x) = []
+  operators : ∀ x, Name x → sc.items.lookup x ≠ none → look (key x) = []
+  testers : ∀ x, Name x → ∀ i, sc.items.lookup (SmtLib.testerName x) = some i →
+    Tests (entries E.globals E.commands (key x)) i
   terms : Terms l
   binders : ∀ v, l.binders.contains v = true → ∃ x ∈ bound, ∃ T, v = ⟨.boundVar x T⟩
   vars : ∀ v ∈ sc.binders, ∃ x ∈ bound, v.1 = native_string_lit x
@@ -117,6 +135,10 @@ theorem yields_lookup (a : String) :
   cases l.bindings.find? (canon a) with
   | some e => exact yields_pure rfl
   | none => exact yields_globalEntries _
+
+theorem yields_fail {α β : Type} {e : String} {f : α → M β} {P : β → Prop} :
+    Yields E (throw e >>= f) P :=
+  Yields.bind (P := fun _ => False) yields_throw fun _ h => h.elim
 
 /-- The entries that can be terms, as a list of terms. -/
 theorem yields_filterMapM {α β : Type} {f : α → M (Option β)} {P : β → Prop} : ∀ {xs : List α},
@@ -142,22 +164,40 @@ theorem filterMapM_none {α β : Type} {f : α → M (Option β)} : ∀ {xs : Li
     rw [List.filterMapM_cons, h x (by simp), pure_bind]
     exact filterMapM_none fun y hy => h y (by simp [hy])
 
-theorem filterMapM_one {α β : Type} {f : α → M (Option β)} {x : α} {y : β} (h : f x = pure (some y)) :
-    [x].filterMapM f = pure [y] := by
-  rw [List.filterMapM_cons, List.filterMapM_nil, h]
-  rfl
+theorem yields_filterOne {α β : Type} {f : α → M (Option β)} {x : α} {b : β}
+    (h : Yields E (f x) (· = some b)) : Yields E ([x].filterMapM f) (· = [b]) := by
+  rw [List.filterMapM_cons, List.filterMapM_nil]
+  refine h.bind fun o ho => ?_
+  rw [ho]
+  exact yields_pure rfl
 
-theorem yields_fail {α β : Type} {e : String} {f : α → M β} {P : β → Prop} :
-    Yields E (throw e >>= f) P :=
-  Yields.bind (P := fun _ => False) yields_throw fun _ h => h.elim
+/-- Telos applies a constructor or a selector to its arguments, and casts none. -/
+theorem yields_part {e : Entry} {k : Kind} {c : Telos.Const} (h : Part e k c) (name : String) (cs : List Node)
+    (cast : Bool) : Yields E (Telos.Frontend.Elab.applyEntry name e cs.toArray cast) (· = part k c cs) := by
+  cases h with
+  | constructor => exact yields_mkApp _ _
+  | selector =>
+    unfold Telos.Frontend.Elab.applyEntry
+    dsimp only
+    exact yields_ite (fun _ => yields_fail) fun _ => yields_mkApp _ _
 
-theorem yields_atom_some {a : String} {n : Node} (h : meanings E l (canon a) = [.term n])
-    (ho : look (canon a) = []) : Yields E (Telos.Frontend.Elab.atom E.commands l a) (· = n) := by
+theorem yields_atom_some {a : String} {e : Entry} {n : Node} (h : meanings E l (canon a) = [e])
+    (he : e = .term n ∨ ∃ k c, Part e k c ∧ n = part k c []) (ho : look (canon a) = []) :
+    Yields E (Telos.Frontend.Elab.atom E.commands l a) (· = n) := by
   unfold Telos.Frontend.Elab.atom
   refine (yields_lookup a).bind fun es hes => ?_
-  rw [hes, h, opTable_look, ho, filterMapM_one (x := Entry.term n) (y := n) (by rfl)]
+  rw [hes, h, opTable_look, ho]
   dsimp only [List.head?_cons]
-  refine (yields_pure (P := (· = [n])) rfl).bind fun bound hb => ?_
+  split
+  · rename_i hm
+    obtain rfl := Option.some.inj hm
+    rcases he with he | ⟨k, c, hp, -⟩
+    · contradiction
+    · cases hp
+  refine Yields.bind (P := (· = [n])) (yields_filterOne ?_) fun bound hb => ?_
+  · rcases he with rfl | ⟨k, c, hp, rfl⟩
+    · exact yields_pure rfl
+    · cases hp <;> exact Yields.map ((yields_part (by constructor) a [] true).mono fun m hm => by rw [hm])
   subst hb
   refine yields_ite (fun _ => yields_fail) fun _ => ?_
   refine Yields.bind (P := (· = none)) ?_ fun op hop => ?_
@@ -302,7 +342,7 @@ theorem yields_symbol (hs : InScope E scope sc l bound) {a x : String} {r : Read
   obtain ⟨ha, -, -, hlit⟩ := okSymbol_ok hok hx
   simp only [LogosTheories.readAtom, hn, hx] at h
   have hi := hs.items x ha.name
-  have ho := hs.operators x
+  have ho := hs.operators x ha.name
   rw [← ha.canon] at hi ho
   cases hl : sc.items.lookup x with
   | some i =>
@@ -312,11 +352,12 @@ theorem yields_symbol (hs : InScope E scope sc l bound) {a x : String} {r : Read
     | value r' =>
       obtain rfl := Option.some.inj h
       obtain ⟨n, h1, -, h2⟩ := hi
-      exact (yields_atom_some h1 ho).mono fun m hm => hm ▸ h2
+      exact (yields_atom_some h1 (.inl rfl) ho).mono fun m hm => hm ▸ h2
     | term r' =>
       obtain rfl := Option.some.inj h
-      obtain ⟨n, h1, h2⟩ := hi
-      exact (yields_atom_some h1 ho).mono fun m hm => hm ▸ h2
+      rcases hi with ⟨n, h1, h2⟩ | ⟨e, k, c, h1, h3, h2⟩
+      · exact (yields_atom_some h1 (.inl rfl) ho).mono fun m hm => hm ▸ h2
+      · exact (yields_atom_some h1 (.inr ⟨k, c, h3, rfl⟩) ho).mono fun m hm => hm ▸ h2
     | function => contradiction
   | none =>
     rw [hl] at h hi
