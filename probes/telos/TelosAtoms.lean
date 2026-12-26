@@ -1,0 +1,393 @@
+import TelosTyping
+
+/-!
+# The atoms that Telos reads
+
+An atom of a term is a constant, a name that the text declares or binds, or an operator without
+arguments. Telos reads each as Noesis does.
+-/
+
+namespace Noesis.TelosAtoms
+
+set_option autoImplicit false
+
+open Smtm SmtEval
+open SmtLib (symbolName numeralValue literalValue)
+open SmtLib.Syntax (SortScope)
+open ReaderSyntax
+open LogosTheories (Read Item build)
+open Telos (Node Op Kind TypeNode)
+open Telos.Frontend (unquote)
+open Telos.Frontend.Elab (M Entry canon opTable)
+attribute [local irreducible] opTable
+
+open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosNames TelosLiterals
+
+attribute [local instance] TelosTheories.style
+
+/-! ## Constants are not names -/
+
+theorem constant_head {a : String} (h : (numeralValue a).isSome ∨ (literalValue a).isSome) :
+    ∃ c cs, a.toList = c :: cs ∧ (c.isDigit = true ∨ c = '"' ∨ c = '#') := by
+  rcases h with h | h
+  · obtain ⟨n, h⟩ := Option.isSome_iff_exists.mp h
+    obtain ⟨c, cs, hl, hd, -⟩ := numeral_digits h
+    exact ⟨c, cs, hl, .inl (hd c (by simp))⟩
+  · unfold literalValue at h
+    split at h
+    · rename_i hl; exact ⟨_, _, hl, by simp⟩
+    · rename_i hl; exact ⟨_, _, hl, by simp⟩
+    · rename_i hl; exact ⟨_, _, hl, by simp⟩
+    · dsimp only at h
+      split at h
+      · split at h
+        · rename_i hc
+          obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp hc.1
+          obtain ⟨c, cs, hl, hd, -⟩ := numeral_digits hn
+          rw [String.toList_ofList] at hl
+          cases ha : a.toList with
+          | nil => rw [ha] at hl; simp at hl
+          | cons b bs =>
+            rw [ha, List.takeWhile_cons] at hl
+            split at hl
+            · exact ⟨b, bs, rfl, .inl ‹_›⟩
+            · contradiction
+        · contradiction
+      · contradiction
+
+theorem decls_names : (Telos.Frontend.SmtOps.decls.toList.all fun d =>
+    d.name.toList.head?.all fun c => !(c.isDigit || c == '"' || c == '#')) = true := by
+  decide +kernel
+
+theorem look_constant {a : String} (h : (numeralValue a).isSome ∨ (literalValue a).isSome) : look a = [] := by
+  obtain ⟨c, cs, hl, hc⟩ := constant_head h
+  rw [look, List.filter_eq_nil_iff]
+  intro d hd he
+  have := List.all_eq_true.mp decls_names d hd
+  rw [eq_of_beq he, hl] at this
+  rcases hc with hc | rfl | rfl <;> simp_all
+
+theorem constant_plain {a : String} (h : (numeralValue a).isSome ∨ (literalValue a).isSome) :
+    unquote a = a ∧ canon a = a := by
+  obtain ⟨c, cs, hl, hc⟩ := constant_head h
+  have h1 : a.toList.head? ≠ some '|' := by
+    rw [hl]
+    rintro h
+    obtain rfl := Option.some.inj h
+    rcases hc with hc | hc | hc <;> exact absurd hc (by decide)
+  refine ⟨unquote_plain h1, canon_plain h1 ?_⟩
+  rintro rfl
+  obtain ⟨rfl, -⟩ := List.cons.inj hl
+  rcases hc with hc | hc | hc <;> exact absurd hc (by decide)
+
+/-! ## Scopes -/
+
+/-- What Telos has for the canonical name `k`. -/
+def meanings (E : Env) (l : Telos.Frontend.Elab.Scope) (k : String) : List Entry :=
+  match l.bindings.find? k with
+  | some e => [e]
+  | none => entries E.globals E.commands k
+
+/-- Telos and Noesis have the same for a name. Telos may also have a sort of that name. -/
+def Stands (es : List Entry) : Option Item → Prop
+  | none => ∀ e ∈ es, e.isSort = true
+  | some (.value r) => ∃ n, es = [.term n] ∧ Symbol n ∧ Shows n r
+  | some (.term r) => ∃ n, es = [.term n] ∧ Shows n r
+  | some (.function ..) => False
+
+/-- The scopes that the two read a term in. `bound` has the names that the enclosing quantifiers
+bind. -/
+structure InScope (E : Env) (scope : SortScope) (sc : LogosTheories.Scope) (l : Telos.Frontend.Elab.Scope)
+    (bound : List String) : Prop where
+  sorts : SortsAgree E scope
+  items : ∀ x, Name x → Stands (meanings E l (key x)) (sc.items.lookup x)
+  names : ∀ k, meanings E l k ≠ [] → (Telos.Frontend.Elab.literal k).isNone
+  operators : ∀ x, sc.items.lookup x ≠ none → look (key x) = []
+  terms : Terms l
+  binders : ∀ v, l.binders.contains v = true → ∃ x ∈ bound, ∃ T, v = ⟨.boundVar x T⟩
+  vars : ∀ v ∈ sc.binders, ∃ x ∈ bound, v.1 = native_string_lit x
+
+variable {E : Env} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
+  {bound : List String}
+
+theorem yields_lookup (a : String) :
+    Yields E (Telos.Frontend.Elab.lookup E.commands l a) (· = meanings E l (canon a)) := by
+  unfold Telos.Frontend.Elab.lookup meanings
+  dsimp only
+  cases l.bindings.find? (canon a) with
+  | some e => exact yields_pure rfl
+  | none => exact yields_globalEntries _
+
+/-- The entries that can be terms, as a list of terms. -/
+theorem yields_filterMapM {α β : Type} {f : α → M (Option β)} {P : β → Prop} : ∀ {xs : List α},
+    (∀ x ∈ xs, Yields E (f x) (fun o => ∀ b, o = some b → P b)) →
+      Yields E (xs.filterMapM f) (fun ys => ∀ y ∈ ys, P y)
+  | [], _ => by rw [List.filterMapM_nil]; exact yields_pure (by simp)
+  | x :: xs, h => by
+    rw [List.filterMapM_cons]
+    refine (h x (by simp)).bind fun o ho => ?_
+    have ih := yields_filterMapM (xs := xs) fun y hy => h y (by simp [hy])
+    cases o with
+    | none => exact ih
+    | some b =>
+      exact ih.bind fun ys hys => yields_pure fun y hy => by
+        rcases List.mem_cons.mp hy with rfl | hy
+        · exact ho _ rfl
+        · exact hys y hy
+
+theorem filterMapM_none {α β : Type} {f : α → M (Option β)} : ∀ {xs : List α},
+    (∀ x ∈ xs, f x = pure none) → xs.filterMapM f = pure []
+  | [], _ => List.filterMapM_nil
+  | x :: xs, h => by
+    rw [List.filterMapM_cons, h x (by simp), pure_bind]
+    exact filterMapM_none fun y hy => h y (by simp [hy])
+
+theorem filterMapM_one {α β : Type} {f : α → M (Option β)} {x : α} {y : β} (h : f x = pure (some y)) :
+    [x].filterMapM f = pure [y] := by
+  rw [List.filterMapM_cons, List.filterMapM_nil, h]
+  rfl
+
+theorem yields_fail {α β : Type} {e : String} {f : α → M β} {P : β → Prop} :
+    Yields E (throw e >>= f) P :=
+  Yields.bind (P := fun _ => False) yields_throw fun _ h => h.elim
+
+theorem yields_atom_some {a : String} {n : Node} (h : meanings E l (canon a) = [.term n])
+    (ho : look (canon a) = []) : Yields E (Telos.Frontend.Elab.atom E.commands l a) (· = n) := by
+  unfold Telos.Frontend.Elab.atom
+  refine (yields_lookup a).bind fun es hes => ?_
+  rw [hes, h, opTable_look, ho, filterMapM_one (x := Entry.term n) (y := n) (by rfl)]
+  dsimp only [List.head?_cons]
+  refine (yields_pure (P := (· = [n])) rfl).bind fun bound hb => ?_
+  subst hb
+  refine yields_ite (fun _ => yields_fail) fun _ => ?_
+  refine Yields.bind (P := (· = none)) ?_ fun op hop => ?_
+  · refine Yields.tryCatch (yields_pure rfl) fun e => ?_
+    exact yields_pure rfl
+  · rw [hop]
+    exact yields_pure rfl
+
+theorem yields_atom_none {a x : String} (h : ∀ e ∈ meanings E l (canon a), e.isSort = true) (hx : canon a = x)
+    (hp : ∀ d ∈ look x, isPlain d = true) :
+    Yields E (Telos.Frontend.Elab.atom E.commands l a) (fun n => opNode x [] = some n ∨
+      ∃ m, Telos.Frontend.Elab.literal a = some m ∧ n = if E.real then realNode m else m) := by
+  unfold Telos.Frontend.Elab.atom
+  refine (yields_lookup a).bind fun es hes => ?_
+  rw [← hes] at h
+  rw [filterMapM_none (xs := es)]
+  · dsimp only
+    split
+    · exact yields_fail
+    · refine (yields_pure (P := (· = [])) rfl).bind fun bound hb => ?_
+      subst hb
+      refine yields_ite (fun _ => yields_fail) fun _ => ?_
+      refine Yields.bind (P := fun o => ∀ n, o = some n → opNode x [] = some n) ?_ fun op hop => ?_
+      · refine Yields.tryCatch ?_ fun e => ?_
+        · have := yields_opAtom (E := E) E.commands a x hp
+          rw [hx]
+          generalize opTable[x]? = o at this ⊢
+          exact this
+        · exact yields_throw
+      · cases op with
+        | some n => exact yields_pure (.inl (hop n rfl))
+        | none =>
+          dsimp only [Option.toList_none, List.append_nil]
+          change Yields E (match Telos.Frontend.Elab.literal a with | some n => _ | _ => _) _
+          split
+          · rename_i m hm
+            refine Yields.bind (yields_get (P := fun s => s.realNumerals = E.real) fun s hs => hs.real) fun s hs => ?_
+            rw [hs]
+            refine yields_ite (fun hr => (yields_toReal m).mono fun n hn => ?_) fun hr =>
+              (yields_intern m).mono fun n hn => ?_
+            · exact .inr ⟨m, hm, by rw [hn, ite_eq_left hr]⟩
+            · exact .inr ⟨m, hm, by rw [hn, ite_eq_right hr]⟩
+          · exact yields_throw
+  · intro e he
+    have := h e he
+    cases e <;> first | rfl | contradiction
+
+/-! ## Atoms -/
+
+/-- A symbol of a term that the theorem covers: one that the text declares or binds, or an operator
+other than `tuple`. -/
+def okSymbol (a : String) : Bool :=
+  match symbolName a with
+  | none => false
+  | some x => okName a && x != "tuple" && (Telos.Frontend.Elab.literal (unquote a)).isNone &&
+      (key x == x || (look x).isEmpty)
+
+theorem okSymbol_ok {a x : String} (h : okSymbol a = true) (hx : symbolName a = some x) :
+    NameOk a x ∧ x ≠ "tuple" ∧ (key x = x ∨ look x = []) ∧ Telos.Frontend.Elab.literal (unquote a) = none := by
+  unfold okSymbol at h
+  rw [hx] at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, beq_iff_eq, List.isEmpty_iff,
+    Option.isNone_iff_eq_none] at h
+  exact ⟨okName_ok h.1.1.1 hx, h.1.1.2, h.2, h.1.2⟩
+
+theorem builders_look : ∀ x ∈ LogosTheories.builders.map (·.1), look x ≠ [] := by
+  decide +kernel
+
+/-- An operator that Noesis reads has its own name for Telos. -/
+theorem builder_key {a x : String} {g : LogosTheories.Builder} (h : okSymbol a = true)
+    (hx : symbolName a = some x) (hg : TelosTheories.builder x = some g) :
+    canon (unquote a) = x ∧ ∀ d ∈ look x, isPlain d = true := by
+  obtain ⟨h1, h2, h3, -⟩ := okSymbol_ok h hx
+  obtain ⟨g', h4, -⟩ := Option.map_eq_some_iff.mp hg
+  have := h3.resolve_right (builders_look x (List.mem_map.mpr ⟨_, mem_of_lookup h4, rfl⟩))
+  exact ⟨h1.canon.trans this, builder_plain hg h2⟩
+
+theorem builder_builds {x : String} {g : LogosTheories.Builder} (h : TelosTheories.builder x = some g)
+    (M : SmtModel) : ∃ m, LogosTheories.Builds M m g :=
+  let ⟨m, _, h⟩ := LogosTheories.Dialect.builder_agrees h M
+  ⟨m, h⟩
+
+theorem const_shows {c : Telos.Const} {t : SmtTerm} (h : (Node.const c).toSmt = t)
+    (hc : ∀ i, t = .Numeral i → c = .integer i) (f : List LogosTheories.Variable) (k : Nat) :
+    Shows (.const c) ⟨t, __smtx_typeof t, f, k⟩ := by
+  intro T hT
+  exact ⟨⟨h, fun i hi => by rw [hc i hi]⟩, (typeof_toSmt hT).symm.trans (congrArg _ h)⟩
+
+theorem literal_real {v : SmtLib.Literal} {t : SmtTerm} (h : LogosTheories.literalTerm v = some t) (i : Int) :
+    t ≠ .Numeral i := by
+  cases v <;> simp only [LogosTheories.literalTerm] at h
+  · obtain rfl := Option.some.inj h; simp
+  · obtain rfl := Option.some.inj h; simp
+  · split at h
+    · obtain rfl := Option.some.inj h; simp
+    · contradiction
+
+/-- A constant that is not an integer stays as it is. -/
+theorem realNode_const {c : Telos.Const} {v : SmtLib.Literal} {t : SmtTerm}
+    (h : LogosTheories.literalTerm v = some t) (hc : (Node.const c).toSmt = t) : realNode (.const c) = .const c := by
+  unfold realNode
+  split
+  · rfl
+  · rename_i hi
+    have := typeof_toSmt (n := .const c) (T := .integer) (by simpa using hi)
+    rw [hc] at this
+    exfalso
+    cases v <;> simp only [LogosTheories.literalTerm] at h
+    · obtain rfl := Option.some.inj h
+      simp [__smtx_typeof, TypeNode.asTy] at this
+    · obtain rfl := Option.some.inj h
+      simp only [__smtx_typeof, TypeNode.asTy] at this
+      generalize native_and _ _ = b at this
+      cases b <;> simp [native_ite] at this
+    · split at h
+      · obtain rfl := Option.some.inj h
+        simp only [__smtx_typeof, TypeNode.asTy] at this
+        generalize native_string_valid _ = b at this
+        cases b <;> simp [native_ite] at this
+      · contradiction
+
+theorem realNode_integer (i : Int) : realNode (.const (.integer i)) = .const (.rational i) := by
+  have : (Node.const (.integer i)).checkedType = some .integer := by
+    rw [Node.checkedType, Node.checkType.eq_def]
+    rfl
+  unfold realNode
+  rw [this]
+  rfl
+
+/-- A name that is not a symbol of the text. -/
+theorem meanings_constant (hs : InScope E scope sc l bound) {a : String} {n : Node}
+    (h : Telos.Frontend.Elab.literal a = some n) : meanings E l a = [] := by
+  by_cases hm : meanings E l a = []
+  · exact hm
+  · have := hs.names a hm
+    rw [h] at this
+    contradiction
+
+theorem yields_symbol (hs : InScope E scope sc l bound) {a x : String} {r : Read} (hx : symbolName a = some x)
+    (hok : okSymbol a = true) (h : LogosTheories.readAtom sc a = some r) (hn : numeralValue a = none) :
+    Yields E (Telos.Frontend.Elab.atom E.commands l (unquote a)) (Shows · r) := by
+  obtain ⟨ha, -, -, hlit⟩ := okSymbol_ok hok hx
+  simp only [LogosTheories.readAtom, hn, hx] at h
+  have hi := hs.items x ha.name
+  have ho := hs.operators x
+  rw [← ha.canon] at hi ho
+  cases hl : sc.items.lookup x with
+  | some i =>
+    rw [hl] at h hi
+    replace ho := ho (by rw [hl]; simp)
+    cases i with
+    | value r' =>
+      obtain rfl := Option.some.inj h
+      obtain ⟨n, h1, -, h2⟩ := hi
+      exact (yields_atom_some h1 ho).mono fun m hm => hm ▸ h2
+    | term r' =>
+      obtain rfl := Option.some.inj h
+      obtain ⟨n, h1, h2⟩ := hi
+      exact (yields_atom_some h1 ho).mono fun m hm => hm ▸ h2
+    | function => contradiction
+  | none =>
+    rw [hl] at h hi
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨g, hg, h⟩ := h
+    obtain ⟨h1, h2⟩ := builder_key hok hx hg
+    refine (yields_atom_none hi h1 h2).mono fun n hn => ?_
+    rcases hn with hn | ⟨m, hm, -⟩
+    · exact build_shows (builder_builds hg) (operators_right hg (okSymbol_ok hok hx).2.1)
+        (fun h1 h2 => typed_op hg h1 h2) .nil hn h
+    · rw [hlit] at hm
+      contradiction
+
+/-- **Telos reads an atom as Noesis does.** -/
+theorem yields_atom (hs : InScope E scope sc l bound) {a : String} {r : Read}
+    (hr : Means E.real scope sc (.atom a) r) (hok : (symbolName a).isSome → okSymbol a = true) :
+    Yields E (Telos.Frontend.Elab.atom E.commands l (unquote a)) (Shows · r) := by
+  obtain ⟨F, F', h1, h2, h3⟩ := hr
+  obtain ⟨rfl, hc⟩ := term_atom h1
+  obtain rfl := expands_atom h2
+  have constant : (numeralValue a).isSome ∨ (literalValue a).isSome → Telos.Frontend.Elab.literal a ≠ none →
+      Yields E (Telos.Frontend.Elab.atom E.commands l (unquote a)) (fun n =>
+        ∃ m, Telos.Frontend.Elab.literal a = some m ∧ n = if E.real then realNode m else m) := by
+    intro hc hl
+    obtain ⟨h4, h5⟩ := constant_plain hc
+    rw [h4]
+    obtain ⟨m, hm⟩ := Option.ne_none_iff_exists'.mp hl
+    have := yields_atom_none (E := E) (l := l) (a := a) (by rw [h5, meanings_constant hs hm]; simp) h5
+      (by rw [look_constant hc]; simp)
+    refine this.mono fun n hn => hn.resolve_left fun hn => ?_
+    unfold opNode at hn
+    rw [look_constant hc] at hn
+    contradiction
+  cases hn : numeralValue a with
+  | some n =>
+    refine (constant (.inl (by rw [hn]; rfl)) (by rw [numeral_ok hn]; simp)).mono fun m hm => ?_
+    obtain ⟨m', h4, rfl⟩ := hm
+    rw [numeral_ok hn] at h4
+    obtain rfl := Option.some.inj h4
+    cases hreal : E.real with
+    | false =>
+      simp only [hreal, hn, LogosTheories.read, LogosTheories.readAtom, Bool.false_eq_true, false_and, ite_false,
+        Option.some.injEq] at h3 ⊢
+      subst h3
+      have h5 : (Node.const (.integer n)).toSmt = .Numeral n := by simp only [Node.toSmt, Node.toEo, Telos.Const.toEo]; rfl
+      exact const_shows h5 (fun i hi => by rw [SmtTerm.Numeral.inj hi]) _ _
+    | true =>
+      obtain ⟨h5, h6, d, h7, h8⟩ := numeral_point hn
+      simp only [hreal, hn, Option.isSome_some, and_self, ite_true] at h3
+      obtain ⟨v, t, h9, h10, rfl⟩ := read_literal h5 h6 h3
+      rw [h7] at h9
+      obtain rfl := Option.some.inj h9
+      obtain rfl := Option.some.inj h10
+      have h11 : (Node.const (.rational ((n : Int) : Rat))).toSmt = .Rational (mkRat d (10 ^ 1)) := by
+        rw [h8]
+        simp only [Node.toSmt, Node.toEo, Telos.Const.toEo]
+        rfl
+      rw [ite_eq_left rfl, realNode_integer]
+      exact const_shows h11 (by simp) _ _
+  | none =>
+    simp only [hn, Option.isSome_none, Bool.false_eq_true, and_false, ite_false] at h3
+    cases hx : symbolName a with
+    | some x => exact yields_symbol hs hx (hok (by rw [hx]; rfl)) h3 hn
+    | none =>
+      obtain ⟨v, t, h4, h5, rfl⟩ := read_literal hn hx h3
+      obtain ⟨c, h7, h8, h9⟩ := literal_ok h4 h5
+      refine (constant (.inr (by rw [h4]; rfl)) (by rw [h7]; simp)).mono fun m hm => ?_
+      obtain ⟨m', h6, rfl⟩ := hm
+      rw [h7] at h6
+      obtain rfl := Option.some.inj h6
+      rw [realNode_const h5 h9, ite_self]
+      exact const_shows h9 (fun i hi => absurd hi (literal_real h5 i)) _ _
+
+end Noesis.TelosAtoms

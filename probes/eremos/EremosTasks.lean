@@ -125,17 +125,6 @@ theorem start_app {s : String} {args : List Eremos.Sexp} (hb : Simple b)
         refine ⟨rfl, ha, hl, _, rfl, .operator hg ho ?_⟩
         cases greatest <;> simp [allowed] at hn ⊢ <;> omega
 
-theorem start_numeral {n : Nat} (hr : b.realNumerals = false)
-    (h : start (.numeral n) l b = .ok (r, b')) :
-    ∃ i, r = .inl (.term i) ∧ Eremos.Reader.mkInt n b = .ok (i, b') := by
-  rw [start] at h
-  obtain ⟨i, b1, h1, h⟩ := bind_ok.mp h
-  obtain ⟨_, _, h2, h1⟩ := bind_ok.mp h1
-  obtain ⟨rfl, rfl⟩ := get_ok.mp h2
-  rw [hr] at h1
-  obtain ⟨rfl, rfl⟩ := pure_ok.mp h
-  exact ⟨i, rfl, h1⟩
-
 /-- What the symbol `s` is by itself. -/
 inductive Stands (b : Builder) (l : Locals) (s : String) : Item → Builder → Prop
   | bound {i : Item} (h : l.names[s]? = some i) : Stands b l s i b
@@ -527,9 +516,9 @@ theorem start_ok {b b' : Builder} {l : Locals} {r : Sum Item (List Task)} {t : E
     exact .app ha hl ht
   · exact (malformed_ok.mp h).elim
 
-variable {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
+variable {real : Bool} {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
 
-theorem Agree.simple {b : Builder} (h : Agree scope n items b) : Simple b where
+theorem Agree.simple {b : Builder} (h : Agree real scope n items b) : Simple b where
   names x g hg := by
     have := h.names x g hg
     generalize items.lookup x = i at this
@@ -539,8 +528,8 @@ theorem Agree.simple {b : Builder} (h : Agree scope n items b) : Simple b where
     · exact .inr (.inr ⟨_, rfl⟩)
   checking := h.checking
 
-theorem Agree.after {b b' : Builder} (h : Agree scope n items b) (ha : After b b') :
-    Agree scope n items b' := by
+theorem Agree.after {b b' : Builder} (h : Agree real scope n items b) (ha : After b b') :
+    Agree real scope n items b' := by
   have hn := ha.names
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _⟩ := b'
   simp only [SameNames, Builder.mk.injEq, true_and] at hn
@@ -556,16 +545,15 @@ theorem Agree.after {b b' : Builder} (h : Agree scope n items b) (ha : After b b
     nodes := fun x i hi => Nat.lt_of_lt_of_le (h.nodes x i hi) ha.adds.nodes.size }
 
 /-- After some steps the names still agree, and nodes were only added. -/
-def Goes (scope : SortScope) (n : Nat) (items : List (String × LogosTheories.Item))
+def Goes (real : Bool) (scope : SortScope) (n : Nat) (items : List (String × LogosTheories.Item))
     (b b' : Builder) : Prop :=
-  Agree scope n items b' ∧ Adds b b'
+  Agree real scope n items b' ∧ Adds b b'
 
-theorem Goes.trans {b b1 b' : Builder} (h : Goes scope n items b b1) (h' : Goes scope n items b1 b')
-    :
-    Goes scope n items b b' := ⟨h'.1, h.2.trans h'.2⟩
+theorem Goes.trans {b b1 b' : Builder} (h : Goes real scope n items b b1)
+    (h' : Goes real scope n items b1 b') : Goes real scope n items b b' := ⟨h'.1, h.2.trans h'.2⟩
 
-theorem After.goes {b b' : Builder} (ha : After b b') (h : Agree scope n items b) :
-    Goes scope n items b b' :=
+theorem After.goes {b b' : Builder} (ha : After b b') (h : Agree real scope n items b) :
+    Goes real scope n items b b' :=
   ⟨Agree.after h ha, ha.adds⟩
 
 section

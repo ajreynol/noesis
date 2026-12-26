@@ -21,7 +21,8 @@ open SmtLib (symbolName numeralValue literalValue)
 open SmtLib.Syntax (SortScope SortedVar Expr)
 open EremosNames (Agree SameName)
 open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
-open EremosSorts (Expands atomOf_symbol atomOf_numeral ofSexp_reserved)
+open EremosSorts (atomOf_symbol atomOf_numeral ofSexp_reserved)
+open ReaderSyntax
 open EremosSyntax
 open LogosTheories (Read Scope build)
 
@@ -136,15 +137,15 @@ theorem InScope.held {items : List (String × LogosTheories.Item)} {sc : Scope} 
   let ⟨_, _, hs⟩ := h.bound x j hj
   hs.valid hb
 
-variable {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
+variable {real : Bool} {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
 
 /-- **A name that both read stands for the same term.** -/
 theorem symbol_shows {sc : Scope} {l : Locals} {b b' : Builder} {x : String} {j : Item} {r : Read}
-    (ha : Agree scope n items b) (hs : InScope items sc l b) (h : Stands b l x j b')
+    (ha : Agree real scope n items b) (hs : InScope items sc l b) (h : Stands b l x j b')
     (hr : (match sc.items.lookup x with
       | some (.value r) | some (.term r) => some r
       | some (.function ..) => none
-      | none => do build (← EremosTerms.builder x) []) = some r) : Goes scope n items b b' ∧
+      | none => do build (← EremosTerms.builder x) []) = some r) : Goes real scope n items b b' ∧
           Shows b' j r := by
   have hg := (stands_goes ha (hs.held ha.good) h).1
   refine ⟨hg, ?_⟩
@@ -227,14 +228,14 @@ arguments. -/
 theorem applies_shows {b0 b : Builder} {s : String} {k c : Nat} {task : Task} {tasks : List Task}
     {is done : List Item}
     {R : Item × Builder} {rs : List Read} {r : Read} {bs : List LogosTheories.Variable}
-      (ha0 : Agree scope n items b0)
-    (ha : Agree scope n items b) (ht : Applies b0 s k task) (hk : is.length = k)
+      (ha0 : Agree real scope n items b0)
+    (ha : Agree real scope n items b) (ht : Applies b0 s k task) (hk : is.length = k)
        (hv : List.Forall₂ (Shows b) is rs)
     (hr : (match items.lookup s with
       | some i => i.applyTo bs rs
       | none => do build (← EremosTerms.builder s) rs c) = some r)
     (h : run (task :: tasks) (is.reverse ++ done) b = .ok R) :
-    ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes scope n items b b1 ∧ Shows b1 i r := by
+    ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Shows b1 i r := by
   have htake : ((is.reverse ++ done).take k).reverse = is := by
     rw [List.take_left' (by simpa using hk), List.reverse_reverse]
   have hdrop : (is.reverse ++ done).drop k = done := List.drop_left' (by simpa using hk)
@@ -296,50 +297,24 @@ theorem applies_shows {b0 b : Builder} {s : String} {k c : Nat} {task : Task} {t
     · rw [← List.mem_reverse, htake] at hr
       simp at hr
 
-/-- Noesis reads the text `x` as `r`. -/
-def Means (scope : SortScope) (sc : Scope) (x : Sexp) (r : Read) : Prop :=
-  ∃ F F', SmtLib.Syntax.term x = some F ∧ ExpandsTerm scope F F' ∧ LogosTheories.read sc F' = some r
-
 /-- Where Noesis reads `x` and Eremos does too, it is the same term. -/
-def ReadsSame (scope : SortScope) (n : Nat) (items : List (String × LogosTheories.Item))
+def ReadsSame (real : Bool) (scope : SortScope) (n : Nat) (items : List (String × LogosTheories.Item))
     (x : Sexp) : Prop :=
   ∀ {sc : Scope} {l : Locals} {b : Builder} {tasks : List Task} {done : List Item}
     {R : Item × Builder} {r : Read},
-    Agree scope n items b → InScope items sc l b → Means scope sc x r →
+    Agree real scope n items b → InScope items sc l b → Means real scope sc x r →
       run (.read (ofSexp x) l :: tasks) done b = .ok R →
-    ∃ j b1, run tasks (j :: done) b1 = .ok R ∧ Goes scope n items b b1 ∧ Shows b1 j r
+    ∃ j b1, run tasks (j :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Shows b1 j r
 
 /-! ## Lists of terms -/
 
-theorem means_all {sc : Scope} : ∀ {xs : List Sexp} {es es' : List Expr} {rs : List Read},
-    SmtLib.Syntax.terms xs = some es → ExpandsTerms scope es es' → LogosTheories.readAll sc es' =
-      some rs →
-    List.Forall₂ (Means scope sc) xs rs
-  | [], es, es', rs, h1, h2, h3 => by
-    simp only [SmtLib.Syntax.terms, Option.some.injEq] at h1
-    subst h1
-    cases h2
-    simp only [LogosTheories.readAll, Option.some.injEq] at h3
-    subst h3
-    exact .nil
-  | x :: xs, es, es', rs, h1, h2, h3 => by
-    simp only [SmtLib.Syntax.terms, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h1
-    obtain ⟨F, hF, Fs, hFs, rfl⟩ := h1
-    cases h2 with
-    | cons h4 h5 =>
-      simp only [LogosTheories.readAll, Option.bind_eq_bind, Option.bind_eq_some_iff,
-        Option.some.injEq] at h3
-      obtain ⟨r, hr, rs, hrs, rfl⟩ := h3
-      exact .cons ⟨F, _, hF, h4, hr⟩ (means_all hFs h5 hrs)
-
 theorem reads_shown {l : Locals} {sc : Scope} {tasks : List Task} {R : Item × Builder} :
     ∀ {xs : List Sexp} {rs : List Read} {b : Builder} {done : List Item},
-      (∀ x ∈ xs, ReadsSame scope n items x) →
-    Agree scope n items b → InScope items sc l b → List.Forall₂ (Means scope sc) xs rs →
+      (∀ x ∈ xs, ReadsSame real scope n items x) →
+    Agree real scope n items b → InScope items sc l b → List.Forall₂ (Means real scope sc) xs rs →
     run ((xs.map ofSexp).map (.read · l) ++ tasks) done b = .ok R →
     ∃ (is : List Item) (b1 : Builder), run tasks (is.reverse ++ done) b1 = .ok R ∧
-      Goes scope n items b b1 ∧
+      Goes real scope n items b b1 ∧
       List.Forall₂ (Shows b1) is rs
   | [], _, b, done, _, ha, _, .nil, h => ⟨[], b, h, ⟨ha, .refl b⟩, .nil⟩
   | x :: xs, _, b, done, hx, ha, hs, .cons hr hrs, h => by
@@ -383,25 +358,6 @@ theorem symbol_none {a : String} {t : Eremos.Sexp} (h : atomOf a.toList = t)
   | some n => rcases atomOf_symbol hn with h' | ⟨h', -⟩
               · exact absurd (h.symm.trans h') (h1 n)
               · exact absurd (h.symm.trans h') (h2 n)
-
-/-- What `readAtom` makes of an atom that is neither a numeral nor a symbol. -/
-theorem read_literal {sc : Scope} {a : String} {r : Read} (h1 : numeralValue a = none)
-    (h2 : symbolName a = none)
-    (h : LogosTheories.read sc (.atom a) = some r) :
-    ∃ v t, literalValue a = some v ∧ LogosTheories.literalTerm v = some t ∧
-      r = ⟨t, __smtx_typeof t, [], 1⟩ := by
-  simp only [LogosTheories.read, LogosTheories.readAtom, h1, h2, Option.bind_eq_bind,
-    Option.bind_eq_some_iff] at h
-  obtain ⟨v, hv, t, ht, h⟩ := h
-  split at h
-  · contradiction
-  · exact ⟨v, t, hv, ht, (Option.some.inj h).symm⟩
-
-theorem atom_cases {a : String} {F : Expr} (h : SmtLib.Syntax.term (.atom a) = some F)
-    (h1 : numeralValue a = none)
-    (h2 : symbolName a = none) : ∃ v, literalValue a = some v := by
-  obtain ⟨-, h⟩ := term_atom h
-  simpa [h1, h2, Option.isSome_iff_exists] using h
 
 theorem literal_atom {a : String} {v : SmtLib.Literal} (h : literalValue a = some v) :
     atomOf a.toList = .other a ∨ ∃ s, atomOf a.toList = .string s := by
@@ -447,9 +403,9 @@ theorem InScope.replace {b : Builder} : ∀ {rs : List (String × Read)} {is : L
 theorem means_let {sc : Scope} : ∀ {ys : List Sexp} {bs : List (String × Eremos.Sexp)}
     {ds ds' : List (String × Expr)}
     {rs : List (String × Read)}, ofSexps ys = bs.map binding → SmtLib.Syntax.bindings ys = some ds →
-    ExpandsBindings scope ds ds' → LogosTheories.readBindings sc ds' = some rs →
+    ExpandsBindings real scope ds ds' → LogosTheories.readBindings sc ds' = some rs →
     ∃ zs : List Sexp, zs.map ofSexp = bs.map (·.2) ∧ rs.map (·.1) = bs.map (·.1) ∧
-      List.Forall₂ (Means scope sc) zs (rs.map (·.2)) ∧ ∀ z ∈ zs, sizeOf z < sizeOf ys
+      List.Forall₂ (Means real scope sc) zs (rs.map (·.2)) ∧ ∀ z ∈ zs, sizeOf z < sizeOf ys
   | [], [], ds, ds', rs, _, h1, h2, h3 => by
     simp only [SmtLib.Syntax.bindings, Option.some.injEq] at h1
     subst h1
@@ -514,10 +470,10 @@ theorem binds_same {f : Scope → Option Read} {xs : List Eremos.Sexp} {l l' : L
     {b b' : Builder} {Ts : List Srt}
     (h : Binds xs l b l' Ts b') : ∀ {ys : List Sexp} {vs vs' : List SortedVar} {sc : Scope}
        {r : Read}, ofSexps ys = xs →
-    ys.mapM SmtLib.Syntax.sortedVar = some vs → ExpandsVars scope vs vs' → Agree scope n items b →
+    ys.mapM SmtLib.Syntax.sortedVar = some vs → ExpandsVars scope vs vs' → Agree real scope n items b →
       InScope items sc l b →
     LogosTheories.readQuantifier f sc vs' = some r →
-    ∃ sc' r0, f sc' = some r0 ∧ InScope items sc' l' b' ∧ Goes scope n items b b' ∧
+    ∃ sc' r0, f sc' = some r0 ∧ InScope items sc' l' b' ∧ Goes real scope n items b b' ∧
       r.term = closed l.depth Ts.zipIdx.reverse r0.term ∧
         ((xs = [] ∧ r = r0) ∨ r.sort = .Bool) := by
   induction h with
@@ -550,7 +506,7 @@ theorem binds_same {f : Scope → Option Read} {xs : List Eremos.Sexp} {l l' : L
       obtain ⟨T', hT', x', hx', ⟨v, inner⟩, hv, r1, hr1, rfl⟩ := h3
       obtain rfl := Option.some.inj (hx'.symm.trans hname)
       subst hz
-      obtain ⟨rfl, -⟩ := EremosSorts.readSort_ok z ha.sorts hS h4 (EremosNames.sort_read hT') hsort
+      obtain ⟨rfl, -⟩ := EremosSorts.readSort_ok z ha.sorts hS h4 (sort_read hT') hsort
       unfold Scope.bind at hv
       dsimp only at hv
       split at hv
@@ -670,11 +626,11 @@ theorem numeral_toNat {a : String} {n : Nat} (h : numeralValue a = some n) : a.t
   have hne : ∀ d : Char, d.isDigit = false → c ≠ d := fun d hd e => by
     rw [e, hd] at hc; contradiction
   have hall : s.all Lexer.isDigit = true := by
-    simpa [EremosSorts.isDigit_eq] using fun d h' => hd.2 d (by simp [hl, h'])
+    simpa [ReaderSyntax.isDigit_eq] using fun d h' => hd.2 d (by simp [hl, h'])
   rw [hl] at h2
   simp only [atomOf, hne '|' (by decide), hne '"' (by decide), hne ':' (by decide),
     hne '#' (by decide),
-    EremosSorts.isDigit_eq, hc, hall, ite_true, ite_false, ha, h1, Option.getD_some,
+    ReaderSyntax.isDigit_eq, hc, hall, ite_true, ite_false, ha, h1, Option.getD_some,
     Eremos.Sexp.numeral.injEq] at h2
   rw [h1, h2]
 
@@ -740,14 +696,6 @@ theorem char_builder {f : String} {is : List String} (hf : symbolName f = some "
     · rfl
     · rw [String.startsWith_string_iff]
       decide
-  · rfl
-
-theorem declared_none {f s : String} {is : List String} (hf : symbolName f = some s) (h1 : s ≠ "is")
-    (h2 : s ≠ "update") :
-    SmtLib.declaredIndexed f is = none := by
-  unfold SmtLib.declaredIndexed
-  split
-  · simp only [hf, Option.bind_eq_bind, Option.bind_some]
   · rfl
 
 end Noesis.EremosNodes

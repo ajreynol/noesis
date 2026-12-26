@@ -54,6 +54,8 @@ private def unsatCases : List (String × String) := [
   ("reals", "(declare-const x Real) (assert (< x 0.5)) (assert (> (* 2 x) 1))"),
   ("numerals in a logic of reals", "(set-logic QF_LRA) (declare-const x Real) (assert (< x 1))
     (assert (> (* 2 x) 2))"),
+  ("only numerals in a logic of reals", "(set-logic QF_LRA) (declare-const x Real)
+    (define-fun half ((y Real)) Real (/ y 2)) (assert (= (+ 1 2) (- 3) (half 1)))"),
   ("division of reals", "(declare-const x Real) (assert (= (/ x 2) (/ 1 3)))
     (assert (distinct x (/ 2 3)))"),
   ("integers and reals", "(declare-const n Int) (declare-const x Real) (assert (= x n))
@@ -121,6 +123,8 @@ private def satCases : List (String × String) := [
     (assert (distinct a (f a) (f (f a))))"),
   ("quoted symbol", "(declare-const |a b| Int) (assert (= |a b| 1))"),
   ("reals", "(declare-const x Real) (assert (< 0 x (/ 1 1000)))"),
+  ("numerals in a logic of reals", "(set-logic QF_LRA) (declare-const x Real)
+    (assert (= (* 2 x) (- 3) (- 3.0)))"),
   ("bit-vectors", "(declare-const x (_ BitVec 4)) (assert (= (bvmul x #x3) #x1))"),
   ("overflow", "(declare-const x (_ BitVec 4)) (assert (bvslt (bvadd x #x1) x))"),
   ("different arrays", "(declare-const a (Array Int Int)) (declare-const b (Array Int Int))
@@ -137,6 +141,10 @@ private def refused : List (String × String × String) := [
   ("differently", "an assertion that is a `distinct` with annotations",
     "(declare-sort U 0) (declare-const a U) (declare-const b U) (declare-const c U)
     (assert (! (distinct a b c) :weight 3))"),
+  ("differently", "Eremos does not know that this logic has no integers",
+    "(set-logic QF_NRAT) (assert (= (+ 1 2) 4))"),
+  ("cannot", "an operator on integers in a logic of reals",
+    "(set-logic QF_LRA) (assert (= (div 7 2) 4))"),
   ("Noesis cannot", "a reserved name", "(declare-const @x Int) (assert (distinct @x @x))"),
   ("Noesis cannot", "a declared name after `as`",
     "(declare-const seq.empty String) (assert (distinct (as seq.empty String) \"\"))"),

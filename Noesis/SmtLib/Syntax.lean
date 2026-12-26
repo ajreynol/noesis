@@ -668,5 +668,82 @@ def expandSorts (cs : List Command) (instances : List Instance := []) : Option (
     if Distinct instances then expandCommands instances [] 0 cs else none
   else some cs
 
+/-! ## Numerals in a logic of reals
+
+SMT-LIB's theory of the reals writes the real `1` as a numeral. The theories with integers write
+it as `1.0`, and `1` is an integer there. So the logic says what a numeral is.
+-/
+
+/-- Whether `y` has the characters `x` in a row. -/
+def contains (x : List Char) : List Char → Bool
+  | [] => x.isEmpty
+  | c :: y => x.isPrefixOf (c :: y) || contains x y
+
+/-- Whether the logic has reals and no integers, such as `QF_UFLRA`. `LIRA`, `NIRA` and cvc5's
+`IRDL` have both. -/
+def realLogic (logic : String) : Bool :=
+  match symbolName logic with
+  | some x =>
+    let has (y : String) := contains y.toList x.toList
+    ["LRA", "NRA", "RDL"].any has && !has "IRDL"
+  | none => false
+
+mutual
+
+/-- The expression with `1.0` for `1`, if `real`. The numerals that are indices stay. -/
+def Expr.numerals (real : Bool) : Expr → Expr
+  | .atom a => .atom (if real ∧ (numeralValue a).isSome then a ++ ".0" else a)
+  | .app f args => .app f (numeralsAll real args)
+  | .indexed f is args => .indexed f is (numeralsAll real args)
+  | .qualified f s args => .qualified f s (numeralsAll real args)
+  | .letE bs body => .letE (numeralsBindings real bs) (body.numerals real)
+  | .forallE vars body => .forallE vars (body.numerals real)
+  | .existsE vars body => .existsE vars (body.numerals real)
+
+def Expr.numeralsAll (real : Bool) : List Expr → List Expr
+  | [] => []
+  | e :: es => e.numerals real :: numeralsAll real es
+
+def Expr.numeralsBindings (real : Bool) : List (String × Expr) → List (String × Expr)
+  | [] => []
+  | (x, e) :: bs => (x, e.numerals real) :: numeralsBindings real bs
+
+end
+
+/-- The commands with `1.0` for `1` wherever the logic has no integers. Before a `set-logic`,
+`real` says if it has none. -/
+def readNumerals (real : Bool) : List Command → List Command
+  | [] => []
+  | .setLogic l :: rest => .setLogic l :: readNumerals (realLogic l) rest
+  | .assertion f :: rest => .assertion (f.numerals real) :: readNumerals real rest
+  | .defineFun x params s body :: rest =>
+    .defineFun x params s (body.numerals real) :: readNumerals real rest
+  | c :: rest => c :: readNumerals real rest
+
+/-- The commands of a file, with its numerals read as its logic says and its sort symbols
+replaced. -/
+def resolve (cs : List Command) (instances : List Instance := []) : Option (List Command) :=
+  expandSorts (readNumerals false cs) instances
+
+mutual
+
+theorem Expr.numerals_false : ∀ e : Expr, e.numerals false = e
+  | .atom a => by simp [Expr.numerals]
+  | .app f args | .indexed f _ args | .qualified f _ args => by
+    simp [Expr.numerals, numeralsAll_false args]
+  | .letE bs body => by
+    simp [Expr.numerals, numeralsBindings_false bs, numerals_false body]
+  | .forallE _ body | .existsE _ body => by simp [Expr.numerals, numerals_false body]
+
+theorem Expr.numeralsAll_false : ∀ es : List Expr, numeralsAll false es = es
+  | [] => rfl
+  | e :: es => by rw [numeralsAll, numerals_false e, numeralsAll_false es]
+
+theorem Expr.numeralsBindings_false : ∀ bs : List (String × Expr), numeralsBindings false bs = bs
+  | [] => rfl
+  | (x, e) :: bs => by rw [numeralsBindings, numerals_false e, numeralsBindings_false bs]
+
+end
+
 end Syntax
 end Noesis.SmtLib

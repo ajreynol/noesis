@@ -18,8 +18,8 @@ fixes the elements of each declared sort, the functions there are, and what
 some model, as SMT-LIB asks.
 
 **Numerals in real positions.** In a logic with no integers, SMT-LIB writes `1` for
-the real. With integers, `(< x 1)` for a real `x` is not well sorted, but solvers accept
-it. Here a numeral is always an integer, and an integer is read as a real where a real is
+the real, and `Syntax.resolve` has put `1.0` for it. With integers, `(< x 1)` for a real `x`
+is not well sorted, but solvers accept it. Here an integer is read as a real where a real is
 needed: with a real argument of the same arithmetic operator, `=`, `distinct` or `ite`; in
 `/`; as an argument of a function, or an index or element of an array, of reals; and as the
 result of a `define-fun` of sort `Real`.

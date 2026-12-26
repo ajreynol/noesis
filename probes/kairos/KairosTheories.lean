@@ -18,7 +18,7 @@ open Smtm SmtEval LogosTheories
 
 /-- Logos's parser reads `(- 1)` for a real as the opposite of a constant, and `(and p)` as
 `(and p true)`. -/
-instance : Dialect := cpc { negativeConstants := false, dropsUnits := false, castsInside := true }
+instance : Dialect := cpc { dropsUnits := false, castsInside := true }
 
 /-- Logos's parser numbers the symbols from 1, in the order they are declared. -/
 def naming (n : Nat) (_ : String) : native_String := native_uconst_id (n + 1)

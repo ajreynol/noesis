@@ -574,5 +574,9 @@ def main : IO Unit := do
   checkPair "integer in a real position" mixed "(assume @p1 (> x 1))
 (assume @p2 (not (> x 1)))
 (step @p3 false :rule contra :premises (@p1 @p2))" false
+  -- In a logic of reals it is the real 1.
+  checkPair "numeral in a logic of reals" (mixed.replace "ALL" "QF_LRA") "(assume @p1 (> x 1/1))
+(assume @p2 (not (> x 1/1)))
+(step @p3 false :rule contra :premises (@p1 @p2))" true
   checkPair "ill-sorted" "(set-logic ALL) (assert (= #b01 #b001)) (check-sat)"
     "(assume @p1 false)" false

@@ -32,10 +32,17 @@ modules=("$logos_bridge" "$src/TelosSolver.lean")
 if [[ $theories ]]; then
   shift
   modules+=("${logos_reader[@]}" "$logos_instances" "$src/TelosTheories.lean")
+  if [[ "$main" == TheoryTests ]]; then
+    # Proofs about Telos's reader, which the answers do not need yet.
+    modules+=("$reader_syntax" "$src"/Telos{Lexer,State,Nodes,Operators,Table,Literals,Apply,Functions}.lean
+      "$src"/Telos{Names,Typing,Atoms,Applications,Constants,Quantifiers,Scopes,Variables,Terms}.lean
+      "$src"/Telos{Declarations,Commands,Inputs,Script}.lean)
+  fi
 fi
 build_modules "${modules[@]}"
 if [[ "$main" == Coverage ]]; then
   run_coverage Telos "$verification" "$src/Coverage.lean" "$@"
   exit
 fi
+if [[ "$main" == TheoryTests ]]; then lean "$src/ReaderAxioms.lean"; fi
 lean --run "$src/$main.lean" "$@"

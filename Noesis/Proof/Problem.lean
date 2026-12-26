@@ -285,11 +285,11 @@ def readProblemIn (sig : Scope) (Δ : Locals) : List Command → Option Query
 
 /-- What a problem declares and asserts, over the scope `sig` that its signature leaves. -/
 def readProblem (sig : Scope) (problem : List Sexp) : Option Query :=
-  ((SmtLib.Syntax.problem problem).bind SmtLib.Syntax.expandSorts).bind (readProblemIn sig .empty)
+  ((SmtLib.Syntax.problem problem).bind (SmtLib.Syntax.resolve ·)).bind (readProblemIn sig .empty)
 
 /-- Read the first query from text, including both grammar layers. -/
 def readText (sig : Scope) (text : String) : Option Query :=
-  ((SmtLib.Syntax.readProblem text).bind SmtLib.Syntax.expandSorts).bind (readProblemIn sig .empty)
+  ((SmtLib.Syntax.readProblem text).bind (SmtLib.Syntax.resolve ·)).bind (readProblemIn sig .empty)
 
 /-! ## Values
 

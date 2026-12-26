@@ -1,0 +1,284 @@
+import TelosAtoms
+
+/-!
+# The applications that Telos reads
+
+The head of an application is a function that the text declares, or an operator. Telos builds the
+term that Noesis reads if it does so for the arguments.
+-/
+
+namespace Noesis.TelosApplications
+
+set_option autoImplicit false
+
+open Smtm SmtEval
+open SmtLib (symbolName)
+open SmtLib.Syntax (SortScope)
+open ReaderSyntax
+open LogosTheories (Read Item build)
+open Telos (Node Op Kind TypeNode)
+open Telos.Frontend
+open Telos.Frontend.Elab (M Entry canon opTable resolveOp readArgs app)
+
+attribute [local irreducible] opTable
+
+open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosNames TelosAtoms
+
+attribute [local instance] TelosTheories.style
+
+variable {E : Env} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
+  {bound : List String}
+
+/-! ## Loops -/
+
+/-- A loop over `xs`. `I` is what holds of the elements that remain and of the state. -/
+theorem yields_loop {α β : Type} {I : List α → β → Prop} : ∀ {xs : List α} {init : β}
+    {f : (a : α) → a ∈ xs → β → M (ForInStep β)}, I xs init →
+    (∀ a rest b (ha : a ∈ xs), I (a :: rest) b → Yields E (f a ha b) (fun s => ∃ b', s = .yield b' ∧ I rest b')) →
+    Yields E (forIn' xs init f) (I [])
+  | [], init, f, h0, _ => by rw [List.forIn'_nil]; exact yields_pure h0
+  | x :: xs, init, f, h0, h => by
+    rw [List.forIn'_cons]
+    refine (h x xs init (by simp) h0).bind fun s hs => ?_
+    obtain ⟨b', rfl, hb⟩ := hs
+    exact yields_loop hb fun a rest b ha hi => h a rest b (List.mem_cons_of_mem _ ha) hi
+
+/-- A change to the parts of the state that the theorem does not mention. -/
+theorem yields_before {f : Telos.Frontend.Elab.State → Array Node} :
+    Yields E (modify fun s => { s with before := f s }) (fun _ => True) :=
+  yields_modify (fun _ hs => ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars⟩)
+    trivial
+
+theorem yields_readArgs {ts : List Telos.Sexp} {rs : List Read} {read : (t : Telos.Sexp) → t ∈ ts → M Node}
+    (h : List.Forall₂ (fun t r => ∀ ht, Yields E (read t ht) (Shows · r)) ts rs) :
+    Yields E (readArgs ts read) (fun cs => List.Forall₂ Shows cs.toList rs) := by
+  unfold readArgs
+  refine (yields_get (P := fun _ => True) fun _ _ => trivial).bind fun s _ => ?_
+  dsimp only
+  refine Yields.bind (P := fun cs => List.Forall₂ Shows cs.toList rs) ?_ fun cs hcs => ?_
+  · refine (yields_loop (I := fun rest cs => ∃ rs1 rs2, List.Forall₂ Shows cs.toList rs1 ∧
+      List.Forall₂ (fun t r => ∀ ht, Yields E (read t ht) (Shows · r)) rest rs2 ∧ rs = rs1 ++ rs2) ?_ ?_).mono ?_
+    · exact ⟨[], rs, by simp, h, rfl⟩
+    · rintro a rest cs ha ⟨rs1, rs2, h1, h2, rfl⟩
+      obtain _ | ⟨h3, h4⟩ := h2
+      refine (h3 ha).bind fun n hn => yields_before.bind fun _ _ => yields_pure ⟨_, rfl, ?_⟩
+      exact ⟨rs1 ++ [_], _, by simpa using List.rel_append h1 (.cons hn .nil), h4, by simp⟩
+    · rintro cs ⟨rs1, rs2, h1, h2, rfl⟩
+      cases h2
+      simpa using h1
+  · exact yields_before.bind fun _ _ => yields_pure hcs
+
+theorem yields_filterOne {α β : Type} {f : α → M (Option β)} {x : α} {b : β}
+    (h : Yields E (f x) (· = some b)) : Yields E ([x].filterMapM f) (· = [b]) := by
+  rw [List.filterMapM_cons, List.filterMapM_nil]
+  refine h.bind fun o ho => ?_
+  rw [ho]
+  exact yields_pure rfl
+
+/-! ## Applications of a name -/
+
+/-- An operator without indices has no declaration for `(f i x)`. -/
+theorem no_flat {ds : List SmtOps.Decl} (h : ∀ d ∈ ds, isPlain d = true) {m : Nat} :
+    ds.toArray.filter (fun d => decide (d.indexArity > 0) && decide (d.indexArity ≤ m)) = #[] := by
+  rw [Array.filter_eq_empty_iff]
+  intro d hd
+  have := h d (by simpa using hd)
+  simp only [isPlain, Bool.and_eq_true, beq_iff_eq] at this
+  simp [this.1]
+
+variable {xs : List Telos.Sexp} {rs : List Read}
+
+theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read} (hx : symbolName f = some x)
+    (hok : okSymbol f = true) (hr : LogosTheories.readApplication LogosTheories.Dialect.builder sc f rs = some r)
+    (hn : rs ≠ [])
+    {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t < sizeOf (Telos.Sexp.expr (.atom (unquote f) :: xs)) →
+      M Node}
+    {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
+    (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs) :
+    Yields E (app E.commands l (.atom (unquote f)) xs read expand) (Shows · r) := by
+  obtain ⟨ha, htuple, -, -⟩ := okSymbol_ok hok hx
+  have hi := hs.items x ha.name
+  have ho := hs.operators x
+  rw [← ha.canon] at hi ho
+  simp only [LogosTheories.readApplication, hx, Option.bind_eq_bind, Option.bind_some] at hr
+  have hall : ∀ {P : (t : Telos.Sexp) → t ∈ xs → sizeOf t < sizeOf (Telos.Sexp.expr (.atom (unquote f) :: xs))},
+      Yields E (readArgs xs fun t ht => read l t (P t ht)) (fun cs => List.Forall₂ Shows cs.toList rs) :=
+    yields_readArgs (hargs.imp fun t r h ht => h _)
+  unfold Telos.Frontend.Elab.app
+  dsimp only
+  refine (yields_lookup _).bind fun es hes => ?_
+  cases hl : sc.items.lookup x with
+  | some i =>
+    rw [hl] at hr hi
+    replace ho := ho (by rw [hl]; simp)
+    cases i with
+    | function => exact hi.elim
+    | term r0 =>
+      cases rs with
+      | nil => contradiction
+      | cons => contradiction
+    | value r0 =>
+      obtain ⟨n, h1, h2, h3⟩ := hi
+      rw [hes, h1]
+      dsimp only [List.head?_cons]
+      refine hall.bind fun cs hcs => ?_
+      have hne : cs.toList ≠ [] := by
+        intro h
+        rw [h] at hcs
+        cases hcs
+        exact hn rfl
+      refine Yields.bind (P := (· = [castNode (.node .APPLY_UF n) cs])) ?_ fun bound hb => ?_
+      · refine yields_filterOne ?_
+        refine Yields.tryCatch ?_ fun e => yields_throw
+        refine Yields.map ?_
+        unfold Telos.Frontend.Elab.applyEntry
+        dsimp only
+        refine yields_ite (fun h => absurd (by simpa using h) hne) fun _ => ?_
+        exact (yields_mkApp _ _).mono fun m hm => by rw [hm]
+      · subst hb
+        rw [opTable_look, ho]
+        refine Yields.bind (P := (· = none)) (Yields.tryCatch (yields_pure rfl) fun e => yields_pure rfl) fun op hop => ?_
+        subst hop
+        refine Yields.bind (P := (· = [castNode (.node .APPLY_UF n) cs])) ?_ fun bound hb => ?_
+        · exact yields_pure rfl
+        · subst hb
+          refine yields_pure ?_
+          have := apply_shows h2 h3 hcs hne hr
+          simpa using this
+  | none =>
+    rw [hl] at hr hi
+    simp only [Option.bind_eq_some_iff] at hr
+    obtain ⟨g, hg, hr⟩ := hr
+    obtain ⟨h1, h2⟩ := builder_key hok hx hg
+    rw [← hes] at hi
+    split
+    · rename_i h
+      have := hi _ (List.mem_of_mem_head? h)
+      contradiction
+    · refine hall.bind fun cs hcs => ?_
+      have pass : ∀ {op : Option Node}, (∀ n, op = some n → opNode x cs.toList = some n) →
+          Yields E (match Telos.Frontend.Elab.resolve ([] ++ op.toList) with
+            | some n => pure n
+            | none => throw s!"unknown function {unquote f}" : M Node) (Shows · r) := by
+        intro op hop
+        cases op with
+        | none => exact yields_throw
+        | some n =>
+          exact yields_pure (build_shows (builder_builds hg) (operators_right hg htuple)
+            (fun h1 h2 => typed_op hg h1 h2) hcs (hop n rfl) hr)
+      refine Yields.bind (P := (· = [])) ?_ fun bound hb => ?_
+      · rw [filterMapM_none (xs := es)]
+        · exact yields_pure rfl
+        · intro e he
+          have := hi e he
+          cases e <;> first | rfl | contradiction
+      · subst hb
+        rw [h1]
+        refine Yields.bind (P := fun o => ∀ n, o = some n → opNode x cs.toList = some n) ?_ fun op hop => ?_
+        · refine Yields.tryCatch ?_ fun e => yields_throw
+          rw [opTable_look]
+          by_cases hl : look x = []
+          · rw [ite_eq_left hl]
+            exact yields_pure (by simp)
+          rw [ite_eq_right hl]
+          dsimp only
+          split
+          · rename_i d hd
+            refine ((yields_opApp E.commands (unquote f) (h2 d (mem_resolve hd)) _ _).mono fun n hn m hm => ?_).map
+            obtain rfl := Option.some.inj hm
+            unfold opNode
+            rw [show cs.toList.length = cs.size from rfl, hd]
+            exact hn
+          · rw [no_flat h2]
+            exact yields_throw
+        · refine yields_ite (fun _ => ?_) fun _ => pass hop
+          refine Yields.bind (P := (· = [])) ?_ fun bound hb => ?_
+          · rw [filterMapM_none (xs := es)]
+            · exact yields_pure rfl
+            · intro e he
+              have := hi e he
+              cases e <;> first | rfl | contradiction
+          · subst hb
+            exact pass hop
+
+/-! ## Operators with indices -/
+
+theorem resolve_one' {d d' : SmtOps.Decl} {i m : Nat} (h : resolveOp [d].toArray i m = some d') : d' = d := by
+  simpa using mem_resolve h
+
+/-- The indices of an operator, which are numerals. -/
+theorem yields_indices : ∀ {is : List String} {ns : List Int}, LogosTheories.numerals is = some ns →
+    Yields E ((is.map fun i => Telos.Sexp.atom (unquote i)).toArray.mapM Telos.Frontend.Elab.numeralIdx) (· = ns.toArray) := by
+  intro is ns h
+  rw [Array.mapM_eq_mapM_toList]
+  refine Yields.map ?_
+  refine Yields.mono (P := (· = ns)) ?_ fun a h => by rw [h]
+  dsimp only
+  unfold LogosTheories.numerals at h
+  induction is generalizing ns with
+  | nil =>
+    obtain rfl := Option.some.inj h
+    exact yields_pure rfl
+  | cons i is ih =>
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Option.map_eq_some_iff] at h
+    obtain ⟨_, ⟨n, hn, rfl⟩, ms, hms, rfl⟩ := h
+    rw [List.map_cons, List.mapM_cons]
+    refine Yields.bind (P := (· = Int.ofNat n)) ?_ fun a ha => (ih hms).bind fun b hb => yields_pure (by rw [ha, hb])
+    obtain ⟨h1, -⟩ := constant_plain (.inl (by rw [hn]; rfl))
+    obtain ⟨c, cs, hl, hd, rfl⟩ := numeral_digits hn
+    rw [h1, Telos.Frontend.Elab.numeralIdx]
+    have : i = String.ofList (c :: cs) := by rw [← hl, String.ofList_toList]
+    rw [this, TelosLiterals.toInt_digits (by simp) hd]
+    exact yields_pure rfl
+
+theorem indexed_builds {f : String} {is : List String} {g : LogosTheories.Builder}
+    (h : LogosTheories.Dialect.indexedBuilder f is = some g) (M : SmtModel) : ∃ m, LogosTheories.Builds M m g :=
+  let ⟨m, _, h⟩ := LogosTheories.Dialect.indexedBuilder_agrees h M
+  ⟨m, h⟩
+
+theorem yields_indexed {f x : String} {is : List String} {r : Read} (hx : symbolName f = some x)
+    (hcanon : canon (unquote f) = x) (hw : x ∈ indexedNames) {g : LogosTheories.Builder} {k : Nat}
+    (hg : LogosTheories.Dialect.indexedBuilder f is = some g) (hr : build g rs k = some r)
+    {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t < sizeOf (Telos.Sexp.expr
+      (.expr (.atom "_" :: .atom (unquote f) :: is.map fun i => .atom (unquote i)) :: xs)) → M Node}
+    {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
+    (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs) :
+    Yields E (app E.commands l (.expr (.atom "_" :: .atom (unquote f) :: is.map fun i => .atom (unquote i))) xs
+      read expand) (Shows · r) := by
+  obtain ⟨k, ns, h1, h2, h3⟩ := indexed_right hx hg hw
+  have hall : ∀ {P : (t : Telos.Sexp) → t ∈ xs → sizeOf t < sizeOf (Telos.Sexp.expr
+      (.expr (.atom "_" :: .atom (unquote f) :: is.map fun i => .atom (unquote i)) :: xs))},
+      Yields E (readArgs xs fun t ht => read l t (P t ht)) (fun cs => List.Forall₂ Shows cs.toList rs) :=
+    yields_readArgs (hargs.imp fun t r h ht => h _)
+  unfold Telos.Frontend.Elab.app
+  dsimp only
+  split
+  · contradiction
+  · rename_i heq _
+    obtain ⟨-, h4⟩ := List.cons.inj (Telos.Sexp.expr.inj heq)
+    obtain ⟨h5, rfl⟩ := List.cons.inj h4
+    obtain rfl := Telos.Sexp.atom.inj h5
+    rw [hcanon, opTable_look, h1, ite_eq_right (by simp)]
+    dsimp only
+    refine yields_ite (fun h => absurd h (by simp)) fun _ => ?_
+    refine hall.bind fun cs hcs => ?_
+    split
+    · rename_i d hd
+      obtain rfl := resolve_one' hd
+      unfold Telos.Frontend.Elab.opApp
+      dsimp only
+      refine yields_ite (fun _ => yields_fail) fun hsize => ?_
+      refine (yields_indices h2).bind fun ms hms => ?_
+      subst hms
+      refine (yields_mkApp _ _).mono fun n hn => ?_
+      refine build_shows (indexed_builds hg) h3 typed_index hcs ?_ hr
+      rw [hn, indexNode, ite_eq_left (by simpa using hsize)]
+      rfl
+    · exact yields_throw
+  · rename_i heq _
+    exact absurd (List.cons.inj (Telos.Sexp.expr.inj heq)).1 (by simp)
+  · rename_i h _
+    exact (h _ _ _ rfl HEq.rfl).elim
+
+end Noesis.TelosApplications

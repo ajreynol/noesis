@@ -20,8 +20,51 @@ open Telos.Frontend (Script inputAssertions)
 open Telos.Preprocess (inputNode)
 open Telos.Solver (Answer)
 
-/-- Telos reads `(- 1)` for a real as a constant, and `(and p)` as `p`. -/
-instance : Dialect := cpc { negativeConstants := true, dropsUnits := true, castsInside := true }
+/-- Telos reads `(and p)` as `p`. -/
+@[reducible] def style : Style := { dropsUnits := true, castsInside := false }
+
+/-- Telos reads `(< x y z)` as `(and (< x y) (< y z))` and `(- x y z)` as `(- (- x y) z)`, and
+then casts the arguments of each. If some are integers and some are reals, then this is not what
+`builders` gives, so we do not read it. -/
+def unmixed (g : Builder) : Builder := fun Ts ts =>
+  if 2 < ts.length ∧ .Int ∈ Ts ∧ .Real ∈ Ts then none else g Ts ts
+
+theorem unmixed_builds {M : SmtModel} {f : Meaning} {g : Builder} (h : Builds M f g) :
+    Builds M f (unmixed g) where
+  eval hW ht hg := by
+    unfold unmixed at hg
+    split at hg
+    · contradiction
+    · exact h.eval hW ht hg
+  sort {ts ts' t} hs hg := by
+    have hl : ts.length = ts'.length := by simpa [sortsOf] using congrArg List.length hs
+    unfold unmixed at hg ⊢
+    rw [← hl]
+    split at hg
+    · contradiction
+    · rename_i hc
+      rw [ite_eq_right hc]
+      exact h.sort hs hg
+
+def builder (x : String) : Option Builder :=
+  letI := style
+  (builders.lookup x).map fun g => if x ∈ ["=", "<", "<=", ">", ">=", "-"] then unmixed g else g
+
+theorem builder_agrees {x : String} {g : Builder} (h : builder x = some g) (M : SmtModel) :
+    ∃ f, operators.lookup x = some f ∧ Builds M f g := by
+  let := style
+  obtain ⟨g', hg, rfl⟩ := Option.map_eq_some_iff.mp h
+  obtain ⟨f, hf, hb⟩ := LogosTheories.builder_agrees M hg
+  refine ⟨f, hf, ?_⟩
+  split
+  · exact unmixed_builds hb
+  · exact hb
+
+instance : Dialect := { cpc style with
+  builder := builder
+  assertedBuilder := builder
+  builder_agrees := builder_agrees
+  assertedBuilder_agrees := builder_agrees }
 
 /-- What a definite answer says about the text. -/
 def Correct (text : String) : Answer → Prop

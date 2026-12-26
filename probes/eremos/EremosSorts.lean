@@ -1,6 +1,7 @@
 import Std.Data.String.ToNat
 import EremosNodes
 import EremosTheories
+import ReaderSyntax
 
 /-!
 # The sorts that Eremos reads
@@ -17,14 +18,11 @@ open Smtm SmtEval
 open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
 open EremosNodes (bind_ok pure_ok get_ok modify_ok malformed_ok unsupported_ok)
 open SmtLib (symbolName numeralValue)
+open ReaderSyntax
 open SmtLib.Syntax (SortExpr SortDef SortScope)
 open Eremos (Srt Builder ReadM)
 
 /-! ## Atoms -/
-
-theorem isDigit_eq (c : Char) : Lexer.isDigit c = c.isDigit := by
-  rw [Bool.eq_iff_iff, Char.isDigit_iff_toNat]
-  simp only [Lexer.isDigit, Lexer.inRange, Bool.and_eq_true, decide_eq_true_eq]
 
 /-- A symbol is one for Eremos too, or else a word that Eremos reserves for a command. -/
 theorem atomOf_symbol {a n : String} (h : symbolName a = some n) :
@@ -132,26 +130,6 @@ structure SortNames (scope : SortScope) (n : Nat) (b : Builder) : Prop where
   names : ∀ x, SameSort (scope.lookup x) b.sortNames[x]?
   theory : ∀ x ∈ theorySorts, scope.lookup x = none
 
-/-- `s'` is `s` without the names of `scope`. A file without such names is left as it is. -/
-def Expands (scope : SortScope) (s s' : SortExpr) : Prop :=
-  s.expand scope = some s' ∨ scope = [] ∧ s' = s
-
-theorem sort_form {x : Sexp} {s : SortExpr} (h : SmtLib.Syntax.sort x = some s) :
-    (∃ a, s = .name a) ∨ (∃ f a as, s = .app f (a :: as)) ∨ ∃ f is, s = .indexed f is := by
-  unfold SmtLib.Syntax.sort at h
-  split at h
-  · obtain ⟨a, -, rfl⟩ := Option.map_eq_some_iff.mp h
-    exact .inl ⟨a, rfl⟩
-  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨f, -, is, -, rfl⟩ := h
-    exact .inr (.inr ⟨f, is, rfl⟩)
-  · simp only [SmtLib.Syntax.sorts, Option.bind_eq_bind, Option.bind_eq_some_iff,
-      Option.pure_def, Option.some.injEq] at h
-    obtain ⟨f, -, _, ⟨a, -, as, -, rfl⟩, rfl⟩ := h
-    exact .inr (.inl ⟨f, a, as, rfl⟩)
-  · contradiction
-
 /-- No name of a sort stands for a datatype yet, and no text writes one. -/
 theorem expands_plain {scope : SortScope} {n : Nat} {b : Builder} {x : Sexp} {s s' : SortExpr}
     (hn : SortNames scope n b) (hs : SmtLib.Syntax.sort x = some s) (he : Expands scope s s')
@@ -245,14 +223,6 @@ theorem form : ∀ (x : Eremos.Sexp) {b b' : Builder} {srt : Srt},
   · simp only [unsupported_ok] at h
   · simp only [malformed_ok] at h
 
-theorem symbol_ok {a s : String} (h : SmtLib.Syntax.symbol a = some s) :
-    s = a ∧ ∃ n, symbolName a = some n := by
-  unfold SmtLib.Syntax.symbol at h
-  split at h
-  · rename_i hs
-    exact ⟨(Option.some.inj h).symm, Option.isSome_iff_exists.mp hs⟩
-  · contradiction
-
 theorem atomOf_list {a : List Char} (xs : List Eremos.Sexp) : atomOf a ≠ .list xs := by
   cases a with
   | nil => simp [atomOf]
@@ -283,16 +253,6 @@ theorem ofSexps_three {xs : List Sexp} {a b c : Eremos.Sexp} (h : ofSexps xs = [
   rw [ofSexps_eq] at h
   rcases xs with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | _⟩⟩⟩ <;> simp at h
   exact ⟨x, y, z, rfl, h⟩
-
-/-- A name that the file does not declare stands for itself. -/
-theorem expands_name {scope : SortScope} {a n : String} {s' : SortExpr} (ha : symbolName a = some n)
-    (hn : symbolName n = some n) (hs : scope.lookup n = none) (h : Expands scope (.name a) s') :
-    ∃ m, s' = .name m ∧ symbolName m = some n := by
-  rcases h with h | ⟨-, rfl⟩
-  · simp only [SortExpr.expand, ha, hs, Option.bind_eq_bind, Option.bind_some,
-      Option.some.injEq] at h
-    exact ⟨n, h.symm, hn⟩
-  · exact ⟨a, rfl, ha⟩
 
 /-- **If Noesis reads a sort and Eremos does too, then it is the same one.** -/
 theorem readSort_ok : ∀ (x : Sexp) {scope : SortScope} {n : Nat} {b b' : Builder} {s s' : SortExpr}

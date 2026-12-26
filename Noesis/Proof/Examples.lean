@@ -77,7 +77,8 @@ syntax "meaning_simp" (" [" Lean.Parser.Tactic.simpLemma,* "]")? (Lean.Parser.Ta
 macro_rules
   | `(tactic| meaning_simp $[[$extra,*]]? $[$loc]?) => do
     let extra := extra.map (·.getElems) |>.getD #[]
-    `(tactic| simp [problemMeaning, meaning, Syntax.problem, Syntax.expandSorts,
+    `(tactic| simp [problemMeaning, meaning, Syntax.problem, Syntax.resolve,
+      Syntax.readNumerals, Syntax.Expr.numerals_false, Syntax.expandSorts,
       Syntax.Command.bindsSort, Syntax.command, Syntax.term,
       Syntax.symbol, Syntax.terms, Syntax.bindings, Syntax.sort, Syntax.sortedVar, List.mapM, List.mapM.loop,
       denote, denoteList, letBindings, denoteAtom, applyName, Entry.applyTo,

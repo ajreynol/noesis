@@ -363,7 +363,8 @@ The meaning of a problem file. `I` gives each declared symbol its value.
   scope. What they mean, and what the sorts are, is the structure's to say.
 - `(assert F)` contributes the value of `F`, if it has one.
 - `(check-sat)` ends the problem.
-- `set-logic`, `set-info` and `set-option` are skipped.
+- `set-logic`, `set-info` and `set-option` are skipped. `Syntax.resolve` has put `1.0` for `1`
+  where the logic has reals and no integers.
 - `declare-sort` and `define-sort` have been replaced by `Syntax.expandSorts`. A block of
   datatypes with parameters now comes with its instances, and brings the same into scope.
 
@@ -419,7 +420,7 @@ def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (R
 declares and defines have been replaced. `instances` has what those that take sorts make. -/
 def problemMeaning (I : String → M.Val) (ρ : Env M) (problem : List Sexp)
     (instances : List Syntax.Instance := []) : Option (Reading M) :=
-  ((Syntax.problem problem).bind (Syntax.expandSorts · instances)).bind (meaning M I ρ)
+  ((Syntax.problem problem).bind (Syntax.resolve · instances)).bind (meaning M I ρ)
 
 /--
 Some interpretation, with every declared symbol of its declared sort, makes

@@ -1,0 +1,713 @@
+import TelosFunctions
+import TelosLexer
+import TelosLiterals
+
+/-!
+# The names and sorts that Telos reads
+
+Telos looks a name up in its canonical spelling, `key`. Different names have different keys, so a
+sort that Noesis reads is the same sort for Telos.
+-/
+
+namespace Noesis.TelosNames
+
+set_option autoImplicit false
+
+open Smtm SmtEval
+open SmtLib (symbolName numeralValue)
+open SmtLib.Syntax (SortExpr SortScope)
+open ReaderSyntax
+open Telos (Node TypeNode)
+open Telos.Frontend (unquote sexpText)
+open Telos.Frontend.Elab (M Entry canon varName)
+open TelosState TelosLiterals
+
+/-! ## Names -/
+
+/-- The spelling under which Telos keeps the symbol `x`. -/
+def key (x : String) : String := canon (unquote ("|" ++ x ++ "|"))
+
+theorem inner_bars (x : String) : ((("|" ++ x ++ "|").drop 1).dropEnd 1).toString = x := by
+  change (((("|" ++ x ++ "|").drop 1).dropEnd 1).copy) = _
+  rw [← String.ofList_toList (s := ((("|" ++ x ++ "|").drop 1).dropEnd 1).copy),
+    String.Slice.toList_copy_dropEnd, String.toList_copy_drop]
+  simp
+
+theorem unquote_bars (x : String) : unquote ("|" ++ x ++ "|") = x ∨ unquote ("|" ++ x ++ "|") = "|" ++ x ++ "|" := by
+  unfold unquote
+  rw [inner_bars]
+  dsimp only
+  split
+  · split
+    · exact .inl rfl
+    · exact .inr rfl
+  · exact .inr rfl
+
+theorem canon_cases (a : String) : canon a = a ∨ (a = "let" ∧ canon a = "|let|") ∨
+    ∃ x, a = "|" ++ x ++ "|" ∧ canon a = x := by
+  unfold canon
+  by_cases h : a = "let"
+  · subst h
+    exact .inr (.inl ⟨rfl, rfl⟩)
+  · by_cases hb : (a.startsWith "|" && a.endsWith "|") = true
+    · simp only [beq_iff_eq, h, ite_false, hb, ite_true]
+      split
+      · rename_i hs
+        right; right
+        simp only [Bool.and_eq_true, String.startsWith_string_iff, String.endsWith_eq_endsWith_toSlice,
+          String.Slice.endsWith_string_iff, String.copy_toSlice] at hb
+        obtain ⟨⟨t, h1⟩, h2⟩ := hb
+        have h1 : a.toList = '|' :: t := h1.symm
+        rcases List.eq_nil_or_concat t with rfl | ⟨l, z, rfl⟩
+        · have : ((a.drop 1).dropEnd 1).toString = "" := by
+            change ((a.drop 1).dropEnd 1).copy = _
+            rw [← String.ofList_toList (s := ((a.drop 1).dropEnd 1).copy),
+              String.Slice.toList_copy_dropEnd, String.toList_copy_drop, h1]
+            rfl
+          rw [this] at hs
+          exact absurd hs (by decide)
+        · obtain ⟨u, h3⟩ := h2
+          rw [h1, List.concat_eq_append, ← List.cons_append] at h3
+          have hz : ['|'] = [z] := (List.append_inj' h3 rfl).2
+          obtain rfl := (List.cons.inj hz).1
+          have ha : a = "|" ++ String.ofList l ++ "|" := by
+            apply String.toList_injective
+            rw [h1]
+            simp
+          exact ⟨String.ofList l, ha, by rw [ha, inner_bars]; rfl⟩
+      · exact .inl rfl
+    · left
+      simp only [beq_iff_eq, h, ite_false, hb]
+      rfl
+
+/-- The characters of a name do not include the bar. -/
+def Name (x : String) : Prop := '|' ∉ x.toList
+
+instance (x : String) : Decidable (Name x) := by unfold Name; infer_instance
+
+theorem key_cases {x : String} (hx : Name x) : key x = x ∨ key x = "|" ++ x ++ "|" := by
+  unfold key
+  have bars : ∀ {y}, x = "|" ++ y ++ "|" → False := by
+    rintro y rfl
+    exact hx (by simp)
+  rcases unquote_bars x with h | h <;> rw [h]
+  · rcases canon_cases x with h | ⟨rfl, h⟩ | ⟨y, h, -⟩
+    · exact .inl h
+    · exact .inr h
+    · exact (bars h).elim
+  · rcases canon_cases ("|" ++ x ++ "|") with h | ⟨h, -⟩ | ⟨y, h, h'⟩
+    · exact .inr h
+    · have := congrArg String.toList h
+      simp at this
+    · have := congrArg String.toList h
+      simp at this
+      exact .inl (h'.trans (String.toList_injective this).symm)
+
+theorem key_inj {x y : String} (hx : Name x) (hy : Name y) (h : key x = key y) : x = y := by
+  have bars : ∀ {x y : String}, Name x → x = "|" ++ y ++ "|" → False := by
+    rintro x y hx rfl
+    exact hx (by simp)
+  rcases key_cases hx with h1 | h1 <;> rcases key_cases hy with h2 | h2 <;> rw [h1, h2] at h
+  · exact h
+  · exact (bars hx h).elim
+  · exact (bars hy h.symm).elim
+  · have := congrArg String.toList h
+    exact String.toList_injective (by simpa using this)
+
+/-- Telos reads the symbol `a` as the name that Noesis reads. Few symbols are not so, such as
+`Bool` and `-5`, which Telos does not take as a symbol without bars. -/
+def okName (a : String) : Bool :=
+  match symbolName a with
+  | none => true
+  | some x => decide (Name x) && canon (unquote a) == key x && varName (unquote a) == x &&
+      (unquote a == x || unquote a == "|" ++ x ++ "|")
+
+structure NameOk (a x : String) : Prop where
+  name : Name x
+  canon : canon (unquote a) = key x
+  var : varName (unquote a) = x
+  text : unquote a = x ∨ unquote a = "|" ++ x ++ "|"
+
+theorem okName_ok {a x : String} (h : okName a = true) (hx : symbolName a = some x) : NameOk a x := by
+  unfold okName at h
+  rw [hx] at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.or_eq_true] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+/-- A name without bars around it is the name. -/
+theorem NameOk.eq {a x y : String} (h : NameOk a x) (ha : unquote a = y) (hy : y.toList.head? ≠ some '|') :
+    x = y := by
+  rcases h.text with h | h
+  · exact h.symm.trans ha
+  · rw [ha] at h
+    rw [h] at hy
+    simp at hy
+
+/-! ## The S-expressions that Telos reads -/
+
+/-- `(and p)` is `p` for Telos. -/
+def dropUnit : List Telos.Sexp → Telos.Sexp
+  | [.atom op, t] => if ["and", "or", "+", "*"].contains op then t else .expr [.atom op, t]
+  | xs => .expr xs
+
+mutual
+
+/-- What Telos makes of an S-expression before it reads it. -/
+def conv : Sexp → Telos.Sexp
+  | .atom a => .atom (unquote a)
+  | .expr xs => dropUnit (convs xs)
+
+def convs : List Sexp → List Telos.Sexp
+  | [] => []
+  | x :: xs => conv x :: convs xs
+
+end
+
+theorem convs_eq : ∀ xs, convs xs = xs.map conv
+  | [] => rfl
+  | x :: xs => by rw [convs, convs_eq xs, List.map_cons]
+
+theorem conv_expr {f : String} {xs : List Sexp} (hf : ["and", "or", "+", "*"].contains (unquote f) = false) :
+    conv (.expr (.atom f :: xs)) = .expr (.atom (unquote f) :: xs.map conv) := by
+  rw [conv, convs, convs_eq, conv]
+  rcases xs with _ | ⟨x, _ | ⟨y, xs⟩⟩
+  · rfl
+  · change (if _ then _ else _) = _
+    rw [hf]; rfl
+  · rfl
+
+/-! ## Sorts -/
+
+/-- The first sort that `k` stands for among the declarations. -/
+def sortOf (E : Env) (k : String) : Option Entry := (entries E.globals E.commands k).find? Entry.isSort
+
+/-- The sorts that have a meaning without a declaration. -/
+def theorySorts : List String :=
+  ["Bool", "Int", "Real", "String", "RegLan", "UnitTuple", "BitVec", "Array", "Seq", "Set", "Tuple", "->",
+    "Char"]
+
+/-- A sort symbol of the text stands for the same sort for both. Telos may still have to see the
+declarations of some, which it then refuses to read. -/
+structure SortsAgree (E : Env) (scope : SortScope) : Prop where
+  sorts : ∀ x, Name x → match scope.lookup x with
+    | none => sortOf E (key x) = none
+    | some (.declared n) => sortOf E (key x) = some (.sort (.sort (n + 1))) ∨
+        sortOf E (key x) = none ∧ x ∉ theorySorts
+    | some _ => False
+  bool : scope.lookup "Bool" = none ∧ sortOf E "Bool" = none
+
+/-- No name in scope is a sort. -/
+def Terms (l : Telos.Frontend.Elab.Scope) : Prop :=
+  ∀ k e, l.bindings.find? k = some e → e.isSort = false
+
+variable {E : Env} {scope : SortScope}
+
+theorem yields_globalEntries (k : String) :
+    Yields E (Telos.Frontend.Elab.globalEntries E.commands k) (· = entries E.globals E.commands k) := by
+  unfold Telos.Frontend.Elab.globalEntries entries
+  refine Yields.bind (yields_get (P := fun s => s.globals = E.globals) fun s hs => hs.globals) fun s hs => ?_
+  rw [hs]
+  cases E.globals.find? k with
+  | none => exact yields_pure rfl
+  | some ds => exact yields_pure rfl
+
+theorem yields_sortEntry {l : Telos.Frontend.Elab.Scope} (hl : Terms l) {a x : String} (ha : NameOk a x) :
+    Yields E (Telos.Frontend.Elab.sortEntry E.commands l (unquote a)) (· = sortOf E (key x)) := by
+  unfold Telos.Frontend.Elab.sortEntry
+  dsimp only
+  rw [ha.canon]
+  refine (yields_globalEntries _).bind fun es hes => yields_pure ?_
+  have : (l.bindings.find? (key x)).filter Entry.isSort = none := by
+    cases h : l.bindings.find? (key x) with
+    | none => rfl
+    | some e => simp [hl _ _ h]
+  rw [this, hes]
+  rfl
+
+theorem symbolName_name {a x : String} (ha : Name a) (h : symbolName a = some x) : x = a := by
+  unfold symbolName at h
+  split at h
+  · rename_i hl
+    exact absurd (by rw [hl]; simp) ha
+  · split at h
+    · contradiction
+    · exact (Option.some.inj h).symm
+  · contradiction
+
+/-- What the name of a sort expands to. -/
+theorem expand_name {a x : String} {s' : SortExpr} (hx : symbolName a = some x) (hn : Name x)
+    (hs : SortsAgree E scope) (h : Expands scope (.name a) s') :
+    (∃ n, scope.lookup x = some (.declared n) ∧ s' = .declared n) ∨
+      scope.lookup x = none ∧ ∃ b, s' = .name b ∧ ∀ y, symbolName b = some y → y = x := by
+  rcases h with h | ⟨rfl, rfl⟩
+  · simp only [SortExpr.expand, hx, Option.bind_eq_bind, Option.bind_some] at h
+    have := hs.sorts x hn
+    cases hl : scope.lookup x with
+    | none =>
+      rw [hl] at h
+      exact .inr ⟨rfl, x, (Option.some.inj h).symm, fun y hy => symbolName_name hn hy⟩
+    | some d =>
+      rw [hl] at h this
+      cases d with
+      | declared n => exact .inl ⟨n, rfl, (Option.some.inj h).symm⟩
+      | _ => exact this.elim
+  · exact .inr ⟨rfl, a, rfl, fun y hy => Option.some.inj (hy.symm.trans hx)⟩
+
+/-- The names of sorts that are not read here: functions as values, and tuples. -/
+def otherSort (f : String) : Bool := symbolName f == some "->" || symbolName f == some "Tuple"
+
+mutual
+
+/-- A sort that the theorem covers. -/
+def okSort : Sexp → Bool
+  | .atom a => a == "Bool" || okName a
+  | .expr (.atom f :: xs) =>
+    f == "_" || (okName f && symbolName f == some (unquote f) && !otherSort f && okSorts xs)
+  | _ => false
+
+def okSorts : List Sexp → Bool
+  | [] => true
+  | x :: xs => okSort x && okSorts xs
+
+end
+
+theorem find_sort {l : Telos.Frontend.Elab.Scope} (hl : Terms l) (a : String) :
+    Yields E (Telos.Frontend.Elab.sortEntry E.commands l a) (· = sortOf E (canon a)) := by
+  unfold Telos.Frontend.Elab.sortEntry
+  dsimp only
+  refine (yields_globalEntries _).bind fun es hes => yields_pure ?_
+  have : (l.bindings.find? (canon a)).filter Entry.isSort = none := by
+    cases h : l.bindings.find? (canon a) with
+    | none => rfl
+    | some e => simp [hl _ _ h]
+  rw [this, hes]
+  rfl
+
+theorem unquote_plain {a : String} (h : a.toList.head? ≠ some '|') : unquote a = a := by
+  unfold unquote
+  split
+  · rename_i hb
+    simp only [Bool.and_eq_true, beq_iff_eq] at hb
+    cases hl : a.toList with
+    | nil =>
+      have : a.length = 0 := by rw [← String.length_toList, hl]; rfl
+      rw [this] at hb
+      simp at hb
+    | cons c cs =>
+      have := hb.1.2
+      rw [front_eq hl] at this
+      rw [hl, this] at h
+      simp at h
+  · rfl
+
+theorem canon_plain {a : String} (h : a.toList.head? ≠ some '|') (hn : a ≠ "let") : canon a = a := by
+  rcases canon_cases a with h1 | ⟨h1, -⟩ | ⟨x, rfl, -⟩
+  · exact h1
+  · exact absurd h1 hn
+  · simp at h
+
+theorem yields_atomSort (hs : SortsAgree E scope) {nest : Nat} {l : Telos.Frontend.Elab.Scope} (hl : Terms l)
+    {a : String} {s' : SortExpr} {T' : SmtType} {n : String}
+    (hn : symbolName a = some n) (he : Expands scope (.name a) s')
+    (hr : LogosTheories.readSort s' = some T') (hok : okSort (.atom a) = true) :
+    Yields E (Telos.Frontend.Elab.readSortIn nest E.commands l (.atom (unquote a))) (fun T => T.asTy = T') := by
+  rw [okSort, Bool.or_eq_true, beq_iff_eq] at hok
+  rw [Telos.Frontend.Elab.readSortIn.eq_def]
+  dsimp only
+  refine (find_sort hl _).bind fun e h => ?_
+  rcases hok with rfl | hok
+  · -- Telos never declares `Bool`.
+    obtain rfl := symbolName_name (by decide) hn
+    rw [unquote_plain (by decide)] at h ⊢
+    rw [canon_plain (by decide) (by decide), hs.bool.2] at h
+    subst h
+    have : LogosTheories.readSort s' = some .Bool := by
+      rcases he with he | ⟨-, rfl⟩
+      · simp only [SortExpr.expand, hn, hs.bool.1, Option.bind_eq_bind, Option.bind_some,
+          Option.some.injEq] at he
+        subst he
+        simp only [LogosTheories.readSort, hn, Option.bind_eq_bind, Option.bind_some]
+      · simp only [LogosTheories.readSort, hn, Option.bind_eq_bind, Option.bind_some]
+    rw [this] at hr
+    exact yields_pure (Option.some.inj hr)
+  · have ha := okName_ok hok hn
+    rw [ha.canon] at h
+    have hsort := hs.sorts n ha.name
+    rcases expand_name hn ha.name hs he with ⟨m, h1, rfl⟩ | ⟨h1, c, rfl, h2⟩
+    · rw [h1] at hsort
+      rcases hsort with hsort | ⟨hsort, h2⟩ <;> rw [h, hsort]
+      · exact yields_pure (Option.some.inj hr)
+      · split
+        all_goals first
+          | contradiction
+          | exact yields_throw
+          | (rename_i h5
+             exact absurd (ha.eq h5 (by decide)) (by rintro rfl; exact h2 (by decide)))
+    · rw [h1] at hsort
+      rw [h, hsort]
+      have key : ∀ {y : String}, unquote a = y → y.toList.head? ≠ some '|' → symbolName c = some y := by
+        intro y h3 h4
+        obtain rfl := ha.eq h3 h4
+        simp only [LogosTheories.readSort, Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
+        obtain ⟨z, hz, -⟩ := hr
+        rw [hz, h2 z hz]
+      split
+      all_goals first
+        | contradiction
+        | exact yields_throw
+        | (rename_i h5
+           have h6 := key h5 (by decide)
+           simp only [LogosTheories.readSort, h6, Option.bind_eq_bind, Option.bind_some] at hr
+           exact yields_pure (Option.some.inj hr))
+
+theorem yields_width {nest : Nat} {l : Telos.Frontend.Elab.Scope} {x : String} {is : List String} {T' : SmtType}
+    (hx : SmtLib.Syntax.symbol x = some x) (hr : LogosTheories.readSort (.indexed x is) = some T') :
+    Yields E (Telos.Frontend.Elab.readSortIn nest E.commands l (conv (.expr (.atom "_" :: .atom x :: is.map .atom))))
+      (fun T => T.asTy = T') := by
+  unfold LogosTheories.readSort at hr
+  split at hr <;> try contradiction
+  rename_i w h
+  obtain ⟨rfl, rfl⟩ := SortExpr.indexed.inj h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
+  obtain ⟨n, hn, hr⟩ := hr
+  split at hr
+  · contradiction
+  obtain rfl := Option.some.inj hr
+  obtain ⟨c, cs, hl, hd, rfl⟩ := numeral_digits hn
+  have hu : unquote w = w := unquote_plain (by
+    rw [hl]
+    rintro h
+    obtain rfl := Option.some.inj h
+    exact absurd (hd '|' (by simp)) (by decide))
+  have : conv (.expr (.atom "_" :: .atom "BitVec" :: [w].map .atom)) =
+      .expr [.atom "_", .atom "BitVec", .atom w] := by
+    rw [List.map_cons, List.map_nil, conv, convs, convs, convs, convs, conv, conv, conv, hu,
+      unquote_plain (by decide), unquote_plain (by decide)]
+    rfl
+  rw [this, Telos.Frontend.Elab.readSortIn]
+  have ha : w = String.ofList (c :: cs) := by rw [← hl, String.ofList_toList]
+  rw [ha, TelosLiterals.toInt_digits (by simp) hd]
+  exact yields_pure rfl
+
+/-- Expanding each of the sorts. -/
+theorem expands_list : ∀ {ss ss' : List SortExpr}, ExpandsAll scope ss ss' →
+    List.Forall₂ (Expands scope) ss ss'
+  | [], ss', h => by
+    rcases h with h | ⟨-, rfl⟩
+    · obtain rfl := Option.some.inj h
+      exact .nil
+    · exact .nil
+  | s :: ss, ss', h => by
+    rcases h with h | ⟨h, rfl⟩
+    · simp only [SortExpr.expandAll, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq] at h
+      obtain ⟨s', h1, ss1, h2, rfl⟩ := h
+      exact .cons (.inl h1) (expands_list (.inl h2))
+    · exact .cons (.inr ⟨h, rfl⟩) (expands_list (.inr ⟨h, rfl⟩))
+
+theorem sorts_list : ∀ {xs : List Sexp} {ss : List SortExpr}, SmtLib.Syntax.sorts xs = some ss →
+    List.Forall₂ (fun x s => SmtLib.Syntax.sort x = some s) xs ss
+  | [], ss, h => by
+    obtain rfl := Option.some.inj h
+    exact .nil
+  | x :: xs, ss, h => by
+    simp only [SmtLib.Syntax.sorts, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨s, h1, ss1, h2, rfl⟩ := h
+    exact .cons h1 (sorts_list h2)
+
+/-- The sorts with arguments that are read here. -/
+inductive Built : String → List SortExpr → SmtType → Prop
+  | array {i e I J} : LogosTheories.readSort i = some I → LogosTheories.readSort e = some J →
+      Built "Array" [i, e] (.Map I J)
+  | seq {e J} : LogosTheories.readSort e = some J → Built "Seq" [e] (.Seq J)
+  | set {e J} : LogosTheories.readSort e = some J → Built "Set" [e] (.Set J)
+
+theorem built {f : String} {ss : List SortExpr} {T : SmtType}
+    (h : LogosTheories.readSort (.app f ss) = some T) (h1 : f ≠ "->") (h2 : f ≠ "Tuple") : Built f ss T := by
+  unfold LogosTheories.readSort at h
+  split at h <;> try contradiction
+  all_goals
+    rename_i hf
+    obtain ⟨rfl, rfl⟩ := SortExpr.app.inj hf
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+  · exact absurd rfl h1
+  · obtain ⟨I, h3, J, h4, rfl⟩ := h
+    exact .array h3 h4
+  · obtain ⟨J, h4, rfl⟩ := h
+    exact .seq h4
+  · obtain ⟨J, h4, rfl⟩ := h
+    exact .set h4
+  · exact absurd rfl h2
+
+theorem okSorts_mem : ∀ {xs : List Sexp}, okSorts xs = true → ∀ x ∈ xs, okSort x = true
+  | [], _, x, hx => by simp at hx
+  | y :: ys, h, x, hx => by
+    rw [okSorts, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact h.1
+    · exact okSorts_mem h.2 x hx
+
+/-- What a sort with arguments is, for both. -/
+structure AppSort (E : Env) (scope : SortScope) (f : String) (xs : List Sexp) (T' : SmtType) : Prop where
+  parts : ∃ ss ss', List.Forall₂ (fun x s => SmtLib.Syntax.sort x = some s) xs ss ∧
+    List.Forall₂ (Expands scope) ss ss' ∧ Built (unquote f) ss' T'
+  entry : sortOf E (canon (unquote f)) = none
+
+theorem app_sort {f : String} {xs : List Sexp} {ss : List SortExpr} {s' : SortExpr} {T' : SmtType}
+    (hs : SortsAgree E scope) (hf : SmtLib.Syntax.symbol f = some f) (hx : SmtLib.Syntax.sorts xs = some ss)
+    (he : Expands scope (.app f ss) s') (hr : LogosTheories.readSort s' = some T')
+    (hn : okName f = true) (hu : symbolName f = some (unquote f)) (ho : otherSort f = false) :
+    AppSort E scope f xs T' := by
+  have ha := okName_ok hn hu
+  unfold otherSort at ho
+  rw [hu] at ho
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq, Option.some.injEq] at ho
+  have hsort := hs.sorts _ ha.name
+  rcases he with he | ⟨rfl, rfl⟩
+  · simp only [SortExpr.expand, hu, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff] at he
+    obtain ⟨ss', h1, he⟩ := he
+    cases hl : scope.lookup (unquote f) with
+    | some d =>
+      rw [hl] at he hsort
+      cases d with
+      | declared n => contradiction
+      | _ => exact hsort.elim
+    | none =>
+      rw [hl] at he hsort
+      obtain rfl := Option.some.inj he
+      have : SortExpr.apply (unquote f) ss' = .app (unquote f) ss' := by
+        unfold SortExpr.apply
+        split
+        · rw [ite_eq_right ho.1]
+        · rfl
+      rw [this] at hr
+      exact ⟨⟨ss, ss', sorts_list hx, expands_list (.inl h1), built hr ho.1 ho.2⟩, by rw [ha.canon]; exact hsort⟩
+  · have h1 : ∀ {y : String}, y.toList.head? ≠ some '|' → f = y → unquote f = y := by
+      rintro y h rfl
+      exact unquote_plain h
+    have hb := built hr (fun h => ho.1 (h1 (by decide) h)) (fun h => ho.2 (h1 (by decide) h))
+    have : unquote f = f := by cases hb <;> exact unquote_plain (by decide)
+    exact ⟨⟨ss, ss, sorts_list hx, expands_list (.inr ⟨rfl, rfl⟩), by rw [this]; exact hb⟩,
+      by rw [ha.canon]; exact hsort⟩
+
+theorem indices : ∀ {xs : List Sexp} {is : List String}, xs.mapM SmtLib.Syntax.index = some is →
+    xs = is.map .atom
+  | [], is, h => by
+    obtain rfl := Option.some.inj h
+    rfl
+  | x :: xs, is, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨i, h1, js, h2, rfl⟩ := h
+    rw [List.map_cons, ← indices h2]
+    unfold SmtLib.Syntax.index at h1
+    split at h1
+    · split at h1
+      · rw [Option.some.inj h1]
+      · contradiction
+    · contradiction
+
+/-- `and`, `or`, `+` and `*` are not sorts. -/
+theorem AppSort.head {f : String} {xs : List Sexp} {T' : SmtType} (h : AppSort E scope f xs T') :
+    conv (.expr (.atom f :: xs)) = .expr (.atom (unquote f) :: xs.map conv) := by
+  obtain ⟨ss, ss', -, -, h3⟩ := h.parts
+  apply conv_expr
+  generalize unquote f = g at h3
+  cases h3 <;> decide +kernel
+
+theorem expr_sort {f : String} {xs : List Sexp} {s s' : SortExpr} {T' : SmtType} (hs : SortsAgree E scope)
+    (hx : SmtLib.Syntax.sort (.expr (.atom f :: xs)) = some s) (he : Expands scope s s')
+    (hr : LogosTheories.readSort s' = some T') (hok : okSort (.expr (.atom f :: xs)) = true) :
+    (∃ x is, f = "_" ∧ xs = .atom x :: is.map .atom ∧ SmtLib.Syntax.symbol x = some x ∧ s' = .indexed x is) ∨
+      AppSort E scope f xs T' ∧ okSorts xs = true := by
+  unfold SmtLib.Syntax.sort at hx
+  split at hx
+  · rename_i h; exact absurd h (by simp)
+  · rename_i x i is h
+    obtain ⟨h1, rfl⟩ := List.cons.inj (Sexp.expr.inj h)
+    obtain rfl := Sexp.atom.inj h1
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx
+    obtain ⟨y, h2, js, h3, rfl⟩ := hx
+    obtain ⟨rfl, -⟩ := symbol_ok h2
+    refine .inl ⟨y, js, rfl, ?_, h2, ?_⟩
+    · rw [indices h3]
+    · rcases he with he | ⟨-, rfl⟩
+      · exact (Option.some.inj he).symm
+      · rfl
+  · rename_i g a args hne h
+    obtain ⟨h1, rfl⟩ := List.cons.inj (Sexp.expr.inj h)
+    obtain rfl := Sexp.atom.inj h1
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hx
+    obtain ⟨y, h2, ss, h3, rfl⟩ := hx
+    obtain ⟨rfl, n, hn⟩ := symbol_ok h2
+    simp only [okSort, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hok
+    rcases hok with rfl | ⟨⟨⟨h4, h5⟩, h6⟩, h7⟩
+    · exact absurd hn (by rw [show symbolName "_" = none by decide +kernel]; simp)
+    · exact .inr ⟨app_sort hs h2 h3 he hr h4 h5 h6, h7⟩
+  · contradiction
+
+/-- The argument of `(Seq Char)` is not a sort for Noesis if the text does not declare `Char`. -/
+theorem char_sort {x : Sexp} {s s' : SortExpr} {T' : SmtType} (hs : SortsAgree E scope)
+    (hx : SmtLib.Syntax.sort x = some s) (he : Expands scope s s') (hr : LogosTheories.readSort s' = some T')
+    (hok : okSort x = true) (hc : conv x = .atom "Char") : sortOf E (canon "Char") ≠ none := by
+  intro hn
+  cases x with
+  | expr xs =>
+    obtain ⟨f, ys, rfl⟩ : ∃ f ys, xs = .atom f :: ys := by
+      unfold SmtLib.Syntax.sort at hx
+      split at hx <;> first | contradiction | exact ⟨_, _, Sexp.expr.inj ‹_›⟩
+    rcases expr_sort hs hx he hr hok with ⟨y, is, rfl, rfl, h1, h2⟩ | ⟨h, -⟩
+    · rw [conv_expr (by rw [unquote_plain (by decide)]; decide +kernel)] at hc
+      contradiction
+    · rw [h.head] at hc
+      contradiction
+  | atom a =>
+    obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp (show SortExpr.name <$> SmtLib.Syntax.symbol a = some s from hx)
+    obtain ⟨rfl, n, hn'⟩ := symbol_ok hb
+    rw [conv] at hc
+    have hu : unquote b = "Char" := Telos.Sexp.atom.inj hc
+    rw [okSort, Bool.or_eq_true, beq_iff_eq] at hok
+    rcases hok with rfl | hok
+    · rw [unquote_plain (by decide)] at hu
+      exact absurd hu (by decide)
+    · have ha := okName_ok hok hn'
+      have hsort := hs.sorts n ha.name
+      rw [← hu, ha.canon] at hn
+      obtain rfl := ha.eq hu (by decide)
+      rcases expand_name hn' ha.name hs he with ⟨m, h1, rfl⟩ | ⟨h1, c, rfl, h2⟩
+      · rw [h1] at hsort
+        rw [hn] at hsort
+        rcases hsort with hsort | ⟨-, hsort⟩
+        · contradiction
+        · exact hsort (by decide)
+      · simp only [LogosTheories.readSort, Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
+        obtain ⟨z, hz, hr⟩ := hr
+        obtain rfl := h2 z hz
+        contradiction
+
+theorem yields_one {α β : Type} {u : α} {f : α → M β} {P : β → Prop} (hu : Yields E (f u) P) :
+    Yields E ([u].attach.mapM fun x => f x.1) (fun ts => ∃ t, ts = [t] ∧ P t) := by
+  have : ([u].attach.mapM fun x => f x.1) = [u].mapM f := by simp
+  rw [this, List.mapM_cons]
+  exact hu.bind fun t ht => (yields_pure (P := (· = [])) rfl).bind fun ts hts => yields_pure ⟨t, by rw [hts], ht⟩
+
+theorem yields_two {α β : Type} {u v : α} {f : α → M β} {P Q : β → Prop} (hu : Yields E (f u) P)
+    (hv : Yields E (f v) Q) :
+    Yields E ([u, v].attach.mapM fun x => f x.1) (fun ts => ∃ t t', ts = [t, t'] ∧ P t ∧ Q t') := by
+  have : ([u, v].attach.mapM fun x => f x.1) = [u, v].mapM f := by simp
+  rw [this, List.mapM_cons, List.mapM_cons]
+  exact hu.bind fun t ht => (hv.bind fun t' ht' => (yields_pure (P := (· = [])) rfl).bind
+    fun ts hts => yields_pure (P := fun ts => ∃ t', ts = [t'] ∧ Q t') ⟨t', by rw [hts], ht'⟩).bind
+      fun ts hts => yields_pure (by obtain ⟨t', rfl, h⟩ := hts; exact ⟨t, t', rfl, ht, h⟩)
+
+theorem yields_readSort (hs : SortsAgree E scope) {nest : Nat} {l : Telos.Frontend.Elab.Scope} (hl : Terms l) :
+    ∀ (x : Sexp) {s s' : SortExpr} {T' : SmtType}, SmtLib.Syntax.sort x = some s → Expands scope s s' →
+      LogosTheories.readSort s' = some T' → okSort x = true →
+      Yields E (Telos.Frontend.Elab.readSortIn nest E.commands l (conv x)) (fun T => T.asTy = T')
+  | .atom a, s, s', T', hx, he, hr, hok => by
+    obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp (show SortExpr.name <$> SmtLib.Syntax.symbol a = some s from hx)
+    obtain ⟨rfl, n, hn⟩ := symbol_ok hb
+    exact yields_atomSort hs hl hn he hr hok
+  | .expr [], s, s', T', hx, he, hr, hok => by contradiction
+  | .expr (.expr _ :: _), s, s', T', hx, he, hr, hok => by contradiction
+  | .expr (.atom f :: xs), s, s', T', hx, he, hr, hok => by
+    rcases expr_sort hs hx he hr hok with ⟨y, is, rfl, rfl, h1, rfl⟩ | ⟨h, hxs⟩
+    · exact yields_width h1 hr
+    · rw [h.head]
+      obtain ⟨ss, ss', h1, h2, h3⟩ := h.parts
+      have harg : ∀ x ∈ xs, ∀ {s s' T'}, SmtLib.Syntax.sort x = some s → Expands scope s s' →
+          LogosTheories.readSort s' = some T' →
+          Yields E (Telos.Frontend.Elab.readSortIn nest E.commands l (conv x)) (fun T => T.asTy = T') :=
+        fun x hx _ _ _ h1 h2 h3 => yields_readSort hs hl x h1 h2 h3 (okSorts_mem hxs x hx)
+      have hentry := h.entry
+      generalize unquote f = g at h3 hentry ⊢
+      cases h3 with
+      | array h4 h5 =>
+        obtain _ | ⟨h6, _ | ⟨h7, ⟨⟩⟩⟩ := h2
+        obtain _ | ⟨h8, _ | ⟨h9, ⟨⟩⟩⟩ := h1
+        rw [List.map_cons, List.map_cons, List.map_nil, Telos.Frontend.Elab.readSortIn]
+        dsimp only
+        refine (find_sort hl _).bind fun e he => ?_
+        rw [he, hentry]
+        refine (find_sort hl _).bind fun c hc => ?_
+        refine yields_ite (fun h => absurd h (by simp)) fun _ => yields_ite (fun h => absurd h (by simp)) fun _ => ?_
+        refine (yields_two (harg _ (by simp) h8 h6 h4) (harg _ (by simp) h9 h7 h5)).bind fun ts hts => ?_
+        obtain ⟨t, t', rfl, rfl, rfl⟩ := hts
+        exact yields_pure rfl
+      | seq h4 =>
+        obtain _ | ⟨h6, ⟨⟩⟩ := h2
+        obtain _ | ⟨h8, ⟨⟩⟩ := h1
+        rename_i x
+        have h7 := yields_one (harg x (by simp) h8 h6 h4)
+        rw [List.map_cons, List.map_nil]
+        by_cases h12 : conv x = .atom "Char"
+        · rw [h12] at h7 ⊢
+          rw [Telos.Frontend.Elab.readSortIn]
+          dsimp only
+          refine (find_sort hl _).bind fun e he => ?_
+          rw [he, hentry]
+          refine (find_sort hl _).bind fun c hc => ?_
+          refine yields_ite (fun h => ?_) fun _ => yields_ite (fun h => absurd h (by simp)) fun _ => ?_
+          · simp only [Bool.and_eq_true] at h
+            have h11 := h.2
+            rw [hc, Option.isNone_iff_eq_none] at h11
+            exact absurd h11 (char_sort hs h8 h6 h4 (okSorts_mem hxs _ (by simp)) h12)
+          · refine h7.bind fun ts hts => ?_
+            obtain ⟨t, rfl, rfl⟩ := hts
+            exact yields_pure rfl
+        · rw [Telos.Frontend.Elab.readSortIn]
+          · dsimp only
+            refine (find_sort hl _).bind fun e he => ?_
+            rw [he, hentry]
+            refine (find_sort hl _).bind fun c hc => ?_
+            refine yields_ite (fun h => absurd h (by simp)) fun _ =>
+              yields_ite (fun h => absurd h (by simp)) fun _ => ?_
+            refine h7.bind fun ts hts => ?_
+            obtain ⟨t, rfl, rfl⟩ := hts
+            exact yields_pure rfl
+          · exact h12
+          · simp
+      | set h4 =>
+        obtain _ | ⟨h6, ⟨⟩⟩ := h2
+        obtain _ | ⟨h8, ⟨⟩⟩ := h1
+        rw [List.map_cons, List.map_nil, Telos.Frontend.Elab.readSortIn]
+        dsimp only
+        refine (find_sort hl _).bind fun e he => ?_
+        rw [he, hentry]
+        refine (find_sort hl _).bind fun c hc => ?_
+        refine yields_ite (fun h => absurd h (by simp)) fun _ => yields_ite (fun h => absurd h (by simp)) fun _ => ?_
+        refine (yields_one (harg _ (by simp) h8 h6 h4)).bind fun ts hts => ?_
+        obtain ⟨t, rfl, rfl⟩ := hts
+        exact yields_pure rfl
+termination_by x => sizeOf x
+
+/-- `scope'` has the sorts of `scope`, and ones declared after them. -/
+structure Later (scope scope' : SortScope) : Prop where
+  old : ∀ x d, scope.lookup x = some d → scope'.lookup x = some d
+  new : ∀ x, scope.lookup x = none → scope'.lookup x = none ∨
+    (∃ n, scope'.lookup x = some (.declared n)) ∧ x ∉ theorySorts
+
+theorem Later.refl (scope : SortScope) : Later scope scope := ⟨fun _ _ h => h, fun _ h => .inl h⟩
+
+theorem Later.trans {a b c : SortScope} (h1 : Later a b) (h2 : Later b c) : Later a c where
+  old x d h := h2.old x d (h1.old x d h)
+  new x h := by
+    rcases h1.new x h with h | ⟨⟨n, h⟩, h3⟩
+    · exact h2.new x h
+    · exact .inr ⟨⟨n, h2.old _ _ h⟩, h3⟩
+
+/-- What Telos reads before a declaration has the same meaning after it. -/
+theorem SortsAgree.later {scope' : SortScope} (hs : SortsAgree E scope) (h : Later scope scope') :
+    SortsAgree E scope' where
+  sorts x hx := by
+    have := hs.sorts x hx
+    cases hl : scope.lookup x with
+    | some d => rwa [h.old _ _ hl, ← hl]
+    | none =>
+      rw [hl] at this
+      rcases h.new x hl with h1 | ⟨⟨n, h1⟩, h2⟩ <;> rw [h1]
+      · exact this
+      · exact .inr ⟨this, h2⟩
+  bool := ⟨(h.new _ hs.bool.1).resolve_right fun h => h.2 (by decide), hs.bool.2⟩
+
+end Noesis.TelosNames

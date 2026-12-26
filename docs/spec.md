@@ -14,10 +14,10 @@ a file's characters to a checker's terms, with a theorem that it agrees with the
 definition.
 
 **The goal is such a theorem for the parser of each tool**: Eremos, Kairos with Logos, and
-Telos. Noesis's own readers have one. [Eremos's](#eremos) now has one for texts without definitions
-and datatypes. For the rest, Noesis compares the terms for each file, which proves an accepted
-answer but not that the parser is right on other files. [What comes next](#what-comes-next) lists
-what is in the way.
+Telos. Noesis's own readers have one. [Eremos's](#eremos) and [Telos's](#teloss-parser) now have
+one for texts without definitions and datatypes. For the rest, Noesis compares the terms for each
+file, which proves an accepted answer but not that the parser is right on other files.
+[What comes next](#what-comes-next) lists what is in the way.
 
 ## Scope
 
@@ -476,7 +476,7 @@ The optional Kairos and Telos integrations use their respective verification bui
 | SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `SatisfiableText` and `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. The definition has no `match` or recursive definitions |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
 | CPC | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
-| Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text, and [the same for more theories](../probes/telos/TelosTheories.lean) | validation of printed models |
+| Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text, and [the same for more theories](../probes/telos/TelosTheories.lean). [`readScript_terms`](../probes/telos/TelosScript.lean): its parser reads the right terms in a text without definitions and datatypes | validation of printed models |
 | Kairos | [`correct_reference`](../probes/kairos/Reference.lean) for the original Boolean/integer problem and [`refutedText_of_check`](../probes/kairos/Standalone.lean) for the standalone proof. [`check_correct`](../probes/kairos/KairosTheories.lean) for problems in more theories | broader coverage of standalone proofs |
 
 **The lexical grammar is ethos's, as far as testing can show.** The theorem
@@ -915,8 +915,11 @@ to these, so its parser is not trusted. Checkers write the same assertion
 differently, so the reader takes a [`Dialect`](../probes/logos/ReaderOperators.lean):
 the term for each operator, how variables are named, the order of the datatypes in a
 block, and whether `forall` or `exists` is primitive. A dialect comes with a proof that
-its terms have the meanings above. Telos and Kairos share one, except for whether `(- 1)` is a constant for
-reals and whether `(and p)` keeps the unit `true`.
+its terms have the meanings above. Telos and Kairos share one, except for three things: whether
+`(and p)` keeps the unit `true`, whether `(+ x 1)` as a real is `(+ (to_real x) 1.0)` or
+`(to_real (+ x 1))`, and chains. Telos reads `(< x y z)` as `(and (< x y) (< y z))` before it
+converts integers to reals. So Noesis refuses such a chain for Telos if it has arguments of both
+sorts.
 
 **Definitions as assertions.** Noesis writes the body of a `define-fun` or `define-const`
 where its name is used. Kairos's parser declares a new symbol instead, and adds an
@@ -936,23 +939,21 @@ An integer is read as a real where a real is needed, and `and`, `or`, `+` and `*
 may have one argument.
 
 **Coverage.** This counts how often the comparison succeeds. It does not test the theorems: where
-the comparison fails, Noesis gives no answer. On 2026-12-25
+the comparison fails, Noesis gives no answer. On 2026-12-26
 [`coverage.py`](../probes/logos/coverage.py) compared the readings on cvc5's `regress0` and
 `regress1` at `94cdee7037`. They have 3,247 problems of up to 300 kB with one query, no `push`,
 `pop` or `reset`, and an expected answer of `sat` or `unsat`. The safe mode of cvc5 1.5.0 accepts
 2,263 of them without the options that a test gives on its command line, and only those count.
-With Telos `9842fe7`:
+With Telos `70accb0`:
 
 | result | files |
 | --- | ---: |
-| Noesis and Telos read the same terms | 2,207 |
+| Noesis and Telos read the same terms | 2,208 |
 | neither reads the file | 18 |
 | only Noesis refuses the file | 34 |
-| the terms differ, so Noesis refuses | 1 |
 | too large once every `let` is written out, so Noesis refuses | 3 |
 
-This measures reading. It does not say that Telos decides those problems. The one that differs,
-`regress0/arith/issue8872-msum-types.smt2`, mixes integers and reals.
+This measures reading. It does not say that Telos decides those problems.
 
 For Kairos, cvc5 1.5.0 in safe mode gave proofs, within three seconds each, of 1,169 of the
 1,259 problems that are `unsat`. **Kairos and Noesis verified 1,052 of them against the
@@ -1019,11 +1020,61 @@ the check.
 The Kairos runs need the compiled Mathlib module `Mathlib.Analysis.Real.Cardinality`, which
 Kairos itself does not use. Mathlib's cache has it.
 
-The [Telos tests](../probes/telos/TheoryTests.lean) cover 36 `unsat` answers,
-seven `sat` answers, 23 refusals, ten deliberate mismatches and the size limit. The
-[Kairos tests](../probes/kairos/TheoryTests.lean) cover 19 cvc5 proofs, ten
+The [Telos tests](../probes/telos/TheoryTests.lean) cover 41 `unsat` answers,
+eight `sat` answers, 23 refusals, ten deliberate mismatches and the size limit. The
+[Kairos tests](../probes/kairos/TheoryTests.lean) cover 19 cvc5 proofs, one proof with a numeral in a logic of reals, ten
 deliberate mismatches and three refusals. Both fail if a theorem depends on an
 axiom other than `propext`, `Classical.choice` and `Quot.sound`.
+
+#### Telos's parser
+
+**Telos's parser is proved correct for texts without definitions and datatypes.** If Noesis and
+Telos both read such a text, then the terms that Telos solves are those that Noesis reads, and
+those [have the text's meaning](../probes/logos/Reader.lean). Lean checks this theorem in
+[`TelosScript.lean`](../probes/telos/TelosScript.lean).
+
+```lean
+theorem readScript_terms {text p sc ns} (hp : LogosTheories.readProblem naming text = some p)
+    (hc : ∀ xs, Lexer.readText .problem text = some xs → okFile [] xs = true)
+    (h : Telos.Frontend.readScript text = .ok sc) (hn : inputAssertions sc = .ok ns) :
+    ns.map termOf = p.assertions
+```
+
+`readScript` and `inputAssertions` are Telos's own functions. `solve` does not use this theorem
+yet, and still compares. [`okFile`](../probes/telos/TelosInputs.lean) is a program that says
+whether the theorem covers a text. It leaves out:
+
+- **Definitions, datatypes and tuples**, and sorts with arguments that the text declares.
+- **Annotations**, `(as c T)`, and the operators `divisible`, `is` and `update`.
+- **Names used twice**: by two declarations, by a quantifier inside another one, or by a
+  declaration and a theory.
+- **Logics** for which Telos and Noesis disagree on whether `1` is a real. None of the files above
+  has one.
+- **Later queries.** After the first `check-sat` there may only be commands such as `get-model`,
+  without arguments.
+
+The proof follows Telos through the text:
+
+- [`TelosLexer.lean`](../probes/telos/TelosLexer.lean): Telos divides the text into the
+  S-expressions of Noesis's grammar.
+- [`TelosState.lean`](../probes/telos/TelosState.lean): Telos keeps each term once, in tables. What
+  is in them stays right.
+- [`TelosOperators.lean`](../probes/telos/TelosOperators.lean),
+  [`TelosTable.lean`](../probes/telos/TelosTable.lean) and
+  [`TelosApply.lean`](../probes/telos/TelosApply.lean): given the same arguments, each operator
+  gives the same term. Integers become reals in the same places.
+- [`TelosNames.lean`](../probes/telos/TelosNames.lean) and
+  [`TelosLiterals.lean`](../probes/telos/TelosLiterals.lean): names, sorts and literals are the same.
+- [`TelosTerms.lean`](../probes/telos/TelosTerms.lean): so by induction each term is, with `let`
+  and quantifiers.
+- [`TelosInputs.lean`](../probes/telos/TelosInputs.lean): declarations keep the names of both
+  sides together, so each assertion is the same.
+- [`TelosScript.lean`](../probes/telos/TelosScript.lean): Telos rewrites a script before it reads
+  the terms. This changes nothing in these texts, and the assertions come out in their order.
+
+**Coverage.** `okFile` accepts 1,773 of the 2,208 files above that both read. The first command that
+it does not accept is a definition in 106 of the others, a datatype in 167 and an assertion in 97.
+Of the remaining 65, 34 have a command such as `get-value` after the `check-sat`.
 
 #### Eremos
 
@@ -1078,9 +1129,10 @@ theorem readProblem?_terms {text p q} (hp : LogosTheories.readProblem naming tex
 `solve` does not use this theorem yet, and still compares. `hc` leaves out these texts:
 
 - **Definitions and datatypes** are not done.
-- **Numerals in a logic of reals.** In logics whose name ends in `LRA`, `NRA` or `RDL`, SMT-LIB's
-  numerals are reals. Eremos reads them so, and Noesis reads `(+ 1 2)` as integers in every logic, so
-  `solve` refuses such a file.
+- **Logics of reals with an unusual name.** In a logic with reals and no integers, `1` is a real.
+  Eremos knows these logics by the end of the name, and cvc5 and Noesis by any part of it. They
+  agree on the logics of SMT-LIB, but not on some that only cvc5 has, such as `QF_NRAT`, where Eremos
+  reads `1` as an integer. `solve` refuses the file if that changes a term.
 - **`(assert (! (distinct a b c) …))`.** Eremos has two terms for `distinct`, one for a whole
   assertion and one for inside of a term. It takes the second one here, and Noesis the first, since
   it drops the annotations. The two mean the same, and `solve` refuses the file.
@@ -1122,15 +1174,15 @@ On the 1,350, `solve` with a limit of 20,000 steps **answered 1,176 for the orig
 text**: 628 `unsat` and 548 `sat`. It gave `unknown` for 173, and one did not finish
 within 30 seconds. No answer contradicts the one that cvc5's file states.
 
-`readProblem?_terms` covers 1,044 of the 1,350, by the commands in the files. Of the others, 176
-have definitions or datatypes, and 130 a logic of reals.
+`readProblem?_terms` covers 1,171 of the 1,350, by the commands in the files. Of the others, 178
+have definitions or datatypes, and one has a `distinct` with annotations.
 
 In the file that differs, a datatype's name needs bars, which Eremos drops. One of the files
 that are too large has 45 nested `or`s with one argument. Eremos reads `(or a)` as `(or a a)`.
 
 **Reproduction.** Build Eremos's verification project and one more module of Logos.
-The [tests](../probes/eremos/TheoryTests.lean) cover 52 `unsat` answers, nine
-`sat` answers, 15 texts that must be refused, and the axioms of the theorems.
+The [tests](../probes/eremos/TheoryTests.lean) cover 53 `unsat` answers, ten
+`sat` answers, 17 texts that must be refused, and the axioms of the theorems.
 
 ```sh
 eremos=/path/to/eremos/verification
@@ -1197,16 +1249,15 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
    text. An answer then holds for the text without a comparison, so the limit on a problem's size
    goes away. The order is by how much is in the way, which is set out in the
    [upstream requests](upstream-requests.md#parsers-that-lean-can-reason-about):
-   - **Eremos.** [This is proved](#eremos) for texts without definitions and datatypes, outside of
-     the logics of reals. Those logics come next, where Noesis has to read numerals as reals, then
-     datatypes and definitions. Definitions need a
+   - **Eremos.** [This is proved](#eremos) for texts without definitions and datatypes. Datatypes
+     come next, then definitions. Definitions need a
      [small change](upstream-requests.md#eremos-calls-of-a-defined-function-under-quantifiers)
      in Eremos or a weaker theorem. `solve` can then use the theorem in place of the comparison.
    - **Kairos and Logos.** Kairos translates a problem to Eunoia, and Logos's parser, of about
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
      Kairos also accepts mixed arithmetic without giving it a meaning.
-   - **Telos.** 29 of its reader's functions are `partial`, and it rewrites a problem several times
-     before it builds terms.
+   - **Telos.** [This is proved](#teloss-parser) for texts without definitions and datatypes.
+     Nothing in Telos is in the way of the rest. Datatypes come next here too.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

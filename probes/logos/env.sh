@@ -55,6 +55,8 @@ build_modules() {
 logos_bridge="$root/probes/logos/LogosBridge.lean"
 # The theories that Logos defines, and the reader of problem texts in them.
 logos_reader=("$root"/probes/logos/{Theories,ReaderTerms,ReaderOperators,Reader}.lean)
+# What the proofs about the readers of Telos and Eremos share.
+reader_syntax="$root/probes/logos/ReaderSyntax.lean"
 # The search for the instances of sort symbols, in the terms of a checker of CPC proofs.
 logos_instances="$root/probes/logos/Instances.lean"
 

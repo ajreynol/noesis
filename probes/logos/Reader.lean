@@ -396,7 +396,7 @@ def readProblem (naming : Nat → String → native_String) (text : String) (ins
     Option Problem := do
   let xs ← Lexer.readText .problem text
   let cs ← SmtLib.Syntax.problem xs
-  let p ← readCommands naming 0 [] (← SmtLib.Syntax.expandSorts cs instances)
+  let p ← readCommands naming 0 [] (← SmtLib.Syntax.resolve cs instances)
   if Distinct p.constants then some p else none
 
 /-- How large a problem may be, with every `let` written out, for a checker to compare its

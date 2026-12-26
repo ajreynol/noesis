@@ -54,8 +54,6 @@ def pairwiseTerm (f : SmtTerm → SmtTerm → SmtTerm) : Builder :=
 
 /-- Where checkers differ in the terms they read, though not in what the terms mean. -/
 class Style where
-  /-- `(- 1)` for a real is the constant -1.0, not the opposite of 1.0. -/
-  negativeConstants : Bool
   /-- `(and p)` is `p`, not `(and p true)`, and the same for `or`, `+` and `*`. -/
   dropsUnits : Bool
   /-- Where an integer term is used as a real, its numerals become reals: `(+ x 1)` is
@@ -82,12 +80,11 @@ def hasNumeral : SmtTerm → Bool
   | .plus a b | .mult a b => hasNumeral a || (if b matches .Numeral _ then false else hasNumeral b)
   | _ => false
 
-/-- An integer term as a real. Its numerals become reals where they are, as Telos and cvc5
-read them. -/
+/-- An integer term as a real. Its numerals become reals where they are, as in cvc5's
+proofs. -/
 def realOf (t : SmtTerm) : SmtTerm :=
   match t with
   | .Numeral n => .Rational n
-  | .uneg (.Numeral n) => if Style.negativeConstants then .Rational (-n : Int) else .uneg (.Rational n)
   | .uneg a => if hasNumeral a then .uneg (realOf a) else .to_real t
   | .abs a => if hasNumeral a then .abs (realOf a) else .to_real t
   | .neg a b => if hasNumeral a || hasNumeral b then .neg (realOf a) (realOf b) else .to_real t
@@ -795,11 +792,6 @@ namespace RealOf
 private theorem numeral (n : Int) : RealOf (.Numeral n) (.Rational n) :=
   ⟨rfl, fun W _ => by simp [__smtx_model_eval, toReal, native_rat_to_real, native_int_to_real]⟩
 
-private theorem opposite (n : Int) : RealOf (.uneg (.Numeral n)) (.Rational (-n : Int)) :=
-  ⟨rfl, fun W _ => by
-    simp [__smtx_model_eval, toReal, native_rat_to_real, native_int_to_real,
-      __smtx_model_eval_uneg, native_zneg]⟩
-
 private theorem cast {t : SmtTerm} (ht : __smtx_typeof t = .Int) : RealOf t (.to_real t) := by
   refine ⟨by simp [__smtx_typeof, native_ite, native_Teq, ht], fun W hW => ?_⟩
   obtain ⟨n, hn⟩ := eval_int hW ht
@@ -864,10 +856,7 @@ private theorem realOf_ok (t : SmtTerm) (ht : __smtx_typeof t = .Int) : RealOf t
   unfold realOf
   split
   · exact .numeral _
-  · split
-    · exact .opposite _
-    · exact (RealOf.numeral _).uneg rfl
-  · rename_i a _
+  · rename_i a
     have ha := sort_arith1 ht
     split
     · exact (realOf_ok a ha).uneg ha

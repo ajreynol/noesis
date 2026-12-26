@@ -119,10 +119,22 @@ private def refused : List (String × String) := [
   ("missing component", "(assert (= ((_ tuple.select 2) (tuple 1 true)) 1)) (assert false)"),
   ("operator redeclared as tester", list ++ " (assert ((_ is head) nil)) (assert false)")]
 
-private def script (body : String) : String := s!"(set-logic ALL) {body} (check-sat)"
+/-- Numerals are reals in these. -/
+private def realCases : List (String × String × Telos.Solver.Answer) := [
+  ("numerals", "(declare-const x Real) (assert (< x 1)) (assert (> (* 2 x) 2))", .unsat),
+  ("negative numeral", "(declare-const x Real) (assert (< x (- 3))) (assert (> x (- 3)))", .unsat),
+  ("negative decimal", "(declare-const x Real) (assert (< x (- 3.0))) (assert (> x (- 3.0)))",
+    .unsat),
+  ("negative numbers of both kinds", "(assert (< (- 3) (- 3.0)))", .unsat),
+  ("only numerals", "(assert (= (+ 1 2) 4))", .unsat),
+  ("real model", "(declare-const x Real) (assert (= (* 2 x) 1))", .sat)]
 
-private def check (name body : String) (expected : Telos.Solver.Answer) : IO Unit := do
-  match solve (script body) with
+private def script (body : String) (logic := "ALL") : String :=
+  s!"(set-logic {logic}) {body} (check-sat)"
+
+private def check (name body : String) (expected : Telos.Solver.Answer) (logic := "ALL") :
+    IO Unit := do
+  match solve (script body logic) with
   | .error msg => throw (IO.userError s!"{name}: {msg}")
   | .ok a =>
     unless a == expected do
@@ -146,6 +158,7 @@ private def nested (n : Nat) : String :=
 def main : IO Unit := do
   for (name, body) in unsatCases do check name body .unsat
   for (name, body) in satCases do check name body .sat
+  for (name, body, expected) in realCases do check name body expected "QF_LRA"
   for (name, body) in refused do
     match solve (script body) with
     | .error _ => IO.println s!"{name}: rejected"

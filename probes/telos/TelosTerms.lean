@@ -1,0 +1,541 @@
+import TelosVariables
+
+/-!
+# Telos reads the right terms
+
+`yields_term` compares Telos's reader of terms with Noesis's, for the terms that `okTerm` accepts.
+-/
+
+namespace Noesis.TelosTerms
+
+set_option autoImplicit false
+
+open Smtm SmtEval Eo
+open SmtLib (symbolName)
+open SmtLib.Syntax (SortScope SortExpr Expr SortedVar)
+open ReaderSyntax
+open LogosTheories (Read Item build)
+open Telos (Node Op Kind TypeNode)
+open Telos.Frontend (unquote sexpText)
+open Telos.Frontend.Elab (M Entry canon varName readTerm)
+open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosNames TelosAtoms
+open TelosApplications TelosConstants TelosQuantifiers TelosScopes TelosVariables
+
+attribute [local instance] TelosTheories.style
+
+variable {E : Env} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
+  {bound : List String}
+
+/-! ## The shape of a term -/
+
+theorem term_app {f : String} {xs : List Sexp} {F : Expr} (hf : f ∉ ["let", "forall", "exists", "!", "_", "as"])
+    (h : SmtLib.Syntax.term (.expr (.atom f :: xs)) = some F) :
+    ∃ es, F = .app f es ∧ xs ≠ [] ∧ SmtLib.Syntax.symbol f = some f ∧ SmtLib.Syntax.terms xs = some es := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hf
+  unfold SmtLib.Syntax.term at h
+  split at h <;> rename_i heq <;> simp only [Sexp.expr.injEq, List.cons.injEq, Sexp.atom.injEq, reduceCtorEq,
+    false_and] at heq
+  · exact absurd heq.1 hf.1
+  · exact absurd heq.1 hf.2.1
+  · exact absurd heq.1 hf.2.2.1
+  · exact absurd heq.1 hf.2.2.2.1
+  · exact absurd heq.1 hf.2.2.2.2.1
+  · exact absurd heq.1 hf.2.2.2.2.2
+  · obtain ⟨rfl, rfl⟩ := heq
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨g, h1, es, h2, rfl⟩ := h
+    obtain ⟨rfl, -⟩ := symbol_ok h1
+    exact ⟨es, rfl, by simp, h1, h2⟩
+  · contradiction
+
+theorem term_indexedApp {f : String} {is xs : List Sexp} {F : Expr}
+    (h : SmtLib.Syntax.term (.expr (.expr (.atom "_" :: .atom f :: is) :: xs)) = some F) :
+    ∃ js es, F = .indexed f js es ∧ SmtLib.Syntax.symbol f = some f ∧ is.mapM SmtLib.Syntax.index = some js ∧
+      SmtLib.Syntax.terms xs = some es := by
+  unfold SmtLib.Syntax.term at h
+  split at h <;> rename_i heq <;> simp only [Sexp.expr.injEq, List.cons.injEq, Sexp.atom.injEq, reduceCtorEq,
+    false_and, String.reduceEq] at heq
+  · obtain ⟨⟨-, rfl, rfl⟩, rfl⟩ := heq
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨g, h1, js, h2, es, h3, rfl⟩ := h
+    obtain ⟨rfl, -⟩ := symbol_ok h1
+    exact ⟨js, es, rfl, h1, h2, h3⟩
+  · contradiction
+
+/-- `(and p)` is `p`, and nothing else changes but the spelling of names. -/
+theorem conv_cases (h : String) (xs : List Sexp) :
+    (∃ t, xs = [t] ∧ ["and", "or", "+", "*"].contains (unquote h) = true ∧ conv (.expr (.atom h :: xs)) = conv t) ∨
+      conv (.expr (.atom h :: xs)) = .expr (.atom (unquote h) :: xs.map conv) := by
+  by_cases hf : ["and", "or", "+", "*"].contains (unquote h) = true
+  · rw [conv, convs, convs_eq, conv]
+    rcases xs with _ | ⟨x, _ | ⟨y, xs⟩⟩
+    · exact .inr rfl
+    · refine .inl ⟨x, rfl, hf, ?_⟩
+      change (if _ then _ else _) = _
+      rw [hf]; rfl
+    · exact .inr rfl
+  · exact .inr (conv_expr (by simpa using hf))
+
+theorem conv_indexed (f : String) (is xs : List Sexp) : conv (.expr (.expr (.atom "_" :: .atom f :: is) :: xs)) =
+    .expr (.expr (.atom "_" :: .atom (unquote f) :: is.map conv) :: xs.map conv) := by
+  rw [conv, convs, convs_eq, conv_expr (by rw [unquote_plain (by decide)]; decide +kernel),
+    unquote_plain (by decide), List.map_cons, conv]
+  unfold dropUnit
+  split
+  · rename_i heq; simp at heq
+  · rfl
+
+/-- Telos sees no annotation in a term that the theorem covers. -/
+theorem conv_plain : ∀ (x : Sexp) {bound : List String}, okTerm bound x = true → ∀ t ts, conv x ≠ .expr (.atom "!" :: t :: ts)
+  | .atom a, _, _, _, _ => by rw [conv]; simp
+  | .expr [], _, h, _, _ => by simp [okTerm] at h
+  | .expr (.expr ys :: xs), bound, h, t, ts => by
+    unfold okTerm at h
+    split at h <;> try contradiction
+    · rename_i heq; simp at heq
+    · rename_i u f is args heq
+      obtain ⟨h1, rfl⟩ := List.cons.inj (Sexp.expr.inj heq)
+      obtain rfl := Sexp.expr.inj h1
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨rfl, -⟩, -⟩ := h
+      rw [conv_indexed]
+      simp
+  | .expr (.atom h :: xs), bound, hok, t, ts => by
+    rw [okTerm] at hok
+    have word : ∀ w ∈ ["let", "forall", "exists", "_"], unquote w = w ∧ w ≠ "!" ∧
+        ["and", "or", "+", "*"].contains w = false := by
+      intro w hw
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+      rcases hw with rfl | rfl | rfl | rfl <;> exact ⟨unquote_plain (by decide), by decide, by decide +kernel⟩
+    rcases conv_cases h xs with ⟨y, rfl, h1, h2⟩ | h2 <;> rw [h2]
+    · split at hok
+      · subst_vars; have := word "let" (by simp); rw [this.1, this.2.2] at h1; contradiction
+      split at hok
+      · rename_i h3
+        rcases h3 with rfl | rfl
+        · have := word "forall" (by simp); rw [this.1, this.2.2] at h1; contradiction
+        · have := word "exists" (by simp); rw [this.1, this.2.2] at h1; contradiction
+      split at hok
+      · subst_vars; have := word "_" (by simp); rw [this.1, this.2.2] at h1; contradiction
+      simp only [Bool.and_eq_true, okTerms] at hok
+      exact conv_plain y hok.2.1 t ts
+    · intro he
+      have he : unquote h = "!" := Telos.Sexp.atom.inj (List.cons.inj (Telos.Sexp.expr.inj he)).1
+      split at hok
+      · subst_vars; have := word "let" (by simp); rw [this.1] at he; exact this.2.1 he
+      split at hok
+      · rename_i h3
+        rcases h3 with rfl | rfl
+        · have := word "forall" (by simp); rw [this.1] at he; exact this.2.1 he
+        · have := word "exists" (by simp); rw [this.1] at he; exact this.2.1 he
+      split at hok
+      · subst_vars; have := word "_" (by simp); rw [this.1] at he; exact this.2.1 he
+      rw [he] at hok
+      simp [specials] at hok
+termination_by x => sizeOf x
+
+/-- Telos reads a term as Noesis does. -/
+def Agrees (E : Env) (scope : SortScope) (x : Sexp) : Prop :=
+  ∀ {sc l bound r}, Inside E scope sc l bound → okTerm bound x = true → Means E.real scope sc x r →
+    Yields E (readTerm E.commands l (conv x)) (Shows · r)
+
+theorem unit_none {a x : String} (ha : NameOk a x)
+    (h : key x ∉ ["forall", "exists", "and", "or", "+", "*"]) :
+    ["and", "or", "+", "*"].contains (unquote a) = false := by
+  rw [Bool.eq_false_iff]
+  intro hc
+  apply h
+  rw [← ha.canon]
+  simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_cons, List.not_mem_nil, or_false] at hc ⊢
+  rcases hc with hc | hc | hc | hc <;> rw [hc, canon_plain (by decide) (by decide)] <;> simp
+
+/-- A list whose elements are lists. -/
+theorem conv_list {xs : List Sexp} (h : ∀ x ∈ xs, ∃ a t, x = .expr [.atom a, t] ∧ okBind a = true) :
+    conv (.expr xs) = .expr (xs.map conv) := by
+  rw [conv, convs_eq]
+  cases xs with
+  | nil => rfl
+  | cons x xs =>
+    obtain ⟨a, t, rfl, hb⟩ := h x (by simp)
+    obtain ⟨x, -, ha, -, -, hw⟩ := okBind_ok hb
+    rw [List.map_cons, conv_expr (unit_none ha hw)]
+    unfold dropUnit
+    split
+    · rename_i heq; simp at heq
+    · rfl
+
+theorem okBindings_mem : ∀ {bs : List Sexp}, okBindings bound bs = true → ∀ b ∈ bs, ∃ a t, b = .expr [.atom a, t] ∧
+    okBind a = true ∧ okTerm bound t = true
+  | [], _, b, hb => by simp at hb
+  | c :: cs, h, b, hb => by
+    unfold okBindings at h
+    split at h
+    · rename_i heq; contradiction
+    · rename_i a t bs heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+      simp only [Bool.and_eq_true] at h
+      rcases List.mem_cons.mp hb with rfl | hb
+      · exact ⟨a, t, rfl, h.1.1, h.1.2⟩
+      · exact okBindings_mem h.2 b hb
+    · contradiction
+
+/-- What is known in the loop over the bindings. -/
+structure LetLoop (E : Env) (scope : SortScope) (sc final : LogosTheories.Scope) (bound : List String) (bs : List Sexp)
+    (rest : List Telos.Sexp) (st : Telos.Frontend.Elab.Scope) : Prop where
+  parts : ∃ (cs : List Sexp) (es es' : List (String × Expr)) (rs : List (String × Read)) (sc' : LogosTheories.Scope),
+    rest = cs.map conv ∧ (∀ c ∈ cs, c ∈ bs) ∧ SmtLib.Syntax.bindings cs = some es ∧
+      ExpandsBindings E.real scope es es' ∧ LogosTheories.readBindings sc es' = some rs ∧
+      Inside E scope sc' st bound ∧ sc'.replace .term rs = final
+
+theorem yields_let (hs : Inside E scope sc l bound) {bs : List Sexp} {y : Sexp} {r : Read}
+    (hb : ∀ b ∈ bs, ∀ a t, b = .expr [a, t] → Agrees E scope t) (hy : Agrees E scope y)
+    (hok : okLet bound [.expr bs, y] = true) (hr : Means E.real scope sc (.expr [.atom "let", .expr bs, y]) r) :
+    Yields E (readTerm E.commands l (conv (.expr [.atom "let", .expr bs, y]))) (Shows · r) := by
+  obtain ⟨F, F', h1, h2, h3⟩ := hr
+  obtain ⟨es, G, rfl, h4, h5⟩ := term_let h1
+  obtain ⟨es', G', rfl, h6, h7⟩ := expands_let h2
+  simp only [LogosTheories.read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h3
+  obtain ⟨rs, h8, h9⟩ := h3
+  rw [okLet, Bool.and_eq_true] at hok
+  have hmem := okBindings_mem hok.1
+  rw [conv_expr (by rw [unquote_plain (by decide)]; decide +kernel), unquote_plain (by decide), List.map_cons,
+    List.map_cons, List.map_nil, conv_list fun b hb => let ⟨a, t, h1, h2, _⟩ := hmem b hb; ⟨a, t, h1, h2⟩, readTerm]
+  rw [ite_eq_right (by simp), ite_eq_right (by simp), ite_eq_left (by simp)]
+  dsimp only
+  refine (yields_loop (I := fun rest st => LetLoop E scope sc (sc.replace .term rs) bound bs rest st.1) ?_ ?_).bind fun st hst => ?_
+  · exact ⟨bs, es, es', rs, sc, rfl, fun _ h => h, h4, h6, h8, hs, rfl⟩
+  · rintro v rest st hv ⟨cs, es1, es1', rs1, sc', h10, h11, h12, h13, h14, h15, h16⟩
+    cases cs with
+    | nil => contradiction
+    | cons c cs =>
+      obtain ⟨rfl, rfl⟩ := List.cons.inj h10
+      obtain ⟨a, t, rfl, h17, h18⟩ := hmem c (h11 c (by simp))
+      obtain ⟨x, hx, ha, hlit, hlook, hwords⟩ := okBind_ok h17
+      have ht : Agrees E scope t := hb (.expr [.atom a, t]) (h11 _ (by simp)) (.atom a) t rfl
+      revert hv
+      rw [conv_expr (unit_none ha hwords), List.map_cons, List.map_nil]
+      intro hv
+      dsimp only
+      refine (yields_name _).bind fun z hz => ?_
+      subst hz
+      rw [ha.canon]
+      simp only [SmtLib.Syntax.bindings, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+        Option.some.injEq] at h12
+      obtain ⟨a', h19, e, h20, es2, h21, rfl⟩ := h12
+      obtain ⟨rfl, -⟩ := symbol_ok h19
+      obtain _ | @⟨_, ⟨a', e'⟩, _, es2', ⟨h22, h23⟩, h24⟩ := h13
+      obtain rfl : a' = _ := h22.symm
+      simp only [LogosTheories.readBindings, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h14
+      obtain ⟨x', h25, r1, h26, rs2, h27, rfl⟩ := h14
+      obtain rfl := Option.some.inj (hx.symm.trans h25)
+      have hstep : ∀ q : List String, Yields E (do
+          let v ← readTerm E.commands l (conv t)
+          modify fun s => { s with letValues := (s.letValues ++ s.before).push v, before := #[] }
+          pure (ForInStep.yield (st.1.insertLet (key x) v, q)))
+          (fun s => ∃ b', s = ForInStep.yield b' ∧
+            LetLoop E scope sc (sc.replace Item.term rs) bound bs (cs.map conv) b'.1) := by
+        intro q
+        refine (ht hs h18 ⟨e, e', h20, h23, h26⟩).bind fun v hv => ?_
+        refine Yields.bind (P := fun _ => True) (yields_modify (fun s h => ⟨h.globals, h.commands, h.real, h.input,
+          h.sorts, h.interned, h.bvars⟩) trivial) fun _ _ => ?_
+        exact yields_pure ⟨_, rfl, cs, es2, es2', rs2, _, rfl, fun c hc => h11 c (by simp [hc]), h21, h24, h27,
+          h15.letE ha hlit hlook hwords hv _, h16⟩
+      refine yields_ite (fun _ => yields_fail) fun _ => ?_
+      exact hstep _
+  · obtain ⟨cs, es1, es1', rs1, sc', h10, -, h11, h12, h13, h14, h15⟩ := hst
+    obtain rfl : cs = [] := by simpa using h10.symm
+    obtain rfl := Option.some.inj h11
+    cases h12
+    obtain rfl := Option.some.inj h13
+    obtain rfl : sc' = _ := h15
+    exact hy h14 hok.2 ⟨G, G', h5, h7, h9⟩
+
+theorem okVars_mem : ∀ {vs : List Sexp} {bound bound' : List String}, okVars bound vs = some bound' →
+    ∀ v ∈ vs, ∃ a t, v = .expr [.atom a, t] ∧ okBind a = true
+  | [], _, _, _, v, hv => by simp at hv
+  | w :: ws, bound, bound', h, v, hv => by
+    unfold okVars at h
+    split at h
+    · contradiction
+    · rename_i a s ws' heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+      split at h <;> try contradiction
+      split at h <;> try contradiction
+      rename_i hok
+      simp only [Bool.and_eq_true] at hok
+      rcases List.mem_cons.mp hv with rfl | hv
+      · exact ⟨a, s, rfl, hok.1.1.1⟩
+      · exact okVars_mem h v hv
+    · contradiction
+
+theorem yields_quantifier (hs : Inside E scope sc l bound) {exist : Bool} {vs : List Sexp} {y : Sexp} {r : Read}
+    (hy : Agrees E scope y) (hok : okQuantifier bound [.expr vs, y] = true)
+    (hr : Means E.real scope sc (.expr [.atom (if exist then "exists" else "forall"), .expr vs, y]) r) :
+    Yields E (readTerm E.commands l (conv (.expr [.atom (if exist then "exists" else "forall"), .expr vs, y])))
+      (Shows · r) := by
+  obtain ⟨F, F', h1, h2, h3⟩ := hr
+  obtain ⟨vars, G, rfl, h4, h5⟩ := term_quantifier h1
+  obtain ⟨vars', G', rfl, h6, h7⟩ := expands_quantifier h2
+  rw [okQuantifier] at hok
+  split at hok <;> try contradiction
+  rename_i bound' hv
+  obtain ⟨r', h8, rfl⟩ : ∃ r', LogosTheories.readQuantifier (fun inner => do
+      let r ← LogosTheories.read inner G'
+      if r.sort = .Bool then some (r.notIf (!exist)) else none) sc vars' = some r' ∧ r = r'.notIf (!exist) := by
+    cases exist <;> simp only [ite_true, ite_false, Bool.false_eq_true, LogosTheories.read, Option.bind_eq_bind,
+      Option.bind_eq_some_iff, Option.some.injEq] at h3 <;> obtain ⟨r', h8, rfl⟩ := h3 <;> exact ⟨r', h8, rfl⟩
+  generalize hq : (if exist then "exists" else "forall") = q at *
+  have hword : q ∈ ["forall", "exists"] ∧ unquote q = q ∧ canon q = q ∧
+      ["and", "or", "+", "*"].contains q = false ∧ (q == "forall") = !exist ∧ q ≠ "_" ∧ q ≠ "as" ∧ q ≠ "let" := by
+    subst hq
+    cases exist <;> exact ⟨by simp, unquote_plain (by decide), canon_plain (by decide) (by decide), by decide +kernel,
+      by decide +kernel, by decide, by decide, by decide⟩
+  obtain ⟨hq1, hq2, hq3, hq4, hq5, hq6, hq7, hq8⟩ := hword
+  rw [conv_expr (by rw [hq2]; exact hq4), hq2, List.map_cons, List.map_cons, List.map_nil,
+    conv_list (okVars_mem hv), readTerm]
+  rw [ite_eq_right (by simpa using hq6), ite_eq_right (by simpa using hq7), ite_eq_right (by simpa using hq8),
+    ite_eq_left (by simpa using hq1)]
+  dsimp only
+  refine (yields_lookup q).bind fun es hes => ?_
+  rw [hq3, hs.words q hq1] at hes
+  subst hes
+  rw [ite_eq_right (by simp), hq5]
+  refine yields_quant (univ := !exist) hs.sorts hs.terms ⟨vs, vars, vars', sc, bound, [], r', rfl, hs, rfl, h4, h6, hv, h8, rfl,
+    fun _ => rfl, fun h => absurd rfl h⟩ (conv_plain y hok) fun sc' l' r1 h9 h10 hz => ?_
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h10
+  obtain ⟨rb, h11, h12⟩ := h10
+  split at h12 <;> try contradiction
+  exact (hy h9 hok ⟨G, G', h5, h7, h11⟩).mono fun n hn => ⟨rb, hn, ‹_›, (Option.some.inj h12).symm⟩
+
+/-! ## Applications -/
+
+theorem build_one {T : SmtType → Bool} {one : SmtType → SmtTerm → SmtTerm} {f : LogosTheories.Builder} {rt r : Read}
+    {k : Nat} (h : build (LogosTheories.orOneTerm T one f) [rt] k = some r) : r.term = rt.term ∧ r.sort = rt.sort := by
+  simp only [build, List.map_cons, List.map_nil, LogosTheories.orOneTerm, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨t, h1, h2⟩ := h
+  split at h1 <;> try contradiction
+  rename_i hT
+  obtain rfl := Option.some.inj h1
+  split at h2 <;> try contradiction
+  rename_i hs
+  simp only [ite_true, Option.bind_some,
+    show LogosTheories.Style.dropsUnits = true from rfl] at h2 hs
+  split at h2 <;> try contradiction
+  obtain rfl := Option.some.inj h2
+  exact ⟨rfl, (List.cons.inj hs).1⟩
+
+theorem unit_shows {x : String} {g : LogosTheories.Builder} {rt r : Read} {k : Nat}
+    (hx : x ∈ ["and", "or", "+", "*"]) (hg : LogosTheories.Dialect.builder x = some g) (hr : build g [rt] k = some r) :
+    r.term = rt.term ∧ r.sort = rt.sort := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+  rcases hx with rfl | rfl | rfl | rfl <;> obtain rfl := Option.some.inj hg <;> exact build_one hr
+
+/-- Arguments that Telos reads as Noesis does. -/
+theorem agree_all {Q : Telos.Sexp → Prop} {xs : List Sexp} (h : ∀ x ∈ xs, Agrees E scope x) (hs : Inside E scope sc l bound)
+    (hok : okTerms bound xs = true) {rs : List Read} (hr : List.Forall₂ (Means E.real scope sc) xs rs) :
+    List.Forall₂ (fun t r => Q t → Yields E (readTerm E.commands l t) (Shows · r)) (xs.map conv) rs := by
+  induction hr with
+  | nil => exact .nil
+  | cons h1 _ ih =>
+    rw [okTerms, Bool.and_eq_true] at hok
+    exact .cons (fun _ => h _ (by simp) hs hok.1 h1) (ih (fun x hx => h x (by simp [hx])) hok.2)
+
+theorem yields_application (hs : Inside E scope sc l bound) {h : String} {xs : List Sexp} {r : Read}
+    (hxs : ∀ x ∈ xs, Agrees E scope x) (hw : h ∉ ["let", "forall", "exists", "_"])
+    (hok : okTerm bound (.expr (.atom h :: xs)) = true) (hr : Means E.real scope sc (.expr (.atom h :: xs)) r) :
+    Yields E (readTerm E.commands l (conv (.expr (.atom h :: xs)))) (Shows · r) := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hw
+  obtain ⟨hw1, hw2, hw3, hw4⟩ := hw
+  rw [okTerm, ite_eq_right hw1, ite_eq_right (by simp [hw2, hw3]), ite_eq_right hw4] at hok
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hok
+  obtain ⟨⟨hs1, hs2⟩, hs3⟩ := hok
+  have hh : unquote h ∉ specials := by simpa using hs1
+  have hne : h ∉ ["let", "forall", "exists", "!", "_", "as"] := by
+    intro hm
+    have hq : unquote h = h := by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with rfl | rfl | rfl | rfl | rfl | rfl <;> exact unquote_plain (by decide)
+    rw [hq] at hh
+    simp only [specials, List.mem_cons, List.not_mem_nil, or_false] at hm hh
+    tauto
+  obtain ⟨F, F', h1, h2, h3⟩ := hr
+  obtain ⟨es, rfl, hn, -, h4⟩ := term_app hne h1
+  obtain ⟨es', rfl, h5⟩ := expands_app h2
+  simp only [LogosTheories.read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h3
+  obtain ⟨rs, h6, h7⟩ := h3
+  have hm := means_all h4 h5 h6
+  have hall := fun Q => agree_all (Q := Q) hxs hs hs3 hm
+  obtain ⟨x, hx⟩ : ∃ x, symbolName h = some x := by
+    unfold LogosTheories.readApplication at h7
+    cases hx : symbolName h with
+    | none => rw [hx] at h7; contradiction
+    | some x => exact ⟨x, rfl⟩
+  rcases conv_cases h xs with ⟨t, rfl, h8, h9⟩ | h9 <;> rw [h9]
+  · obtain _ | @⟨_, rt, _, _, h10, h11⟩ := hall fun _ => True
+    cases h11
+    -- The operator is that of the theory.
+    have h12 : unquote h ∈ ["and", "or", "+", "*"] := by simpa using h8
+    have hname := (okSymbol_ok hs2 hx).1.eq rfl (by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at h12
+      rcases h12 with h12 | h12 | h12 | h12 <;> rw [h12] <;> decide)
+    subst hname
+    have hplain : key (unquote h) = unquote h := by
+      rw [← (okSymbol_ok hs2 hx).1.canon]
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at h12
+      rcases h12 with h12 | h12 | h12 | h12 <;> rw [h12] <;> exact canon_plain (by decide) (by decide)
+    have hnone : sc.items.lookup (unquote h) = none := by
+      by_contra hc
+      have := hs.operators _ hc
+      rw [hplain] at this
+      revert this
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at h12
+      rcases h12 with h12 | h12 | h12 | h12 <;> rw [h12] <;> decide +kernel
+    simp only [LogosTheories.readApplication, hx, Option.bind_eq_bind, Option.bind_some, hnone,
+      Option.bind_eq_some_iff] at h7
+    obtain ⟨g, h13, h14⟩ := h7
+    obtain ⟨h15, h16⟩ := unit_shows h12 h13 h14
+    exact (h10 trivial).mono fun n hn T hT => by rw [h15, h16]; exact hn T hT
+  · simp only [specials, List.mem_cons, List.not_mem_nil, or_false, not_or] at hh
+    obtain ⟨hh1, hh2, hh3, hh4, hh5, hh6, hh7⟩ := hh
+    rw [readTerm.eq_def]
+    dsimp only
+    rw [ite_eq_right (by simpa using hh1), ite_eq_right (by simpa using hh2), ite_eq_right (by simpa using hh3),
+      ite_eq_right (by simp [hh4, hh5]), ite_eq_right (by simpa using hh6), ite_eq_right (by simpa using hh7)]
+    refine yields_apply hs.toInScope hx hs2 h7 ?_ (hall _)
+    rintro rfl
+    cases hm
+    exact hn rfl
+
+theorem indices_atoms : ∀ {is : List Sexp} {js : List String}, is.mapM SmtLib.Syntax.index = some js →
+    is.map conv = js.map fun i => .atom (unquote i)
+  | [], js, h => by obtain rfl := Option.some.inj h; rfl
+  | i :: is, js, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨j, h1, js', h2, rfl⟩ := h
+    rw [List.map_cons, List.map_cons, indices_atoms h2]
+    unfold SmtLib.Syntax.index at h1
+    split at h1 <;> try contradiction
+    split at h1 <;> try contradiction
+    obtain rfl := Option.some.inj h1
+    rw [conv]
+
+theorem yields_family (hs : Inside E scope sc l bound) {f : String} {is xs : List Sexp} {r : Read}
+    (hxs : ∀ x ∈ xs, Agrees E scope x) (hok : okIndexed f = true) (hok' : okTerms bound xs = true)
+    (hr : Means E.real scope sc (.expr (.expr (.atom "_" :: .atom f :: is) :: xs)) r) :
+    Yields E (readTerm E.commands l (conv (.expr (.expr (.atom "_" :: .atom f :: is) :: xs)))) (Shows · r) := by
+  unfold okIndexed at hok
+  split at hok <;> try contradiction
+  rename_i x hx
+  simp only [Bool.and_eq_true, beq_iff_eq, List.contains_eq_mem, decide_eq_true_eq] at hok
+  obtain ⟨hc, hw⟩ := hok
+  obtain ⟨F, F', h1, h2, h3⟩ := hr
+  obtain ⟨js, es, rfl, -, h4, h5⟩ := term_indexedApp h1
+  obtain ⟨es', rfl, h6⟩ := expands_indexed h2
+  have hd : ∀ w ∈ ["is", "update"], x ≠ w :=
+    (by decide : ∀ x ∈ indexedNames, ∀ w ∈ ["is", "update"], x ≠ w) x hw
+  simp only [LogosTheories.read, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    declared_none hx (hd "is" (by simp)) (hd "update" (by simp)), Option.bind_none] at h3
+  obtain ⟨rs, h7, g, h8, h9⟩ := h3
+  rw [conv_indexed, indices_atoms h4, readTerm.eq_def]
+  dsimp only
+  have hall := fun Q => agree_all (Q := Q) hxs hs hok' (means_all h5 h6 h7)
+  have key := @yields_indexed E l (xs.map conv) rs f x js r hx hc hw g _ h8 h9
+  exact @key (fun locals t _ => readTerm E.commands locals t) (fun upto' _ scope body => readTerm upto' scope body) (hall _)
+
+theorem yields_constant {xs : List Sexp} {r : Read} (hok : okConstant xs = true)
+    (hr : Means E.real scope sc (.expr (.atom "_" :: xs)) r) :
+    Yields E (readTerm E.commands l (conv (.expr (.atom "_" :: xs)))) (Shows · r) := by
+  unfold okConstant at hok
+  split at hok <;> try contradiction
+  rename_i f i
+  split at hok <;> try contradiction
+  rename_i x hx
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at hok
+  obtain ⟨⟨⟨hc, hw⟩, hd⟩, hi⟩ := hok
+  obtain ⟨F, F', h1, h2, h3⟩ := hr
+  obtain ⟨js, rfl, -, h4⟩ := term_index h1
+  obtain ⟨es', rfl, h5⟩ := expands_indexed h2
+  cases h5
+  obtain rfl : js = [i] := by
+    simp only [List.mapM_cons, List.mapM_nil, SmtLib.Syntax.index, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at h4
+    obtain ⟨j, h6, _, rfl, rfl⟩ := h4
+    split at h6 <;> try contradiction
+    rw [Option.some.inj h6]
+  simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hd
+  simp only [LogosTheories.read, LogosTheories.readAll, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+    declared_none hx hd.2.2.2.1 hd.2.2.2.2, Option.bind_none] at h3
+  obtain ⟨g, h8, h9⟩ := h3
+  rw [conv_expr (by rw [unquote_plain (by decide)]; decide +kernel), unquote_plain (by decide), List.map_cons,
+    List.map_cons, List.map_nil, conv, conv, hi, readTerm.eq_def]
+  dsimp only
+  rw [ite_eq_left (by simp), hc]
+  rcases constant_ok hx hw (by simp [hd]) h8 h9 with ⟨e, h10⟩ | ⟨n, h10, h11⟩ <;> rw [h10]
+  · exact yields_throw
+  · exact (yields_intern n).mono fun m hm => hm ▸ h11
+
+theorem agrees_below {E : Env} {scope : SortScope} : ∀ (n : Nat) (x : Sexp), sizeOf x < n → Agrees E scope x
+  | 0, x, hn => absurd hn (by omega)
+  | n + 1, x, hn => by
+    have ih : ∀ x, sizeOf x < n → Agrees E scope x := agrees_below n
+    intro hs hok hr
+    rename_i sc l bound r
+    rcases x with a | (_ | ⟨h | ys, xs⟩)
+    · rw [conv, readTerm.eq_def]
+      dsimp only
+      refine yields_atom hs.toInScope hr fun ha => ?_
+      rw [okTerm] at hok
+      cases h : symbolName a <;> simp_all
+    · simp [okTerm] at hok
+    · have hsize : ∀ x ∈ xs, sizeOf x < n := by
+        intro x hx
+        have := List.sizeOf_lt_of_mem hx
+        simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at hn
+        omega
+      by_cases h1 : h ∈ ["let", "forall", "exists", "_"]
+      · rw [okTerm] at hok
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at h1
+        rcases h1 with rfl | rfl | rfl | rfl
+        · rw [ite_eq_left rfl] at hok
+          have hok' := hok
+          unfold okLet at hok
+          split at hok <;> try contradiction
+          refine yields_let hs (fun b hb a t h => ih t ?_) (ih _ (hsize _ (by simp))) hok' hr
+          have h2 := hsize _ List.mem_cons_self
+          have h3 := List.sizeOf_lt_of_mem hb
+          subst h
+          simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at h2 h3
+          omega
+        · rw [ite_eq_right (by decide), ite_eq_left (by simp)] at hok
+          have hok' := hok
+          unfold okQuantifier at hok
+          split at hok <;> try contradiction
+          exact yields_quantifier (exist := false) hs (ih _ (hsize _ (by simp))) hok' hr
+        · rw [ite_eq_right (by decide), ite_eq_left (by simp)] at hok
+          have hok' := hok
+          unfold okQuantifier at hok
+          split at hok <;> try contradiction
+          exact yields_quantifier (exist := true) hs (ih _ (hsize _ (by simp))) hok' hr
+        · rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_left rfl] at hok
+          exact yields_constant hok hr
+      · exact yields_application hs (fun x hx => ih x (hsize x hx)) h1 hok hr
+    · unfold okTerm at hok
+      split at hok <;> try contradiction
+      · rename_i heq; simp at heq
+      · rename_i u f is args heq
+        obtain ⟨h1, rfl⟩ := List.cons.inj (Sexp.expr.inj heq)
+        obtain rfl := Sexp.expr.inj h1
+        simp only [Bool.and_eq_true, beq_iff_eq] at hok
+        obtain ⟨⟨rfl, h2⟩, h3⟩ := hok
+        refine yields_family hs (fun x hx => ih x ?_) h2 h3 hr
+        have := List.sizeOf_lt_of_mem hx
+        simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at hn
+        omega
+
+/-- **Telos reads a term as Noesis does**: if Telos accepts it, then the two have the same SMT
+term and the same sort. -/
+theorem yields_term (hs : Inside E scope sc l bound) {x : Sexp} {r : Read} (hok : okTerm bound x = true)
+    (hr : Means E.real scope sc x r) : Yields E (readTerm E.commands l (conv x)) (Shows · r) :=
+  agrees_below _ x (Nat.lt_succ_self _) hs hok hr
+
+end Noesis.TelosTerms

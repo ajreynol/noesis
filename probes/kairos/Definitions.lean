@@ -211,7 +211,7 @@ def readAssertedProblem (naming : Nat → String → native_String) (text : Stri
     (instances : List Instance := []) : Option Asserted := do
   let xs ← Lexer.readText .problem text
   let cs ← SmtLib.Syntax.problem xs
-  readAsserted naming 0 [] [] (← SmtLib.Syntax.expandSorts cs instances)
+  readAsserted naming 0 [] [] (← SmtLib.Syntax.resolve cs instances)
 
 /-- The names that `a` gives the constants. -/
 def Asserted.naming (a : Asserted) (_ : Nat) (name : String) : native_String :=

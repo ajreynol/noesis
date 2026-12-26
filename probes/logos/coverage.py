@@ -138,6 +138,7 @@ class Lean:
             first = self.line(START)
             if first == 'ready\n':
                 return
+            self.process.kill()  # Otherwise it may wait for a request, and `read` for its output.
             rest = self.process.stdout.read() if first else ''
             self.stop()
             errors.seek(0)

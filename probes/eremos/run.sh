@@ -21,7 +21,7 @@ src="$root/probes/eremos"
 modules=("${logos_reader[@]}" "$src"/Eremos{Lexer,Words,Terms,Theories}.lean)
 if [[ "$main" == TheoryTests ]]; then
   # Proofs about Eremos's reader, which the answers do not need yet.
-  modules+=("$src"/Eremos{Nodes,Sorts,Names,Syntax,Literals,Typing,Steps,Operators}.lean
+  modules+=("$reader_syntax" "$src"/Eremos{Nodes,Sorts,Names,Syntax,Literals,Typing,Steps,Operators}.lean
     "$src"/Eremos{WordOperators,Frames,OperatorFrames,TextFrames,Tasks,Patterns,Reader}.lean
     "$src"/Eremos{Assertions,Commands}.lean)
 fi

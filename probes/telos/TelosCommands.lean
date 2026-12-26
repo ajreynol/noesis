@@ -1,0 +1,250 @@
+import TelosDeclarations
+
+/-!
+# Telos reads the right commands
+
+What Telos's reader does with each command, and then with all of them: the assertions that it reads
+have the terms that Noesis gives them.
+-/
+
+namespace Noesis.TelosCommands
+
+set_option autoImplicit false
+
+open Smtm SmtEval Eo
+open SmtLib (symbolName)
+open SmtLib.Syntax (SortScope SortExpr Expr SortedVar)
+open ReaderSyntax
+open LogosTheories (Read Item build)
+open Telos (Node Op Kind TypeNode)
+open Telos.Frontend (unquote sexpText)
+open Telos.Frontend.Elab (M Entry canon varName readTerm)
+open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosNames TelosAtoms
+open TelosApplications TelosConstants TelosQuantifiers TelosScopes TelosVariables TelosTerms TelosDeclarations
+
+attribute [local instance] TelosTheories.style
+
+variable {E E' : Env} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen : List String}
+
+theorem moves_bind {name : String} {e : Entry} (hf : E.globals.find? (canon name) = none) :
+    Moves E { E with globals := E.globals.insert (canon name) [(E.commands, [e])] } (Telos.Frontend.Elab.bind name e)
+      fun _ => True := by
+  unfold Telos.Frontend.Elab.bind
+  dsimp only
+  refine (yields_name _).moves.bind fun _ _ => ?_
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bind fun s1 h1 => ?_
+  refine (yields_get (P := fun s => s.globals = E.globals) fun s hs => hs.globals).moves.bind fun s2 h2 => ?_
+  rw [h1, h2, hf]
+  dsimp only [Option.getD, List.head?, Option.map]
+  refine moves_ite (fun h => ?_) fun _ => ?_
+  · simp at h
+  refine moves_ite (fun h => ?_) fun _ => ?_
+  · simp at h
+  exact moves_modify fun s hs => ⟨by rw [← hs.globals], hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars⟩
+
+/-- The next command. -/
+theorem moves_next {o : Option Node} {scope' : SortScope} {k : String} {e : Entry} {m : Nat} (hc : ∀ k n, E.bvars k n ↔ Cached scope k n)
+    (hl : Later scope scope') :
+    Moves { E with globals := E.globals.insert k [(E.commands, [e])], sorts := m } (declared E k e m scope')
+      (do modify fun st => { st with commands := E.commands + 1 }; pure o) (· = o) := by
+  refine (moves_modify (E' := declared E k e m scope') fun s hs => ?_).bind fun _ _ => (yields_pure rfl).moves
+  exact ⟨hs.globals, rfl, hs.real, hs.input, hs.sorts, hs.interned, fun k n hk => ((hc _ _).mp (hs.bvars k n hk)).later hl⟩
+
+theorem not_type (t : Telos.Sexp) : t ≠ .atom "Type" → (match t with | .atom "Type" => true | _ => false) = false := by
+  intro h
+  split
+  · exact absurd rfl ‹_›
+  · rfl
+
+theorem moves_symbol (h : Top E real scope n items seen) {a x : String} {T : SmtType} {F : TypeNode}
+    {c : LogosTheories.Constant} {i : Item} {k : Nat} (hb : okBind a = true) (hx : symbolName a = some x)
+    (hu : unquote a = unquote ("|" ++ x ++ "|")) (hn : x ∉ seen) (hF : F.asTy = T)
+    (hd : LogosTheories.declare TelosTheories.naming k x T = some (c, i)) :
+    Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen)) (do
+        let n ← Telos.Frontend.Elab.intern (.var (unquote a) F)
+        Telos.Frontend.Elab.bind (unquote a) (.term n)
+        modify fun st => { st with commands := E.commands + 1 }
+        pure (some n)) (fun o => ∃ m, o = some m) := by
+  obtain ⟨x', hx', ha, -⟩ := okBind_ok hb
+  obtain rfl := Option.some.inj (hx'.symm.trans hx)
+  subst hF
+  obtain rfl := h.count
+  have hf := h.fresh ha.name hn
+  rw [← ha.canon] at hf
+  refine Moves.steps ?_ (h.symbol (m := .var (unquote a) F) hb hx hn (const_reads hu hd))
+  refine (yields_intern _).moves.bind fun m hm => ?_
+  subst hm
+  refine (moves_bind hf).bind fun _ _ => ?_
+  have := moves_next (o := some (.var (unquote a) F)) (e := .term (.var (unquote a) F)) (k := canon (unquote a))
+    (m := E.sorts) h.inside.cached (Later.refl scope)
+  rw [ha.canon] at this ⊢
+  exact this.mono fun o ho => ⟨_, ho⟩
+
+/-! ## What Telos does with each command -/
+
+/-- What Telos does with a new sort that takes `k` sorts. -/
+def newSort (x : String) (k : Nat) : M (Option Node) := do
+  let _ ← (do
+    let i := (← get).sorts.size + 1
+    modify fun st => { st with
+      sorts := st.sorts.push (x, []),
+      declaredSorts := if k == 0 then st.declaredSorts.push (x, i) else st.declaredSorts }
+    Telos.Frontend.Elab.bind x (if k == 0 then .sort (.sort i) else .sortCons i k) : M PUnit)
+  pure none
+
+theorem declare_const' (upto : Nat) (x : String) (ty : Telos.Sexp) :
+    Telos.Frontend.Elab.command.declare (.expr [.atom "declare-const", .atom x, ty]) upto = (do
+      if (match ty with | .atom "Type" => true | _ => false) && ((← get).globals.find? "Type").isNone then
+        newSort x 0
+      else
+        let n ← Telos.Frontend.Elab.intern (.var x (← Telos.Frontend.Elab.readSort upto {} ty))
+        Telos.Frontend.Elab.bind x (.term n)
+        pure (some n)) := rfl
+
+theorem declare_const (upto : Nat) (x : String) {ty : Telos.Sexp} (h : ty ≠ .atom "Type") :
+    Telos.Frontend.Elab.command.declare (.expr [.atom "declare-const", .atom x, ty]) upto = (do
+      let _ ← get
+      let n ← Telos.Frontend.Elab.intern (.var x (← Telos.Frontend.Elab.readSort upto {} ty))
+      Telos.Frontend.Elab.bind x (.term n)
+      pure (some n)) := by
+  rw [declare_const', not_type _ h]
+  rfl
+
+theorem declare_fun (upto : Nat) (x : String) (args : List Telos.Sexp) (ret : Telos.Sexp) :
+    Telos.Frontend.Elab.command.declare (.expr [.atom "declare-fun", .atom x, .expr args, ret]) upto = (do
+      let n ← Telos.Frontend.Elab.intern (.var x (Telos.Frontend.Elab.funType
+        (← args.mapM (Telos.Frontend.Elab.readSort upto {})) (← Telos.Frontend.Elab.readSort upto {} ret)))
+      Telos.Frontend.Elab.bind x (.term n)
+      pure (some n)) := rfl
+
+theorem declare_sort' (upto : Nat) (x k : String) :
+    Telos.Frontend.Elab.command.declare (.expr [.atom "declare-sort", .atom x, .atom k]) upto =
+      match k.toNat? with
+      | some k => newSort x k
+      | _ => throw s!"bad sort arity {k}" := rfl
+
+theorem declare_sort (upto : Nat) (x : String) :
+    Telos.Frontend.Elab.command.declare (.expr [.atom "declare-sort", .atom x, .atom "0"]) upto = newSort x 0 := by
+  rw [declare_sort', show "0".toNat? = some 0 from toNat_digits (ds := ['0']) (by simp) (by simp)]
+
+/-- The logic says what a numeral is. -/
+def telosReal (l : String) : Bool :=
+  match Telos.Preprocess.Logic.parse l with
+  | .ok l => l.arith && !l.integers
+  | .error _ => false
+
+theorem declare_logic (upto : Nat) (l : String) :
+    Telos.Frontend.Elab.command.declare (.expr [.atom "set-logic", .atom l]) upto = (do
+      modify fun st => { st with realNumerals := telosReal l }
+      pure none) := rfl
+
+theorem command_eq (t : Telos.Sexp) : Telos.Frontend.Elab.command t = (do
+    let upto := (← get).commands
+    let n ← Telos.Frontend.Elab.command.declare t upto
+    modify fun st => { st with commands := upto + 1 }
+    pure n) := rfl
+
+/-! ## Declarations -/
+
+theorem moves_const (h : Top E real scope n items seen) {a x : String} {y : Sexp} {s s' : SortExpr} {T : SmtType}
+    {c : LogosTheories.Constant} {i : Item} {k : Nat} (hb : okBind a = true) (hx : symbolName a = some x)
+    (hu : unquote a = unquote ("|" ++ x ++ "|")) (hn : x ∉ seen) (hok : okSort y = true) (ht : conv y ≠ .atom "Type")
+    (h1 : SmtLib.Syntax.sort y = some s) (h2 : Expands scope s s') (h3 : LogosTheories.sort s' = some T)
+    (hd : LogosTheories.declare TelosTheories.naming k x T = some (c, i)) :
+    Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen))
+      (Telos.Frontend.Elab.command (.expr [.atom "declare-const", .atom (unquote a), conv y]))
+        (fun o => ∃ m, o = some m) := by
+  rw [command_eq]
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bindSteps fun s1 h4 => ?_
+  dsimp only
+  rw [h4, declare_const _ _ ht]
+  simp only [bind_assoc, pure_bind]
+  refine (yields_get (P := fun _ => True) fun _ _ => trivial).moves.bindSteps fun _ _ => ?_
+  refine (yields_readSort h.inside.sorts h.inside.terms y h1 h2 (sort_read h3) hok).moves.bindSteps fun F hF => ?_
+  exact moves_symbol h hb hx hu hn hF hd
+
+theorem funType_asTy : ∀ (Fs : List TypeNode) (F : TypeNode),
+    (Telos.Frontend.Elab.funType Fs F).asTy = (Fs.map TypeNode.asTy).foldr .FunType F.asTy
+  | [], F => rfl
+  | G :: Fs, F => by
+    rw [List.map_cons, List.foldr_cons, ← funType_asTy Fs F]
+    rfl
+
+theorem yields_sorts (h : Top E real scope n items seen) : ∀ {ys : List Sexp} {ss ss' : List SortExpr} {Ts : List SmtType},
+    okSorts ys = true → List.Forall₂ (fun x s => SmtLib.Syntax.sort x = some s) ys ss →
+    List.Forall₂ (Expands scope) ss ss' → ss'.mapM LogosTheories.sort = some Ts →
+    Yields E ((ys.map conv).mapM (Telos.Frontend.Elab.readSort E.commands {})) (fun Fs => Fs.map TypeNode.asTy = Ts)
+  | [], _, _, Ts, _, .nil, .nil, h3 => by
+    obtain rfl := Option.some.inj h3
+    exact yields_pure rfl
+  | y :: ys, _, _, Ts, hok, .cons h1 h1', .cons h2 h2', h3 => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h3
+    obtain ⟨T, h3, Ts', h3', rfl⟩ := h3
+    rw [okSorts, Bool.and_eq_true] at hok
+    rw [List.map_cons, List.mapM_cons]
+    refine (yields_readSort h.inside.sorts h.inside.terms y h1 h2 (sort_read h3) hok.1).bind fun F hF => ?_
+    refine (yields_sorts h hok.2 h1' h2' h3').bind fun Fs hFs => yields_pure ?_
+    rw [List.map_cons, hF, hFs]
+
+theorem moves_fun (h : Top E real scope n items seen) {a x : String} {ys : List Sexp} {y : Sexp}
+    {ss ss' : List SortExpr} {s s' : SortExpr} {Ts : List SmtType} {T : SmtType}
+    {c : LogosTheories.Constant} {i : Item} {k : Nat} (hb : okBind a = true) (hx : symbolName a = some x)
+    (hu : unquote a = unquote ("|" ++ x ++ "|")) (hn : x ∉ seen) (hoks : okSorts ys = true) (hok : okSort y = true)
+    (h1 : SmtLib.Syntax.sorts ys = some ss) (h2 : ExpandsAll scope ss ss') (h3 : ss'.mapM LogosTheories.sort = some Ts)
+    (h1' : SmtLib.Syntax.sort y = some s) (h2' : Expands scope s s') (h3' : LogosTheories.sort s' = some T)
+    (hd : LogosTheories.declare TelosTheories.naming k x (Ts.foldr .FunType T) = some (c, i)) :
+    Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen))
+      (Telos.Frontend.Elab.command (.expr [.atom "declare-fun", .atom (unquote a), .expr (ys.map conv), conv y]))
+        (fun o => ∃ m, o = some m) := by
+  rw [command_eq]
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bindSteps fun s1 h4 => ?_
+  dsimp only
+  rw [h4, declare_fun]
+  simp only [bind_assoc, pure_bind]
+  refine (yields_sorts h hoks (sorts_list h1) (expands_list h2) h3).moves.bindSteps fun Fs hFs => ?_
+  refine (yields_readSort h.inside.sorts h.inside.terms y h1' h2' (sort_read h3') hok).moves.bindSteps fun F hF => ?_
+  exact moves_symbol h hb hx hu hn (by rw [funType_asTy, hFs, hF]) hd
+
+theorem moves_logic (h : Top E real scope n items seen) (l : String) :
+    Steps E (fun E' => Top E' (telosReal l) scope n items seen)
+      (Telos.Frontend.Elab.command (.expr [.atom "set-logic", .atom l])) (· = none) := by
+  rw [command_eq]
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bindSteps fun s1 h4 => ?_
+  dsimp only
+  rw [h4, declare_logic]
+  simp only [bind_assoc, pure_bind]
+  refine Moves.steps (E' := { E with real := telosReal l, commands := E.commands + 1 }) ?_ ?_
+  · refine (moves_modify (E := E) (E' := { E with real := telosReal l }) fun s hs =>
+      by exact ⟨hs.globals, hs.commands, rfl, hs.input, hs.sorts, hs.interned, hs.bvars⟩).bind fun _ _ => ?_
+    refine (moves_modify (E := { E with real := telosReal l }) (E' := { E with real := telosReal l, commands := E.commands + 1 }) fun s hs =>
+      by exact ⟨hs.globals, rfl, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars⟩).bind fun _ _ => (yields_pure rfl).moves
+  · exact h.logic _
+
+theorem moves_sort (h : Top E real scope n items seen) {a x : String} (hb : okBind a = true)
+    (hx : symbolName a = some x) (hn : x ∉ seen) (ht : x ∉ theorySorts) :
+    Steps E (fun E' => Top E' real ((x, .declared n) :: scope) (n + 1) items (x :: seen))
+      (Telos.Frontend.Elab.command (.expr [.atom "declare-sort", .atom (unquote a), .atom "0"])) (· = none) := by
+  obtain ⟨x', hx', ha, -⟩ := okBind_ok hb
+  obtain rfl := Option.some.inj (hx'.symm.trans hx)
+  obtain ⟨h1, h2⟩ := h.sort hb hx hn ht
+  refine Moves.steps ?_ h1
+  rw [command_eq]
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bind fun s1 h4 => ?_
+  dsimp only
+  rw [h4, declare_sort]
+  unfold newSort
+  simp only [bind_assoc, pure_bind]
+  refine (yields_get (P := fun s => s.sorts.size = n) fun s hs => hs.sorts.trans h.count).moves.bind fun s2 h5 => ?_
+  rw [h5]
+  refine (moves_modify (E := E) (E' := { E with sorts := n + 1 }) fun s hs =>
+      by
+        exact ⟨hs.globals, hs.commands, hs.real, hs.input, by rw [Array.size_push, hs.sorts, h.count], hs.interned, hs.bvars⟩).bind fun _ _ => ?_
+  have hf := h.fresh ha.name hn
+  rw [← ha.canon] at hf
+  refine (moves_bind (E := { E with sorts := n + 1 }) hf).bind fun _ _ => ?_
+  have := moves_next (E := E) (o := none) (e := .sort (.sort (n + 1))) (k := canon (unquote a)) (m := n + 1)
+    h.inside.cached h2
+  rw [ha.canon] at this ⊢
+  exact this
+
+end Noesis.TelosCommands

@@ -52,22 +52,22 @@ theorem Held.bind {b : Builder} : ∀ {names : List String} {is : List Item} {l 
     Held.bind (l := { names := l.names.insert x i, depth := l.depth }) (h.insert (hi i (by simp)))
       fun j hj => hi j (by simp [hj])
 
-variable {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
+variable {real : Bool} {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
 
 /-- After the task, `i` is what `t` stands for, and what else is left to do has not changed. -/
-def ReadsAny (scope : SortScope) (n : Nat) (items : List (String × LogosTheories.Item))
+def ReadsAny (real : Bool) (scope : SortScope) (n : Nat) (items : List (String × LogosTheories.Item))
     (t : Eremos.Sexp) : Prop :=
   ∀ {l : Locals} {b : Builder} {tasks : List Task} {done : List Item} {R : Item × Builder},
-    Agree scope n items b →
+    Agree real scope n items b →
     Held l b → l.depth ≠ 0 → run (.read t l :: tasks) done b = .ok R →
-    ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes scope n items b b1 ∧ Valid b1 i
+    ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Valid b1 i
 
 theorem reads_all {l : Locals} {tasks : List Task} {R : Item × Builder} (hd : l.depth ≠ 0) :
-    ∀ {ts : List Eremos.Sexp} {b : Builder} {done : List Item}, (∀ t ∈ ts, ReadsAny scope n items t)
+    ∀ {ts : List Eremos.Sexp} {b : Builder} {done : List Item}, (∀ t ∈ ts, ReadsAny real scope n items t)
       →
-    Agree scope n items b → Held l b → run (ts.map (.read · l) ++ tasks) done b = .ok R →
+    Agree real scope n items b → Held l b → run (ts.map (.read · l) ++ tasks) done b = .ok R →
     ∃ (is : List Item) (b1 : Builder), run tasks (is.reverse ++ done) b1 = .ok R ∧
-      Goes scope n items b b1 ∧ is.length = ts.length ∧
+      Goes real scope n items b b1 ∧ is.length = ts.length ∧
       ∀ i ∈ is, Valid b1 i
   | [], b, done, _, ha, _, h => ⟨[], b, h, ⟨ha, .refl b⟩, rfl, by simp⟩
   | t :: ts, b, done, ht, ha, hl, h => by
@@ -81,11 +81,11 @@ theorem reads_all {l : Locals} {tasks : List Task} {R : Item × Builder} (hd : l
     · exact his j hj
 
 theorem stands_goes {b b' : Builder} {l : Locals} {s : String} {i : Item}
-    (ha : Agree scope n items b) (hl : Held l b)
-    (h : Stands b l s i b') : Goes scope n items b b' ∧ Valid b' i := by
+    (ha : Agree real scope n items b) (hl : Held l b)
+    (h : Stands b l s i b') : Goes real scope n items b b' ∧ Valid b' i := by
   have new {op : Op} {name : String} {i : Nat} {b' : Builder} (h : Eremos.Reader.mk op [] name b =
     .ok (i, b')) :
-      Goes scope n items b b' ∧ Valid b' (.term i) := by
+      Goes real scope n items b b' ∧ Valid b' (.term i) := by
     obtain ⟨h1, h2⟩ := (Keeps.mk (args := [])).after ha.good (by simp) h
     exact ⟨h1.goes ha, h2⟩
   cases h with
@@ -103,10 +103,10 @@ theorem valid_terms {b : Builder} {is : List Item} {js : List Nat} (h : is = js.
 /-- Apply a function or an operator to terms that have been read. -/
 theorem applies_goes {b0 b : Builder} {s : String} {k : Nat} {task : Task} {tasks : List Task}
     {is done : List Item}
-    {R : Item × Builder} (ha : Agree scope n items b) (ht : Applies b0 s k task)
+    {R : Item × Builder} (ha : Agree real scope n items b) (ht : Applies b0 s k task)
       (hk : is.length = k)
     (hv : ∀ i ∈ is, Valid b i) (h : run (task :: tasks) (is.reverse ++ done) b = .ok R) :
-    ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes scope n items b b1 ∧ Valid b1 i := by
+    ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Valid b1 i := by
   have htake : ((is.reverse ++ done).take k).reverse = is := by
     rw [List.take_left' (by simpa using hk), List.reverse_reverse]
   have hdrop : (is.reverse ++ done).drop k = done := List.drop_left' (by simpa using hk)
@@ -117,7 +117,7 @@ theorem applies_goes {b0 b : Builder} {s : String} {k : Nat} {task : Task} {task
     exact hv j hj i hi
   have text {x : String} {i : Item} {b1 : Builder} (h : Eremos.Reader.applyTextOperator x is b = .ok
     (i, b1)) :
-      Goes scope n items b b1 ∧ Valid b1 i := by
+      Goes real scope n items b b1 ∧ Valid b1 i := by
     obtain ⟨h1, h2⟩ := (keeps_textOperator (args := is.flatMap itemNodes) (fun i hi =>
       List.mem_flatMap.mpr ⟨_, hi, by simp [itemNodes]⟩)).after ha.good (hv' _ fun _ h => h) h
     exact ⟨h1.goes ha, h2⟩
@@ -147,7 +147,7 @@ theorem applies_goes {b0 b : Builder} {s : String} {k : Nat} {task : Task} {task
 /-- The variables of a quantifier are nodes. -/
 theorem binds_goes {xs : List Eremos.Sexp} {l l' : Locals} {b b' : Builder} {Ts : List Srt}
     (h : Binds xs l b l' Ts b')
-    (ha : Agree scope n items b) (hl : Held l b) : Goes scope n items b b' ∧ Held l' b' ∧
+    (ha : Agree real scope n items b) (hl : Held l b) : Goes real scope n items b b' ∧ Held l' b' ∧
        l'.depth = l.depth + xs.length := by
   induction h with
   | nil => exact ⟨⟨ha, .refl _⟩, hl, rfl⟩
@@ -204,23 +204,24 @@ theorem keeps_parse {args : List Nat} : ∀ (cs : List Char) (done : List Nat) (
       · exact keeps_parse cs _ _
       · exact .decline
 
-theorem reads_any (t : Eremos.Sexp) : ReadsAny scope n items t := by
+theorem reads_any (t : Eremos.Sexp) : ReadsAny real scope n items t := by
   induction hz : sizeOf t using Nat.strongRecOn generalizing t with
   | ind k ih =>
   subst hz
-  replace ih : ∀ u, sizeOf u < sizeOf t → ReadsAny scope n items u := fun u hu => ih _ hu u rfl
+  replace ih : ∀ u, sizeOf u < sizeOf t → ReadsAny real scope n items u := fun u hu => ih _ hu u rfl
   intro l b tasks done R ha hl hd h
   obtain ⟨r, b1, h1, h⟩ := run_read h
   have node {m : ReadM Nat} {i : Nat} {b1 : Builder} (hm : Keeps [] oneNode m)
     (h1 : m b = .ok (i, b1))
       (h : run tasks (.term i :: done) b1 = .ok R) :
-      ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes scope n items b b1 ∧ Valid b1 i := by
+      ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Valid b1 i := by
     obtain ⟨h1, h2⟩ := hm.after ha.good (by simp) h1
     exact ⟨_, b1, h, h1.goes ha, h2⟩
   cases start_ok (Agree.simple ha) h1 with
   | numeral h1 =>
-    rw [ha.numerals] at h1
-    exact node keeps_int h1 h
+    split at h1
+    · exact node keeps_real h1 h
+    · exact node keeps_int h1 h
   | symbol h1 => exact ⟨_, b1, h, stands_goes ha hl h1⟩
   | string h0 h2 =>
     obtain ⟨h3, -⟩ := (keeps_parse (args := []) _ _ _).after ha.good (by simp) h0

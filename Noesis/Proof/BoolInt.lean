@@ -30,15 +30,28 @@ def readText (text : String) : Option Script := do
   let logic ← readLogic name
   if rest.all allowed then readCommands logic [] rest else none
 
-/-- An allowed script declares and defines no sorts. -/
-private theorem expandSorts_allowed {name : String} {cs : List Command} (h : cs.all allowed) :
-    SmtLib.Syntax.expandSorts (.setLogic name :: cs) = some (.setLogic name :: cs) := by
+/-- An allowed script declares and defines no sorts, and has integers. -/
+private theorem resolve_allowed {name : String} {logic : Logic} {cs : List Command}
+    (hl : readLogic name = some logic) (h : cs.all allowed) :
+    SmtLib.Syntax.resolve (.setLogic name :: cs) = some (.setLogic name :: cs) := by
+  have hr : SmtLib.Syntax.realLogic name = false := by
+    unfold readLogic at hl
+    split at hl <;> first | contradiction | decide +kernel
+  have hn : SmtLib.Syntax.readNumerals false cs = cs := by
+    clear hl hr
+    induction cs with
+    | nil => rfl
+    | cons c cs ih =>
+      obtain ⟨hc, h⟩ := Bool.and_eq_true_iff.mp h
+      cases c <;> simp_all [allowed, SmtLib.Syntax.readNumerals,
+        SmtLib.Syntax.Expr.numerals_false]
   have : cs.any SmtLib.Syntax.Command.bindsSort = false := by
     rw [List.any_eq_false]
     intro c hc
     have ha := List.all_eq_true.mp h c hc
     cases c <;> simp_all [allowed, SmtLib.Syntax.Command.bindsSort]
-  simp [SmtLib.Syntax.expandSorts, SmtLib.Syntax.Command.bindsSort, this]
+  simp [SmtLib.Syntax.resolve, SmtLib.Syntax.readNumerals, hr, hn, SmtLib.Syntax.expandSorts,
+    SmtLib.Syntax.Command.bindsSort, this]
 
 private theorem parse_script_tail {xs cs} (h : SmtLib.Syntax.problem xs = some cs)
     {tail : List Command} (ht : (xs.drop cs.length).mapM SmtLib.Syntax.command = some tail) :
@@ -278,7 +291,7 @@ private theorem readText_spec {text p} (h : readText text = some p) :
   split at h <;> try contradiction
   rename_i name rest _
   simp only [Option.bind_eq_some_iff] at h
-  obtain ⟨logic, _, h⟩ := h
+  obtain ⟨logic, hl, h⟩ := h
   split at h <;> try contradiction
   rename_i ha
   refine ⟨xs, Lexer.readText_iff.mp hx, ?_⟩
@@ -286,7 +299,7 @@ private theorem readText_spec {text p} (h : readText text = some p) :
   obtain ⟨hd, r, hr, hs, he⟩ := commands H I rest True ha h
     (ρ := .empty) (fun _ _ => rfl) (fun _ _ => True.intro) hc
   refine ⟨hd, r, ?_, hs, he trivial⟩
-  simp only [SmtLib.problemMeaning, hcs, Option.bind_some, expandSorts_allowed ha]
+  simp only [SmtLib.problemMeaning, hcs, Option.bind_some, resolve_allowed hl ha]
   exact hr
 
 /-- Every source assertion is defined and agrees with its typed tree under

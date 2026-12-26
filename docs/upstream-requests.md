@@ -68,17 +68,17 @@ a regression for a reference-declared symbol used in a CPC assumption.
 
 ## Parsers that Lean can reason about
 
-**Request to Kairos, Logos and Telos. Resolved in Eremos.** Noesis wants to
+**Request to Kairos and Logos. Resolved in Eremos and Telos.** Noesis wants to
 [prove that each parser is correct](spec.md#what-comes-next). Lean gives a `partial def` no
 equations, so nothing can be proved about one, nor about a function that calls it. Please define
-the functions that read a problem without `partial`. Versions checked on 2026-12-25:
+the functions that read a problem without `partial`. Checked on 2026-12-25, and Telos on 2026-12-26:
 
 | tool | files | `partial` functions |
 | --- | --- | ---: |
 | Eremos `73c0968` | `Eremos/Sexp.lean`, `Eremos/Reader.lean` | 0 |
 | Kairos `7169328` | `Kairos/Reference.lean` | 4 |
 | Logos `0f941182` | `Logos/Sexp.lean`, `Logos/Parser/Core.lean`, `Logos/Parser/Datatypes.lean` | 37 |
-| Telos `9842fe7` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 29 |
+| Telos `70accb0` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 0 |
 
 A `while` loop is no obstacle in Lean 4.36. For a function whose recursive calls all come last,
 as in Eremos, `partial_fixpoint` in place of `partial` gives the equations and needs no proof of
@@ -92,9 +92,11 @@ attribute [local partial_fixpoint_monotone] Lean.Order.MonadTail.monotone_bind_r
 Eremos does this since [`1f6df91`](https://github.com/ajreynol/eremos/commit/1f6df91), and Noesis
 now [proves its reader correct](spec.md#eremos) for texts without definitions and datatypes.
 
-The other three tools also call themselves in the middle of a computation, such as for each
-argument of a term. There `partial_fixpoint` does not apply in these monads, and Lean needs a
-measure that decreases, such as the size of the S-expression.
+The other tools also call themselves in the middle of a computation, such as for each argument of a
+term. There `partial_fixpoint` does not apply in these monads, and Lean needs a measure that
+decreases, such as the size of the S-expression. Telos does this since
+[`1b22289`](https://github.com/ajreynol/telos/commit/1b22289), and Noesis now
+[proves its parser correct](spec.md#teloss-parser) for the same kind of texts.
 
 ## Kairos: mixed integer and real arithmetic in a reference
 
@@ -142,6 +144,63 @@ under a quantifier, and its `z` still has the name for a variable that is under 
 terms are not the ones that writing the body out would give, so Noesis refuses the file, and a
 proof about definitions would have to allow for other names. **Request.** Add the number of bound
 variables to the key of `calls`.
+
+## Eremos: numerals in a logic of reals
+
+**Resolved in Telos** by [`70accb0`](https://github.com/ajreynol/telos/commit/70accb0).
+
+In a logic with reals and no integers, SMT-LIB and cvc5 read `1` as a real. Eremos knows these
+logics by a name that *ends* in `LRA`, `NRA` or `RDL`. It reads integers in cvc5's `QF_NRAT` and
+`QF_UFLRAFS`. cvc5 looks for these letters anywhere in the name. Checked with cvc5 1.5.0 and Eremos
+`73c0968`.
+
+Noesis refuses such a file. We know of no wrong answer from this: sums, products and comparisons of
+whole numbers are the same for both. **Request.** Read numerals by the logic, with cvc5's rule.
+
+## Telos: a datatype called `Type`
+
+Telos gives **wrong answers** when a datatype is called `Type` and a constant has that sort. This
+file is `unsat`, and cvc5 1.5.0 says so. Telos `70accb0` and `9842fe7` answer `sat`:
+
+```smt2
+(set-logic ALL)
+(declare-datatypes ((Type 0)) (((a) (b))))
+(declare-const x Type)
+(declare-const p Bool)
+(assert false)
+(check-sat)
+```
+
+With `(assert (not p))` and `(assert true)` in place of `(assert false)`, the file is `sat` and
+Telos answers `unsat`.
+
+`prepareScript` takes `(declare-const x Type)` for Eunoia's way to declare a sort, unless
+`typeDeclared` is set. It is set for `(declare-sort Type 0)`, but not for a datatype. So the
+constant gets no entry in `items`, while `Elab.readInputs` does return a node for it. Every later
+item then gets the node of the one before it, and the last assertion is lost.
+
+Telos's theorems are about the nodes that `inputAssertions` returns, so they do not rule this out.
+Noesis refuses both files, since the terms differ. **Request.** Set `typeDeclared` for datatypes
+too, or let the reader say which item each node belongs to.
+
+## Telos: bound variables are kept by the text of their sort
+
+Telos builds a bound variable once for each name and *text* of a sort (`State.bvars`). If the text
+later stands for another sort, a quantifier gets variables of the old one. Here the second
+assertion is about the declared sort `Int`, and may be true if that has one element:
+
+```smt2
+(set-logic UF)
+(assert (forall ((x Int) (y Int)) (= x x)))
+(declare-sort Int 0)
+(assert (forall ((x Int) (y Int)) (= x y)))
+(check-sat)
+```
+
+Telos `70accb0` answers `unsat`. This is not a wrong answer to a valid problem, since `UF` has no
+`Int` before the declaration, and cvc5 1.5.0 refuses the file for that. We know of no file that
+cvc5 accepts and that has this problem. Noesis refuses it. **Request.** Use the sort itself in the
+key of `bvars`, or empty `bvars` when a sort is declared.
 
 ## cvc5: a declared sort with a built-in name
 

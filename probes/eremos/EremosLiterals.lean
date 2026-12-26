@@ -15,6 +15,7 @@ set_option autoImplicit false
 
 open SmtLib (literalValue numeralValue symbolName digitsValue stringCodes escape)
 open EremosLexer (atomOf)
+open ReaderSyntax
 open EremosNodes (bind_ok pure_ok unsupported_ok)
 open Eremos.Reader (parseBits parseDecimal)
 open String (Slice)
@@ -41,12 +42,6 @@ theorem digits_ok {base : Nat} (g : Char → Nat) : ∀ (ds : List Char) (n : Na
     obtain ⟨h1, h2⟩ := h d (by simp)
     rw [List.foldlM_cons, h1, ite_eq_left h2]
     exact digits_ok g ds _ fun d h' => h d (by simp [h'])
-
-/-- Noesis's value of a digit. -/
-def digit' (d : Char) : Nat := if d.isDigit then d.toNat - '0'.toNat else d.toLower.toNat -
-    'a'.toNat + 10
-
-theorem char_toNat (d : Char) : Char.ofNat d.toNat = d := Char.ofNat_toNat d
 
 theorem hex_digit {d : Char} (h : (d.isDigit || ('a' ≤ d && d ≤ 'f') || ('A' ≤ d && d ≤ 'F')) =
     true) :
@@ -115,81 +110,6 @@ theorem bits_ok {a : String} {w n : Nat} (h : literalValue a = some (.bits w n))
 
 /-! ## Decimals -/
 
-open String in
-theorem split_digits {l r : List Char} {b : Pos.Raw} {acc : List String} :
-    ∀ (m : List Char) (k : List Char), '.' ∉ m →
-    splitOnAux (ofList (l ++ (k ++ m) ++ r)) "." b ⟨utf8Len (l ++ k)⟩ 0 acc =
-      splitOnAux (ofList (l ++ (k ++ m) ++ r)) "." b ⟨utf8Len (l ++ (k ++ m))⟩ 0 acc
-  | [], k, _ => by simp
-  | c :: m, k, h => by
-    have h1 : l ++ (k ++ c :: m) ++ r = (l ++ k) ++ c :: (m ++ r) := by simp
-    have h2 : l ++ (k ++ c :: m) = l ++ ((k ++ [c]) ++ m) := by simp
-    have hc : (c == '.') = false := by
-      simp only [beq_eq_false_iff_ne]; rintro rfl; simp at h
-    conv => lhs; unfold splitOnAux
-    rw [ite_eq_right (by rw [h1, atEnd_of_valid]; simp)]
-    rw [ite_eq_right (by
-      rw [h1, get_of_valid, show Pos.Raw.get "." 0 = '.' by decide]
-      simpa using hc)]
-    have hn : Pos.Raw.next (ofList (l ++ (k ++ c :: m) ++ r)) (Pos.Raw.unoffsetBy ⟨utf8Len (l ++ k)⟩
-      0) = ⟨utf8Len (l ++ (k ++ [c]))⟩ := by
-      rw [h1]
-      have : Pos.Raw.unoffsetBy ⟨utf8Len (l ++ k)⟩ 0 = (⟨utf8Len (l ++ k)⟩ : Pos.Raw) := by
-        simp [Pos.Raw.unoffsetBy]
-      rw [this, next_of_valid]
-      simp [Nat.add_assoc]
-    rw [hn, h2]
-    exact split_digits m (k ++ [c]) (by simp at h; exact h.2)
-
-open String in
-theorem split_point {l r : List Char} (hl : '.' ∉ l) (hr : '.' ∉ r) :
-    (ofList (l ++ '.' :: r)).splitOn "." = [ofList l, ofList r] := by
-  unfold splitOn
-  rw [ite_eq_right (by decide)]
-  have h1 := split_digits (l := []) (r := '.' :: r) (b := 0) (acc := []) l [] hl
-  simp only [List.nil_append, utf8Len_nil] at h1
-  rw [show (0 : Pos.Raw) = ⟨0⟩ from rfl] at h1 ⊢
-  rw [h1]
-  unfold splitOnAux
-  rw [ite_eq_right (by rw [atEnd_of_valid]; simp)]
-  rw [ite_eq_left (by rw [get_of_valid]; rfl)]
-  have h2 : Pos.Raw.next (ofList (l ++ '.' :: r)) ⟨utf8Len l⟩ = ⟨utf8Len (l ++ ['.'])⟩ := by
-    rw [next_of_valid]; simp
-  have h3 : Pos.Raw.next "." ⟨0⟩ = ⟨1⟩ := by decide
-  have h4 : (Pos.Raw.unoffsetBy ⟨utf8Len (l ++ ['.'])⟩ ⟨1⟩ : Pos.Raw) = ⟨utf8Len l⟩ := by
-    have : '.'.utf8Size = 1 := by decide
-    simp [Pos.Raw.unoffsetBy, this]
-  dsimp only
-  rw [h2, h3, h4, ite_eq_left (by decide)]
-  have h5 := extract_of_valid [] l ('.' :: r)
-  simp only [List.nil_append, utf8Len_nil, Nat.zero_add] at h5
-  rw [h5]
-  have h6 := split_digits (l := l ++ ['.']) (r := []) (b := ⟨utf8Len (l ++ ['.'])⟩)
-    (acc := [ofList l]) r [] hr
-  simp only [List.nil_append, List.append_nil, List.append_assoc, List.singleton_append] at h6
-  have h7 : l ++ '.' :: r = (l ++ ['.']) ++ r := by simp
-  rw [h6]
-  unfold splitOnAux
-  rw [ite_eq_left (by have := atEnd_of_valid (l ++ '.' :: r) []; simpa using this)]
-  have h8 := extract_of_valid (l ++ ['.']) r []
-  simp only [List.append_nil] at h8
-  have h9 : utf8Len (l ++ ['.'] ++ r) = utf8Len (l ++ ['.']) + utf8Len r := utf8Len_append _ _
-  rw [h7, h9, h8]
-  rfl
-
-theorem toNat_digits {ds : List Char} (hn : ds ≠ []) (hd : ∀ d ∈ ds, d.isDigit = true) :
-    (String.ofList ds).toNat? = some (digitsValue 10 ds) := by
-  have hu : ds.filter (· != '_') = ds := List.filter_eq_self.mpr fun x hx => by
-    have := hd x hx
-    simp only [bne_iff_ne]
-    rintro rfl
-    exact absurd this (by decide)
-  rw [String.toNat?_eq_some_ofDigitChars (String.isNat_of_isDigit (by simpa using hn)
-    (by simpa using hd)),
-    String.toList_ofList, hu, Nat.ofDigitChars_eq_foldl, digitsValue]
-  refine congrArg some (List.foldl_ext _ _ _ fun n d h => ?_)
-  rw [ite_eq_left (hd d h)]
-
 theorem decimal_ok {a : String} {d p : Nat} (h : literalValue a = some (.decimal d p)) :
     parseBits a = none ∧ parseDecimal a = some (mkRat d (10 ^ p)) ∧ atomOf a.toList = .other a := by
   unfold literalValue at h
@@ -248,9 +168,9 @@ theorem decimal_ok {a : String} {d p : Nat} (h : literalValue a = some (.decimal
         have ha : String.ofList (c :: (cs ++ '.' :: places)) = a := by rw [ha]; rfl
         simp only [atomOf, hne '|' (by decide), hne '"' (by decide), hne ':' (by decide),
           hne '#' (by decide),
-          EremosSorts.isDigit_eq, hc, ite_true, ite_false, ha]
+          ReaderSyntax.isDigit_eq, hc, ite_true, ite_false, ha]
         rw [ite_eq_right]
-        simp [EremosSorts.isDigit_eq]
+        simp [ReaderSyntax.isDigit_eq]
     · cases h
   · cases h
 
@@ -456,22 +376,6 @@ theorem number_hex {ds : List Char} {n : Nat} (h : parseText.number ds = some n)
   · contradiction
   · rename_i hn
     exact ⟨by simpa using hn, digits_hex h⟩
-
-theorem hex_ne {d c : Char} (h : isHexDigit d = true) (hc : isHexDigit c = false) : d ≠ c := by
-  rintro rfl
-  rw [h] at hc
-  contradiction
-
-theorem hex_quote : isHexDigit '"' = false := by decide
-theorem hex_brace : isHexDigit '}' = false := by decide
-
-theorem takeWhile_prefix {p : Char → Bool} {c : Char} (hc : p c = false) : ∀ {ds r : List Char},
-    (∀ d ∈ ds, p d = true) →
-    (ds ++ c :: r).takeWhile p = ds
-  | [], r, _ => by simp [hc]
-  | d :: ds, r, h => by
-    rw [List.cons_append, List.takeWhile_cons_of_pos (h d (by simp)), takeWhile_prefix hc fun d
-      h' => h d (by simp [h'])]
 
 /-- Eremos's reading of `\u{…}`. -/
 theorem code_braces (cs : List Char) : parseText.code? ('\\' :: 'u' :: '{' :: cs) =
@@ -684,8 +588,6 @@ theorem go_skip : ∀ (cs : List Char) (done : List Nat) (k : Nat), parseText.go
   | c :: cs, done, k + 1 => by
     rw [List.drop_succ_cons, ← go_skip cs done k]
     conv => lhs; unfold parseText.go
-
-theorem stringCodes_nil (n : Nat) : stringCodes n [] = [] := by cases n <;> rfl
 
 /-- **Eremos reads the same string,** if it reads one. -/
 theorem go_codes : ∀ (n : Nat) (cs : List Char) (done : List Nat) {b b' : Eremos.Builder}

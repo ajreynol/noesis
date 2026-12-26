@@ -18,19 +18,20 @@ open SmtLib (symbolName numeralValue literalValue)
 open SmtLib.Syntax (SortScope SortedVar Expr)
 open EremosNames (Agree SameName)
 open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
-open EremosSorts (Expands atomOf_symbol atomOf_numeral ofSexp_reserved)
+open EremosSorts (atomOf_symbol atomOf_numeral ofSexp_reserved)
+open ReaderSyntax
 open EremosSyntax
 open LogosTheories (Read Scope build)
 
 attribute [local instance] EremosWords.style
 
-variable {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
+variable {real : Bool} {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
 
 /-- A term with `:named` gives its name to Eremos, and none to Noesis. -/
-theorem Agree.named {b : Builder} {s : String} {i : Nat} (h : Agree scope n items b)
+theorem Agree.named {b : Builder} {s : String} {i : Nat} (h : Agree real scope n items b)
     (ht : Eremos.Reader.isTheorySymbol s = false) (hg : b.globals[s]? = none)
        (hi : i < b.nodes.size) :
-    Agree scope n items { b with globals := b.globals.insert s (.term i) } where
+    Agree real scope n items { b with globals := b.globals.insert s (.term i) } where
   good := ⟨h.good.1, h.good.2, h.good.3, h.good.4, h.good.5⟩
   sorts := ⟨h.sorts.count, h.sorts.names, h.sorts.theory⟩
   names x g hx := by
@@ -96,11 +97,11 @@ theorem read_quantifier {exist : Bool} {sc : Scope} {vs : List SortedVar} {G : E
     exact ⟨r', h1, rfl⟩
 
 /-- **Where Noesis reads a term and Eremos does too, it is the same term.** -/
-theorem reads_same (x : Sexp) : ReadsSame scope n items x := by
+theorem reads_same (x : Sexp) : ReadsSame real scope n items x := by
   induction hz : sizeOf x using Nat.strongRecOn generalizing x with
   | ind k ih =>
   subst hz
-  replace ih : ∀ u, sizeOf u < sizeOf x → ReadsSame scope n items u := fun u hu => ih _ hu u rfl
+  replace ih : ∀ u, sizeOf u < sizeOf x → ReadsSame real scope n items u := fun u hu => ih _ hu u rfl
   intro sc l b tasks done R r ha hs hm h
   obtain ⟨F, F', hF, he, hr⟩ := hm
   obtain ⟨q, b1, h1, h'⟩ := run_read h
@@ -111,18 +112,29 @@ theorem reads_same (x : Sexp) : ReadsSame scope n items x := by
   have node {i : Nat} {b1 : Builder} {v : Srt × SmtTerm} {r : Read} (h1 : Gives b b1 i v)
       (h : run tasks (.term i :: done) b1 = .ok R) (hr : Good b1 → Is b1 i v → Shows b1 (.term i) r)
          :
-      ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes scope n items b b1 ∧ Shows b1 i r :=
+      ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Shows b1 i r :=
     ⟨_, b1, h, h1.1.goes ha, hr h1.1.good h1.2⟩
   cases st with
   | numeral h1 =>
     obtain ⟨a, rfl, hat⟩ := ofSexp_atom ht (by simp)
     obtain ⟨rfl, hc⟩ := term_atom hF
-    obtain rfl := expands_atom he
-    simp only [LogosTheories.read, LogosTheories.readAtom, numeral_atom hat hc, Option.some.injEq]
-      at hr
-    subst hr
+    have hn := numeral_atom hat hc
+    have hF' := expands_atom he
     rw [ha.numerals] at h1
-    exact node (mkInt_ok ha.good h1) h fun _ hi => ⟨_, _, rfl, hi, rfl⟩
+    cases real with
+    | false =>
+      obtain rfl : F' = .atom a := by simpa using hF'
+      simp only [LogosTheories.read, LogosTheories.readAtom, hn, Option.some.injEq] at hr
+      subst hr
+      exact node (mkInt_ok ha.good h1) h fun _ hi => ⟨_, _, rfl, hi, rfl⟩
+    | true =>
+      obtain ⟨hn', hs', d, hd, hv⟩ := numeral_point hn
+      obtain rfl : F' = .atom (a ++ ".0") := by simpa [hn] using hF'
+      obtain ⟨v, t, hv', ht', rfl⟩ := read_literal hn' hs' hr
+      cases hd.symm.trans hv'
+      cases ht'
+      rw [hv]
+      exact node (mkReal_ok ha.good h1) h fun _ hi => ⟨_, _, rfl, hi, rfl⟩
   | @symbol s j _ h1 =>
     obtain ⟨a, rfl, hat⟩ := ofSexp_atom ht (by simp)
     have hn := numeral_none hat (by simp)
@@ -133,14 +145,14 @@ theorem reads_same (x : Sexp) : ReadsSame scope n items x := by
         obtain ⟨v, hv⟩ := atom_cases hF hn hs
         rcases literal_atom hv with h' | ⟨s, h'⟩ <;> rw [h'] at hat <;> contradiction
     obtain ⟨rfl, -⟩ := term_atom hF
-    obtain rfl := expands_atom he
+    obtain rfl := expands_other he hn
     simp only [LogosTheories.read, LogosTheories.readAtom, hn, hname] at hr
     obtain ⟨hg, hj⟩ := symbol_shows ha hs h1 hr
     exact ⟨j, b1, h, hg, hj⟩
   | string h1 h2 =>
     obtain ⟨a, rfl, hat⟩ := ofSexp_atom ht (by simp)
     obtain ⟨rfl, -⟩ := term_atom hF
-    obtain rfl := expands_atom he
+    obtain rfl := expands_other he (numeral_none hat (by simp))
     obtain ⟨v, t, hv, htm, rfl⟩ := read_literal (numeral_none hat (by simp))
       (symbol_none hat (by simp) (by simp)) hr
     cases v with
@@ -160,7 +172,7 @@ theorem reads_same (x : Sexp) : ReadsSame scope n items x := by
   | bits hp h2 =>
     obtain ⟨a, rfl, hat⟩ := ofSexp_atom ht (by simp)
     obtain ⟨rfl, -⟩ := term_atom hF
-    obtain rfl := expands_atom he
+    obtain rfl := expands_other he (numeral_none hat (by simp))
     obtain ⟨v, t, hv, htm, rfl⟩ := read_literal (numeral_none hat (by simp))
       (symbol_none hat (by simp) (by simp)) hr
     cases v with
@@ -183,7 +195,7 @@ theorem reads_same (x : Sexp) : ReadsSame scope n items x := by
   | decimal hp hq h2 =>
     obtain ⟨a, rfl, hat⟩ := ofSexp_atom ht (by simp)
     obtain ⟨rfl, -⟩ := term_atom hF
-    obtain rfl := expands_atom he
+    obtain rfl := expands_other he (numeral_none hat (by simp))
     obtain ⟨v, t, hv, htm, rfl⟩ := read_literal (numeral_none hat (by simp))
       (symbol_none hat (by simp) (by simp)) hr
     cases v with
@@ -456,11 +468,11 @@ theorem app_text {x : Sexp} {f : String} {es : List Expr}
     | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
          Expr.app.injEq] at h
        obtain ⟨_, h1, _, h2, rfl, rfl⟩ := h
-       obtain rfl := (EremosSorts.symbol_ok h1).1
+       obtain rfl := (symbol_ok h1).1
        exact .inl ⟨_, rfl, h2⟩)
 
 theorem app_expanded {f : String} {es' : List Expr} {F : Expr}
-    (h : ExpandsTerm scope F (.app f es')) :
+    (h : ExpandsTerm real scope F (.app f es')) :
     ∃ es, F = .app f es ∧ es.length = es'.length := by
   cases F with
   | app g es =>
@@ -525,18 +537,18 @@ theorem build_distinct {rs : List Read} {c : Nat} (h : rs.length < 3) :
 
 /-- **An assertion that both read has the same term.** -/
 theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a : Nat}
-    (ha : Agree scope n items b)
-    (hd : ¬NotedDistinct x) (hF : SmtLib.Syntax.term x = some F) (he : ExpandsTerm scope F F')
+    (ha : Agree real scope n items b)
+    (hd : ¬NotedDistinct x) (hF : SmtLib.Syntax.term x = some F) (he : ExpandsTerm real scope F F')
     (hr : LogosTheories.readAssertion { items } F' = some r)
     (h : Eremos.Reader.readAssertion (ofSexp x) b = .ok (a, b')) :
-    Agree scope n items b' ∧ Adds b b' ∧ a < b'.nodes.size ∧ term b'.nodes a = r.term := by
+    Agree real scope n items b' ∧ Adds b b' ∧ a < b'.nodes.size ∧ term b'.nodes a = r.term := by
   have start : InScope items { items } {} b := ⟨by simp, fun _ _ => rfl, rfl⟩
-  have finish {j : Item} {b1 : Builder} (hg : Goes scope n items b b1) (hj : Shows b1 j r)
+  have finish {j : Item} {b1 : Builder} (hg : Goes real scope n items b b1) (hj : Shows b1 j r)
       (h : (match j with
         | .term i => (pure i : ReadM Nat)
         | .regex _ => Eremos.Reader.malformed "a regular expression where a term is expected") b1 =
             .ok (a, b')) :
-      Agree scope n items b' ∧ Adds b b' ∧ a < b'.nodes.size ∧ term b'.nodes a = r.term := by
+      Agree real scope n items b' ∧ Adds b b' ∧ a < b'.nodes.size ∧ term b'.nodes a = r.term := by
     obtain ⟨i, s, rfl, hi, -⟩ := hj
     obtain ⟨rfl, rfl⟩ := pure_ok.mp h
     exact ⟨hg.1, hg.2, hg.1.good.size ▸ hi.lt, hi.term⟩

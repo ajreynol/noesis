@@ -14,7 +14,7 @@ set_option autoImplicit false
 open Smtm SmtEval
 open LogosTheories hiding Builder Related
 open EremosLexer (ofSexp ofSexps ofSexps_eq)
-open EremosNodes EremosSorts
+open EremosNodes EremosSorts ReaderSyntax
 open SmtLib.Syntax (SortExpr SortDef SortScope)
 open Eremos (Srt Builder ReadM Global functionType)
 
@@ -28,8 +28,9 @@ inductive SameName (x : String) : Option Item → Global → Prop
   /-- Noesis leaves out the names that `:named` gives, and refuses a text that uses one. -/
   | named (node : Nat) : SameName x none (.term node)
 
-/-- Noesis's names, sorts and constants so far are those of Eremos's builder. -/
-structure Agree (scope : SortScope) (n : Nat) (items : List (String × Item)) (b : Builder) :
+/-- Noesis's names, sorts and constants so far are those of Eremos's builder. `real` says whether
+numerals are reals. -/
+structure Agree (real : Bool) (scope : SortScope) (n : Nat) (items : List (String × Item)) (b : Builder) :
     Prop where
   good : Good b
   sorts : SortNames scope n b
@@ -39,7 +40,7 @@ structure Agree (scope : SortScope) (n : Nat) (items : List (String × Item)) (b
   known : ∀ x, b.globals[x]? = none → items.lookup x = none
   theory : ∀ x, Eremos.Reader.isTheorySymbol x = true → b.globals[x]? = none
   checking : b.checking = none
-  numerals : b.realNumerals = false
+  numerals : b.realNumerals = real
   nodes : ∀ (x : String) (i : Nat), b.globals[x]? = some (.term i) → i < b.nodes.size
 
 /-! ## Constants and functions -/
@@ -60,18 +61,6 @@ theorem checkFresh_ok {x : String} {b b' : Builder} {u : Unit}
   · rename_i hc
     refine ⟨(pure_ok.mp h).2, by simpa using ht, ?_⟩
     simpa [← Std.TreeMap.isSome_getElem?_eq_contains] using hc
-
-/-- `ss'` are the sorts `ss` without the names of `scope`. -/
-def ExpandsAll (scope : SortScope) (ss ss' : List SortExpr) : Prop :=
-  SortExpr.expandAll scope ss = some ss' ∨ scope = [] ∧ ss' = ss
-
-theorem sort_read {s : SortExpr} {T : SmtType} (h : sort s = some T) :
-    LogosTheories.readSort s = some T := by
-  simp only [sort, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨T', hT, h⟩ := h
-  split at h
-  · rw [hT, h]
-  · contradiction
 
 theorem readSorts_ok {scope : SortScope} {n : Nat} : ∀ {xs : List Sexp} {b b' : Builder}
     {ss ss' : List SortExpr} {Ts : List SmtType} {srts : List Srt}, SortNames scope n b →
@@ -113,15 +102,16 @@ theorem readSorts_ok {scope : SortScope} {n : Nat} : ∀ {xs : List Sexp} {b b' 
     exact ⟨rfl, rfl⟩
 
 /-- **A declared constant or function is the same for both.** -/
-theorem declare_ok {scope : SortScope} {n k : Nat} {items : List (String × Item)} {b b' : Builder}
+theorem declare_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)}
+    {b b' : Builder}
     {x : String} {xs : List Sexp} {y : Sexp} {ss ss' : List SortExpr} {s s' : SortExpr}
     {Ts : List SmtType} {T : SmtType} {c : Constant} {item : Item} {u : Unit}
-    (hr : Agree scope n items b) (hxs : SmtLib.Syntax.sorts xs = some ss)
+    (hr : Agree real scope n items b) (hxs : SmtLib.Syntax.sorts xs = some ss)
     (hes : ExpandsAll scope ss ss') (hTs : ss'.mapM sort = some Ts)
     (hy : SmtLib.Syntax.sort y = some s) (he : Expands scope s s') (hT : sort s' = some T)
     (hc : LogosTheories.declare EremosTheories.naming k x (Ts.foldr .FunType T) = some (c, item))
     (h : Eremos.Reader.declare x (ofSexps xs) (ofSexp y) b = .ok (u, b')) :
-    Agree scope n ((x, item) :: items) b' ∧ b'.nodes = b.nodes := by
+    Agree real scope n ((x, item) :: items) b' ∧ b'.nodes = b.nodes := by
   simp only [Eremos.Reader.declare, bind_ok] at h
   obtain ⟨_, b1, hf, srts, b2, h1, srt, b3, h2, h⟩ := h
   obtain ⟨rfl, ht, hg⟩ := checkFresh_ok hf
@@ -194,10 +184,11 @@ theorem checkFreshSort_ok {x : String} {b b' : Builder} {u : Unit}
     simpa [← Std.TreeMap.isSome_getElem?_eq_contains] using hc
 
 /-- A name for a sort is new for both, and then stands for the same. -/
-theorem addSort_ok {scope : SortScope} {n : Nat} {items : List (String × Item)} {b b' : Builder}
-    {x : String} {srt : Srt} {d : SortDef} {u : Unit} (hr : Agree scope n items b)
+theorem addSort_ok {real : Bool} {scope : SortScope} {n : Nat} {items : List (String × Item)}
+    {b b' : Builder}
+    {x : String} {srt : Srt} {d : SortDef} {u : Unit} (hr : Agree real scope n items b)
     (hd : SameSort (some d) (some srt)) (h : Eremos.Reader.addSort x srt b = .ok (u, b')) :
-    Agree ((x, d) :: scope) n items b' ∧ b'.nodes = b.nodes ∧ b'.declaredSorts = b.declaredSorts := by
+    Agree real ((x, d) :: scope) n items b' ∧ b'.nodes = b.nodes ∧ b'.declaredSorts = b.declaredSorts := by
   simp only [Eremos.Reader.addSort, bind_ok] at h
   obtain ⟨_, b1, hf, h⟩ := h
   obtain ⟨rfl, ht, hg⟩ := checkFreshSort_ok hf
@@ -225,10 +216,10 @@ theorem addSort_ok {scope : SortScope} {n : Nat} {items : List (String × Item)}
     exact hr.sorts.theory z hz
 
 /-- **A declared sort is the same for both.** -/
-theorem declareSort_ok {scope : SortScope} {n : Nat} {items : List (String × Item)}
-    {b b' : Builder} {x : String} {u : Unit} (hr : Agree scope n items b)
+theorem declareSort_ok {real : Bool} {scope : SortScope} {n : Nat} {items : List (String × Item)}
+    {b b' : Builder} {x : String} {u : Unit} (hr : Agree real scope n items b)
     (h : Eremos.Reader.declareSort x b = .ok (u, b')) :
-    Agree ((x, .declared n) :: scope) (n + 1) items b' ∧ b'.nodes = b.nodes := by
+    Agree real ((x, .declared n) :: scope) (n + 1) items b' ∧ b'.nodes = b.nodes := by
   simp only [Eremos.Reader.declareSort, bind_ok, get_ok] at h
   obtain ⟨_, _, ⟨rfl, rfl⟩, _, b1, h1, h⟩ := h
   obtain rfl := modify_ok.mp h
@@ -239,13 +230,13 @@ theorem declareSort_ok {scope : SortScope} {n : Nat} {items : List (String × It
     h2.nodes⟩, h3⟩
 
 /-- **A defined sort is the same for both.** -/
-theorem defineSort_ok {scope : SortScope} {n : Nat} {items : List (String × Item)}
+theorem defineSort_ok {real : Bool} {scope : SortScope} {n : Nat} {items : List (String × Item)}
     {b b' : Builder} {x : String} {y : Sexp} {s s' : SortExpr} {u : Unit}
-    (hr : Agree scope n items b) (hy : SmtLib.Syntax.sort y = some s)
+    (hr : Agree real scope n items b) (hy : SmtLib.Syntax.sort y = some s)
     (he : s.expand scope = some s')
     (h : (do Eremos.Reader.addSort x (← Eremos.Reader.readSort (ofSexp y)) : ReadM Unit) b =
       .ok (u, b')) :
-    Agree ((x, .defined [] s') :: scope) n items b' ∧ b'.nodes = b.nodes := by
+    Agree real ((x, .defined [] s') :: scope) n items b' ∧ b'.nodes = b.nodes := by
   simp only [bind_ok] at h
   obtain ⟨srt, b1, h1, h⟩ := h
   obtain ⟨-, rfl⟩ := form _ h1

@@ -18,7 +18,7 @@ open Smtm SmtEval LogosTheories
 
 /-- Eremos has no other casts than that of a whole term. The other choices are not used. -/
 @[reducible] def style : Style :=
-  { negativeConstants := false, dropsUnits := false, castsInside := false }
+  { dropsUnits := false, castsInside := false }
 
 attribute [local instance] style
 
