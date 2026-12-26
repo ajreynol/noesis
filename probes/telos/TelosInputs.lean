@@ -185,16 +185,28 @@ theorem step_term {t : Telos.Sexp} {P : Node → Prop} (hc : E.now = E.commands)
 
 /-! ## The scripts that the theorem covers -/
 
-/-- None of `(as c S)`, `(! t …)` and `(is-C t)` occurs, and what is not a name does not become one.
-Telos rewrites the first three before it reads a term. -/
+/-- What Telos rewrites in a term does not occur here. -/
+def still : Sexp → Bool
+  | .atom a => unquote a == a && a != "as" && !a.startsWith "is-"
+  | .expr xs => stillAll xs
+where
+  stillAll : List Sexp → Bool
+    | [] => true
+    | x :: xs => still x && stillAll xs
+
+/-- Neither `(! t …)` nor `(is-C t)` occurs, `(as c S)` only for a sequence or set without elements, and
+what is not a name does not become one. Telos rewrites the first three before it reads a term. -/
 def clean : Sexp → Bool
   | .atom _ => true
   | .expr xs => cleanHead xs && cleanAll xs
 where
   cleanHead : List Sexp → Bool
     | [] => true
-    | .atom h :: _ => unquote h != "as" && unquote h != "!" && !h.startsWith "is-"
+    | .atom h :: ys => (h == "as" && ascribed ys) || (unquote h != "as" && unquote h != "!" && !h.startsWith "is-")
     | .expr ys :: _ => match conv (.expr ys) with | .atom _ => false | _ => true
+  ascribed : List Sexp → Bool
+    | [.atom f, .expr ys] => empties.contains f && still (.expr ys)
+    | _ => false
   cleanAll : List Sexp → Bool
     | [] => true
     | x :: xs => clean x && cleanAll xs

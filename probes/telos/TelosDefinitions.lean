@@ -334,7 +334,7 @@ structure Local (x : String) : Prop where
   ok : ∃ a, NameOk a x
   literal : Telos.Frontend.Elab.literal (key x) = none
   look : look (key x) = []
-  words : key x ∉ ["forall", "exists", "and", "or", "+", "*"]
+  words : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]
 
 /-- No sort that is covered is one of functions. -/
 theorem not_function (h : Top E real scope n items seen taken) {y : Sexp} {s s' : SortExpr} {T : SmtType}

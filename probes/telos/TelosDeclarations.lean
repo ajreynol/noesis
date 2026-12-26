@@ -224,7 +224,7 @@ structure Fresh (seen : List String) (x : String) : Prop where
   name : Name x
   literal : Telos.Frontend.Elab.literal (key x) = none
   look : look (key x) = []
-  words : key x ∉ ["forall", "exists", "and", "or", "+", "*"]
+  words : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]
   unseen : x ∉ seen
 
 /-- What Noesis has for a new name is what Telos has. -/
@@ -413,7 +413,7 @@ theorem Top.extendWith (h : Top E real scope n items seen taken) {new : List (St
     rw [ite_eq_right (Nat.not_succ_le_self _)]
   · rw [hm]
     rcases cases w with ⟨d, hd, rfl⟩ | hn
-    · exact absurd (by simp only [List.mem_cons, List.not_mem_nil, or_false] at hw ⊢; tauto) (hf d hd).words
+    · exact absurd (word_reserved hw) (hf d hd).words
     · rw [miss _ hn, ← hm']
       exact h.inside.words w hw
   · unfold declared at hk ⊢

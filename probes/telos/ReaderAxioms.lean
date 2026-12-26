@@ -38,6 +38,10 @@ run_cmd do
       ("(define-fun f ((x Int)) Bool (exists ((y Int)) (< x y))) (assert (forall ((y Int)) (f y))) (check-sat)", false),
       ("(define-fun-rec f ((x Int)) Int (f x)) (assert (= (f 1) 1)) (check-sat)", false),
       ("(define-sort I () Int) (define-sort A () (Array I I)) (declare-const a A) (assert (forall ((i I)) (= (select a i) i))) (check-sat)", true),
+      ("(declare-const s (Set Int)) (assert (distinct s (as set.empty (Set Int)))) (check-sat)", true),
+      ("(define-sort S () (Set Int)) (declare-const s S) (assert (= s (as set.empty S))) (check-sat)", true),
+      ("(declare-const s (Seq Int)) (assert (= s (as seq.empty (Seq Int)))) (check-sat)", true),
+      ("(declare-datatype E ((a) (b))) (declare-const x E) (assert (= x (as a E))) (check-sat)", false),
       ("(define-sort P (X) (Array X X)) (declare-const a (P Int)) (assert (= a a)) (check-sat)", false)] do
     unless covers text = expected do throwError "covered: {!expected}, expected {expected}: {text}"
   Lean.logInfo "the texts that the theorem covers are as expected"

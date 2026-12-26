@@ -44,15 +44,17 @@ def isAtom : Sexp → Bool
   | .atom _ => true
   | .expr _ => false
 
-/-- A term that had the parts `xs`, and now has `ys`: the variables of a quantifier are not terms. -/
+/-- A term that had the parts `xs`, and now has `ys`: the variables of a quantifier are not terms, and
+neither is the sort in `(as c S)`. -/
 def rebuild (ds : Defs) : List Sexp → List Sexp → Sexp
+  | [.atom "as", _, s], [q, t, _] => .expr [q, t, inlineSort ds s]
   | [.atom q, .expr vs, _], [q', vs', t] =>
     if q = "forall" ∨ q = "exists" then .expr [.atom q, .expr (vs.map (inlineVar ds)), t] else .expr [q', vs', t]
   | _, ys => .expr ys
 
 mutual
 
-/-- A term, with the defined sorts of its variables written out. -/
+/-- A term, with the defined sorts written out. -/
 def inlineTerm (ds : Defs) : Sexp → Sexp
   | .atom a => .atom a
   | .expr xs => rebuild ds xs (inlineTerms ds xs)
@@ -65,12 +67,13 @@ end
 
 mutual
 
-/-- The terms in which sorts are only those of variables: there is no `as` and no annotation. -/
+/-- The terms in which sorts are only those of variables, and in `(as c S)`: there is no annotation. -/
 def plain : Sexp → Bool
   | .atom _ => true
   | .expr [.atom "let", .expr bs, t] => plainBindings bs && plain t
   | .expr [.atom "forall", .expr _, t] | .expr [.atom "exists", .expr _, t] => plain t
   | .expr (.atom "_" :: is) => is.all isAtom
+  | .expr [.atom "as", .atom _, _] => true
   | .expr (.expr (.atom "_" :: is) :: xs) => is.all isAtom && plainAll xs
   | .expr (.atom f :: xs) => !["let", "forall", "exists", "!", "as"].contains f && plainAll xs
   | _ => false
@@ -346,12 +349,14 @@ theorem atoms_inline : ∀ {is : List Sexp}, is.all isAtom = true → inlineTerm
     rw [inlineTerms, inlineTerm, atoms_inline h.2]
   | .expr _ :: is, h => by simp [isAtom] at h
 
-/-- A term that is no quantifier. -/
-theorem inline_other {q : Sexp} {xs : List Sexp} (h : q ≠ .atom "forall" ∧ q ≠ .atom "exists") :
+/-- A term that is no quantifier, and no `(as c S)`. -/
+theorem inline_other {q : Sexp} {xs : List Sexp} (h : q ≠ .atom "forall" ∧ q ≠ .atom "exists" ∧ q ≠ .atom "as") :
     inlineTerm ds (.expr (q :: xs)) = .expr (inlineTerm ds q :: inlineTerms ds xs) := by
   rw [inlineTerm, inlineTerms]
   unfold rebuild
   split
+  · rename_i heq1 heq2
+    exact absurd (List.cons.inj heq1).1 h.2.2
   · rename_i heq1 heq2
     obtain ⟨rfl, -⟩ := List.cons.inj heq1
     rw [ite_eq_right (by rintro (rfl | rfl) <;> simp at h), heq2]
@@ -360,6 +365,12 @@ theorem inline_other {q : Sexp} {xs : List Sexp} (h : q ≠ .atom "forall" ∧ q
 theorem inline_quantifier {q : String} {vs : List Sexp} {t : Sexp} (h : q = "forall" ∨ q = "exists") :
     inlineTerm ds (.expr [.atom q, .expr vs, t]) = .expr [.atom q, .expr (vs.map (inlineVar ds)), inlineTerm ds t] := by
   rw [inlineTerm, inlineTerms, inlineTerms, inlineTerms, inlineTerms, rebuild, ite_eq_left h]
+  rintro ⟨⟩
+  simp at h
+
+theorem inline_as {c s : Sexp} :
+    inlineTerm ds (.expr [.atom "as", c, s]) = .expr [.atom "as", inlineTerm ds c, inlineSort ds s] := by
+  rw [inlineTerm, inlineTerms, inlineTerms, inlineTerms, inlineTerms, rebuild, inlineTerm]
 
 /-- The heads that are no functions. -/
 def words : List String := ["let", "forall", "exists", "!", "_", "as"]
@@ -382,6 +393,7 @@ theorem plain_app {f : String} {xs : List Sexp} (hf : f ∉ words) (h : plain (.
   · exact absurd heq.1 hf.2.1
   · exact absurd heq.1 hf.2.2.1
   · exact absurd heq.1 hf.2.2.2.2.1
+  · exact absurd heq.1 hf.2.2.2.2.2
   · obtain ⟨rfl, rfl⟩ := heq
     rw [Bool.and_eq_true] at h
     exact h.2
@@ -396,6 +408,8 @@ theorem inline_pair {x y : Sexp} : inlineTerm ds (.expr [x, y]) = .expr [inlineT
   rw [inlineTerm, inlineTerms, inlineTerms, inlineTerms]
   unfold rebuild
   split
+  · rename_i heq _
+    simp at heq
   · rename_i heq _
     simp at heq
   · rfl
@@ -485,9 +499,16 @@ theorem term_inline (h : Alias ds A S) : ∀ {x : Sexp} {F : Expr}, plain x = tr
         obtain ⟨f', -, js, -, rfl⟩ := hF
         exact fun real F' h' => h'
     · -- `as`
-      rename_i heq
+      rename_i f s heq
       obtain rfl := Sexp.expr.inj heq
-      simp [plain] at hp
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hF
+      obtain ⟨f', h1, s', h2, rfl⟩ := hF
+      obtain ⟨t, h3, h4⟩ := sort_inline h h2
+      refine ⟨.qualified f' t [], by rw [inline_as, inlineTerm, term, h1, h3]; rfl, fun real F' h' => ?_⟩
+      simp only [Expr.numerals, Expr.numeralsAll, Expr.expand, Expr.expandAll, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+        Option.some.injEq] at h' ⊢
+      obtain ⟨s1, h5, h6⟩ := h'
+      exact ⟨s1, h4 _ h5, h6⟩
     · -- `((_ f i …) t …)`
       rename_i f i is a args heq
       obtain rfl := Sexp.expr.inj heq
@@ -516,7 +537,7 @@ theorem term_inline (h : Alias ds A S) : ∀ {x : Sexp} {F : Expr}, plain x = tr
       have hw := symbol_word h1
       obtain ⟨es', h4, h5⟩ := terms_inline h (plain_app hw hp) h3
       refine ⟨.app f' es', ?_, fun real F' h' => ?_⟩
-      · rw [inline_other (by constructor <;> (rintro ⟨⟩; exact hw (by simp [words]))), inlineTerm, inlineTerms]
+      · rw [inline_other (by refine ⟨?_, ?_, ?_⟩ <;> (rintro ⟨⟩; exact hw (by simp [words]))), inlineTerm, inlineTerms]
         rw [inlineTerms] at h4
         rw [term_app hw, h1, h4]
         rfl

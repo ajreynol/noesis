@@ -103,11 +103,11 @@ theorem conv_plain : ∀ (x : Sexp) {bound : List String}, okTerm bound x = true
       simp
   | .expr (.atom h :: xs), bound, hok, t, ts => by
     rw [okTerm] at hok
-    have word : ∀ w ∈ ["let", "forall", "exists", "_"], unquote w = w ∧ w ≠ "!" ∧
+    have word : ∀ w ∈ ["let", "forall", "exists", "_", "as"], unquote w = w ∧ w ≠ "!" ∧
         ["and", "or", "+", "*"].contains w = false := by
       intro w hw
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
-      rcases hw with rfl | rfl | rfl | rfl <;> exact ⟨unquote_plain (by decide), by decide, by decide +kernel⟩
+      rcases hw with rfl | rfl | rfl | rfl | rfl <;> exact ⟨unquote_plain (by decide), by decide, by decide +kernel⟩
     rcases conv_cases h xs with ⟨y, rfl, h1, h2⟩ | h2 <;> rw [h2]
     · split at hok
       · subst_vars; have := word "let" (by simp); rw [this.1, this.2.2] at h1; contradiction
@@ -118,6 +118,8 @@ theorem conv_plain : ∀ (x : Sexp) {bound : List String}, okTerm bound x = true
         · have := word "exists" (by simp); rw [this.1, this.2.2] at h1; contradiction
       split at hok
       · subst_vars; have := word "_" (by simp); rw [this.1, this.2.2] at h1; contradiction
+      split at hok
+      · subst_vars; have := word "as" (by simp); rw [this.1, this.2.2] at h1; contradiction
       simp only [Bool.and_eq_true, okTerms] at hok
       exact conv_plain y hok.2.1 t ts
     · intro he
@@ -131,6 +133,8 @@ theorem conv_plain : ∀ (x : Sexp) {bound : List String}, okTerm bound x = true
         · have := word "exists" (by simp); rw [this.1] at he; exact this.2.1 he
       split at hok
       · subst_vars; have := word "_" (by simp); rw [this.1] at he; exact this.2.1 he
+      split at hok
+      · subst_vars; have := word "as" (by simp); rw [this.1] at he; exact this.2.1 he
       rw [he] at hok
       simp [specials] at hok
 termination_by x => sizeOf x
@@ -141,7 +145,7 @@ def Agrees (E : Env) (scope : SortScope) (x : Sexp) : Prop :=
     Yields E (readTerm E.commands l (conv x)) (Shows · r)
 
 theorem unit_none {a x : String} (ha : NameOk a x)
-    (h : key x ∉ ["forall", "exists", "and", "or", "+", "*"]) :
+    (h : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) :
     ["and", "or", "+", "*"].contains (unquote a) = false := by
   rw [Bool.eq_false_iff]
   intro hc
@@ -298,7 +302,7 @@ theorem yields_quantifier (hs : Inside E scope sc l bound) {exist : Bool} {vs : 
     ite_eq_left (by simpa using hq1)]
   dsimp only
   refine (yields_lookup q).bind fun es hes => ?_
-  rw [hq3, hs.words q hq1] at hes
+  rw [hq3, hs.words q (by simp only [List.mem_cons, List.not_mem_nil, or_false] at hq1 ⊢; tauto)] at hes
   subst hes
   rw [ite_eq_right (by simp), hq5]
   refine yields_quant (univ := !exist) hs.sorts hs.terms ⟨vs, vars, vars', sc, bound, [], r', rfl, hs, rfl, h4, h6, hv, h8, rfl,
@@ -342,12 +346,12 @@ theorem agree_all {Q : Telos.Sexp → Prop} {xs : List Sexp} (h : ∀ x ∈ xs, 
     exact .cons (fun _ => h _ (by simp) hs hok.1 h1) (ih (fun x hx => h x (by simp [hx])) hok.2)
 
 theorem yields_application (hs : Inside E scope sc l bound) {h : String} {xs : List Sexp} {r : Read}
-    (hxs : ∀ x ∈ xs, Agrees E scope x) (hw : h ∉ ["let", "forall", "exists", "_"])
+    (hxs : ∀ x ∈ xs, Agrees E scope x) (hw : h ∉ ["let", "forall", "exists", "_", "as"])
     (hok : okTerm bound (.expr (.atom h :: xs)) = true) (hr : Means E.real scope sc (.expr (.atom h :: xs)) r) :
     Yields E (readTerm E.commands l (conv (.expr (.atom h :: xs)))) (Shows · r) := by
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hw
-  obtain ⟨hw1, hw2, hw3, hw4⟩ := hw
-  rw [okTerm, ite_eq_right hw1, ite_eq_right (by simp [hw2, hw3]), ite_eq_right hw4] at hok
+  obtain ⟨hw1, hw2, hw3, hw4, hw5⟩ := hw
+  rw [okTerm, ite_eq_right hw1, ite_eq_right (by simp [hw2, hw3]), ite_eq_right hw4, ite_eq_right hw5] at hok
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hok
   obtain ⟨⟨hs1, hs2⟩, hs3⟩ := hok
   have hh : unquote h ∉ specials := by simpa using hs1
@@ -524,6 +528,160 @@ theorem yields_constant {xs : List Sexp} {r : Read} (hok : okConstant xs = true)
   · exact yields_throw
   · exact (yields_intern n).mono fun m hm => hm ▸ h11
 
+/-- A sort with arguments is no datatype, so no constructor has its name. -/
+theorem not_ascribed {g : String → Option Entry} (hs : SortsAgree g scope) {ys : List Sexp} {s s' : SortExpr}
+    (h : SmtLib.Syntax.sort (.expr ys) = some s) (he : Expands scope s s') (hok : okSort (.expr ys) = true) (f : String) :
+    SmtLib.declaredQualified f s' = none := by
+  unfold SmtLib.Syntax.sort at h
+  split at h
+  · contradiction
+  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨x, -, is, -, rfl⟩ := h
+    rcases he with he | ⟨-, rfl⟩
+    · obtain rfl := Option.some.inj he
+      rfl
+    · rfl
+  · rename_i a x xs _ heq
+    obtain rfl := Sexp.expr.inj heq
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨a', h1, ss, h2, rfl⟩ := h
+    obtain ⟨rfl, y, hy⟩ := symbol_ok h1
+    rcases he with he | ⟨-, rfl⟩
+    · simp only [SortExpr.expand, hy, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff] at he
+      obtain ⟨args, h3, he⟩ := he
+      simp only [okSort, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hok
+      have hn : Name y := by
+        rcases hok with rfl | ⟨⟨⟨h4, -⟩, -⟩, -⟩
+        · exact absurd hy (by rw [show symbolName "_" = none by decide +kernel]; simp)
+        · exact (okName_ok h4 hy).name
+      have := hs.sorts y hn
+      split at he
+      · obtain rfl := Option.some.inj he
+        rcases args with _ | ⟨u, _ | ⟨v, _ | ⟨w, ws⟩⟩⟩ <;> try rfl
+        rw [SortExpr.apply]
+        split <;> rfl
+      · rename_i ps body hl
+        rw [hl] at this
+        cases ps with
+        | nil =>
+          have h5 : args ≠ [] := by
+            rintro rfl
+            cases ss with
+            | nil => simp [SmtLib.Syntax.sorts, Option.bind_eq_some_iff] at h2
+            | cons => simp [SortExpr.expandAll, Option.bind_eq_some_iff] at h3
+          split at he
+          · rename_i h6
+            exact absurd (List.length_eq_zero_iff.mp h6.symm) h5
+          · contradiction
+        | cons => exact this.elim
+      · contradiction
+      · rename_i hl
+        rw [hl] at this
+        exact this.elim
+    · rfl
+  · contradiction
+
+/-- Nobody declares `seq.empty` or `set.empty`. -/
+theorem empty_free (hs : Inside E scope sc l bound) {f : String} (hf : f ∈ empties) (hk : key f = f) :
+    symbolName f = some f ∧ canon f = f ∧ unquote f = f ∧ sc.items.lookup f = none ∧ meanings E l f = [] := by
+  have hw : symbolName f = some f ∧ Name f ∧ canon f = f ∧ unquote f = f ∧ meanings E l f = [] := by
+    simp only [empties, List.mem_cons, List.not_mem_nil, or_false] at hf
+    rcases hf with rfl | rfl <;> exact ⟨by decide +kernel, by decide, canon_plain (by decide) (by decide),
+      unquote_plain (by decide), hs.words _ (by simp)⟩
+  obtain ⟨h1, h2, h3, h4, h5⟩ := hw
+  refine ⟨h1, h3, h4, ?_, h5⟩
+  have h6 := hs.items f h2
+  rw [hk, h5] at h6
+  cases h7 : sc.items.lookup f with
+  | none => rfl
+  | some i =>
+    rw [h7] at h6
+    cases i <;> simp [Stands] at h6
+
+/-- The term without elements that Telos has for a sort. -/
+theorem shows_empty {c : Telos.Const} {t : SmtTerm} {k : Nat} {r : Read} (h1 : ∀ T, (Node.const c).checkedType = some T → (Node.const c).toSmt = t)
+    (h2 : ∀ j, t ≠ .Numeral j) (h3 : build (LogosTheories.constantTerm t) [] k = some r) : Shows (.const c) r := by
+  intro T hT
+  obtain ⟨h4, h5⟩ := TelosConstants.build_constant h3
+  exact ⟨⟨(h1 T hT).trans h4.symm, fun j hj => absurd (h4.symm.trans hj) (h2 j)⟩,
+    (typeof_toSmt hT).symm.trans ((congrArg _ (h1 T hT)).trans h5.symm)⟩
+
+/-- Such a term has a sort only if the sort is one that Telos allows. -/
+theorem empty_valid {c : Telos.Const} {S T : TypeNode} (hc : (∃ e, c = .emptySeq e ∧ S = .sequence e) ∨ ∃ e, c = .emptySet e ∧ S = .set e)
+    (hT : (Node.const c).checkedType = some T) : S.valid = true := by
+  by_contra hv
+  rcases hc with ⟨e, rfl, rfl⟩ | ⟨e, rfl, rfl⟩ <;>
+    simp [Node.checkedType, Node.checkType, Node.Checked.constant, hv, Node.Checked.type?] at hT
+
+theorem yields_empty (hs : Inside E scope sc l bound) {xs : List Sexp} {r : Read} (hok : okEmpty xs = true)
+    (hr : Means E.real scope sc (.expr (.atom "as" :: xs)) r) :
+    Yields E (readTerm E.commands l (conv (.expr (.atom "as" :: xs)))) (Shows · r) := by
+  unfold okEmpty at hok
+  split at hok <;> try contradiction
+  rename_i f ys
+  rw [Bool.and_eq_true, Bool.and_eq_true, List.contains_iff_mem, beq_iff_eq] at hok
+  obtain ⟨⟨hf, hk⟩, hok⟩ := hok
+  obtain ⟨h1, h2, h3, h4, h5⟩ := empty_free hs hf hk
+  obtain ⟨F, F', h6, h7, h8⟩ := hr
+  obtain ⟨s, rfl, -, h9⟩ := term_as h6
+  obtain ⟨s', es', rfl, h10, h11⟩ := expands_qualified h7
+  cases h11
+  simp only [LogosTheories.read, LogosTheories.readAll, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+    not_ascribed hs.sorts h9 h10 hok, Option.bind_none, h1, h4, Option.isSome_none, Bool.false_eq_true, ite_false] at h8
+  obtain ⟨T, h12, g, h13, h14⟩ := h8
+  rw [conv_expr (by rw [unquote_plain (by decide)]; decide +kernel), unquote_plain (by decide), List.map_cons,
+    List.map_cons, List.map_nil, conv, h3, readTerm.eq_def]
+  dsimp only
+  rw [ite_eq_right (by simp), ite_eq_left (by simp)]
+  unfold Telos.Frontend.Elab.ascribe
+  refine (yields_lookup f).bind fun es hes => ?_
+  rw [h2, h5] at hes
+  subst hes
+  rw [h2]
+  change LogosTheories.qualifiedTerm f T = some g at h13
+  unfold LogosTheories.qualifiedTerm at h13
+  rw [h1] at h13
+  rw [ite_eq_right (by simp)]
+  have hread : Yields E (Telos.Frontend.Elab.readSort E.commands l (conv (.expr ys))) fun F => F.asTy = T :=
+    yields_readSort hs.sorts hs.terms _ h9 h10 (sort_read h12) hok
+  simp only [empties, List.mem_cons, List.not_mem_nil, or_false] at hf
+  rcases hf with rfl | rfl
+  · refine hread.bind fun F hF => ?_
+    subst hF
+    split
+    · obtain rfl := Option.some.inj h13
+      exact (yields_intern _).mono fun n hn => hn ▸ shows_empty (t := .String [])
+        (fun _ _ => by simp only [Node.toSmt, Node.toEo, Telos.Const.toEo]; rfl) (by simp) h14
+    · rename_i e
+      obtain rfl := Option.some.inj h13
+      have he : LogosTheories.emptySeqTerm (.Seq e.asTy) = .seq_empty e.asTy := by
+        have := e.asTy_ne_char
+        generalize e.asTy = E at this
+        cases E <;> first | rfl | exact absurd rfl this
+      refine (yields_intern _).mono fun n hn => hn ▸ shows_empty (fun T hT => ?_) ?_ h14
+      · have hv := empty_valid (.inl ⟨_, rfl, rfl⟩) hT
+        simp only [Node.toSmt, Node.toEo, Telos.Const.toEo]
+        change __eo_to_smt_seq_empty (__eo_to_smt_type (TypeNode.sequence e).toEo) = _
+        rw [(TelosTable.toEo_valid hv).2]
+        exact he.symm
+      · intro j
+        change LogosTheories.emptySeqTerm (.Seq e.asTy) ≠ _
+        rw [he]
+        simp
+    · exact yields_throw
+  · refine hread.bind fun F hF => ?_
+    subst hF
+    split
+    · rename_i e
+      obtain rfl := Option.some.inj h13
+      refine (yields_intern _).mono fun n hn => hn ▸ shows_empty (fun T hT => ?_) (by simp [TypeNode.asTy, LogosTheories.emptySetTerm]) h14
+      have hv := empty_valid (.inr ⟨_, rfl, rfl⟩) hT
+      simp only [Node.toSmt, Node.toEo, Telos.Const.toEo]
+      change __eo_to_smt_set_empty (__eo_to_smt_type (TypeNode.set e).toEo) = _
+      rw [(TelosTable.toEo_valid hv).2]
+      rfl
+    · exact yields_throw
+
 theorem agrees_below {E : Env} {scope : SortScope} : ∀ (n : Nat) (x : Sexp), sizeOf x < n → Agrees E scope x
   | 0, x, hn => absurd hn (by omega)
   | n + 1, x, hn => by
@@ -542,10 +700,10 @@ theorem agrees_below {E : Env} {scope : SortScope} : ∀ (n : Nat) (x : Sexp), s
         have := List.sizeOf_lt_of_mem hx
         simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at hn
         omega
-      by_cases h1 : h ∈ ["let", "forall", "exists", "_"]
+      by_cases h1 : h ∈ ["let", "forall", "exists", "_", "as"]
       · rw [okTerm] at hok
         simp only [List.mem_cons, List.not_mem_nil, or_false] at h1
-        rcases h1 with rfl | rfl | rfl | rfl
+        rcases h1 with rfl | rfl | rfl | rfl | rfl
         · rw [ite_eq_left rfl] at hok
           have hok' := hok
           unfold okLet at hok
@@ -568,6 +726,8 @@ theorem agrees_below {E : Env} {scope : SortScope} : ∀ (n : Nat) (x : Sexp), s
           exact yields_quantifier (exist := true) hs (ih _ (hsize _ (by simp))) hok' hr
         · rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_left rfl] at hok
           exact yields_constant hok hr
+        · rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_right (by decide), ite_eq_left rfl] at hok
+          exact yields_empty hs hok hr
       · exact yields_application hs (fun x hx => ih x (hsize x hx)) h1 hok hr
     · unfold okTerm at hok
       split at hok <;> try contradiction

@@ -44,25 +44,21 @@ def okVarText : Sexp → Bool
   | .expr [_, s] => okSortText s
   | _ => true
 
-/-- The variables of a quantifier with the parts `xs`, if it is one. -/
+/-- The variables of a quantifier with the parts `xs`, if it is one, and the sort in `(as c S)`. -/
 def okBinder : List Sexp → Bool
-  | [.atom _, .expr vs, _] => vs.all okVarText
+  | [.atom "as", _, s] => okSortText s
+  | [.atom q, .expr vs, _] => !(q == "forall" || q == "exists") || vs.all okVarText
   | _ => true
 
 mutual
 
 def okTermText : Sexp → Bool
   | .atom _ => true
-  | .expr xs => okHead xs && okBinder xs && okTermTexts xs
+  | .expr xs => okBinder xs && okTermTexts xs
 
 def okTermTexts : List Sexp → Bool
   | [] => true
   | x :: xs => okTermText x && okTermTexts xs
-
-/-- There is no `(as t S)`. -/
-def okHead : List Sexp → Bool
-  | [.atom h, _, _] => h != "as"
-  | _ => true
 
 end
 
@@ -274,7 +270,7 @@ theorem term_below (hd : Named ds) : ∀ (n : Nat) (y : Sexp), sizeOf y < n → 
       cases hz
       rw [inlineTerm, ofSexp]
     | expr xs =>
-      rw [okTermText, Bool.and_eq_true, Bool.and_eq_true] at hok
+      rw [okTermText, Bool.and_eq_true] at hok
       rw [ofSexp, expandTermSorts] at hz
       obtain ⟨ys, h1, hz⟩ := ok_bind hz
       rw [attach_mapM, ofSexps_eq] at h1
@@ -282,18 +278,49 @@ theorem term_below (hd : Named ds) : ∀ (n : Nat) (y : Sexp), sizeOf y < n → 
         have := List.sizeOf_lt_of_mem hx
         simp at hn; omega) (okTermTexts_mem hok.2 x hx)) h1
       rw [inlineTerm, inlineTerms_eq]
+      by_cases ha : ∃ t s, xs = [.atom "as", t, s]
+      · obtain ⟨t, s, rfl⟩ := ha
+        subst h2
+        have hs : okSortText s = true := by simpa [okBinder] using hok.1
+        simp only [ofSexps, ofSexp, List.map_cons, List.map_nil] at hz ⊢
+        obtain ⟨s', h11, hz⟩ := ok_bind hz
+        cases hz
+        rw [rebuild, sort_expand hd hs h11]
+        rfl
       by_cases hx : ∃ q vs t, xs = [.atom q, .expr vs, t]
       · obtain ⟨q, vs, t, rfl⟩ := hx
         subst h2
-        have hq : q ≠ "as" := by simpa [okHead] using hok.1.1
-        have hv : vs.all okVarText = true := by simpa [okBinder] using hok.1.2
+        have hq : q ≠ "as" := by
+          rintro rfl
+          exact ha ⟨_, _, rfl⟩
+        have hv : (q == "forall" || q == "exists") = true → vs.all okVarText = true := by
+          intro hc
+          have := hok.1
+          unfold okBinder at this
+          split at this
+          · rename_i heq
+            exact absurd (Sexp.atom.inj (List.cons.inj heq).1) hq
+          · rename_i heq
+            obtain rfl := Sexp.expr.inj (List.cons.inj (List.cons.inj heq).2).1
+            obtain rfl := Sexp.atom.inj (List.cons.inj heq).1
+            simpa only [hc, Bool.not_true, Bool.false_or] using this
+          · rename_i heq
+            exact absurd rfl (heq _ _ _)
         simp only [ofSexps, ofSexp, List.map_cons, List.map_nil] at hz ⊢
-        rw [rebuild]
+        unfold rebuild
+        split
+        · rename_i heq _
+          exact absurd (Sexp.atom.inj (List.cons.inj heq).1) hq
+        case h_3 hne => exact absurd rfl (hne _ _ _ _ _ _ rfl)
+        rename_i heq1 heq2
+        simp only [List.cons.injEq, Sexp.atom.injEq, Sexp.expr.injEq, and_true] at heq1 heq2
+        obtain ⟨rfl, rfl, rfl⟩ := heq1
+        obtain ⟨rfl, rfl, rfl⟩ := heq2
         split at hz
         · rename_i hc
           obtain ⟨vs', h11, hz⟩ := ok_bind hz
           cases hz
-          rw [ite_eq_left (by simpa using hc), vars_expand hd hv h11]
+          rw [ite_eq_left (by simpa using hc), vars_expand hd (hv hc) h11]
           rfl
         · rename_i hc
           cases hz
@@ -309,7 +336,7 @@ theorem term_below (hd : Named ds) : ∀ (n : Nat) (y : Sexp), sizeOf y < n → 
             | expr => simp [ofSexp] at heq
             | atom a =>
               rw [ofSexp, Telos.Sexp.atom.injEq] at heq
-              simp [okHead, heq.1] at hok
+              exact ha ⟨y, w, by rw [heq.1]⟩
           · rename_i heq
             exfalso
             rcases xs with _ | ⟨x, _ | ⟨y, _ | ⟨w, _ | ⟨v, us⟩⟩⟩⟩ <;> simp only [ofSexps, List.cons.injEq, reduceCtorEq,
@@ -324,6 +351,7 @@ theorem term_below (hd : Named ds) : ∀ (n : Nat) (y : Sexp), sizeOf y < n → 
         rw [h3, h2]
         unfold rebuild
         split
+        · exact absurd ⟨_, _, rfl⟩ ha
         · exact absurd ⟨_, _, _, rfl⟩ hx
         · rw [ofSexp, ofSexps_eq, List.map_map]
           rfl
@@ -351,23 +379,20 @@ theorem atoms_term {c : String} {xs : List Sexp} (h : xs.all isAtom = true) (hc 
     unfold rebuild
     split
     · rename_i heq _
+      exact absurd (Sexp.atom.inj (List.cons.inj heq).1) hc
+    · rename_i heq _
       exact absurd (List.cons.inj heq).2 (hx _ _)
     · rfl
   · rw [okTermText, okTermTexts, atoms_ok h]
-    have h1 : okHead (.atom c :: xs) = true := by
-      unfold okHead
-      split
-      · rename_i heq
-        obtain rfl := Sexp.atom.inj (List.cons.inj heq).1
-        simpa using hc
-      · rfl
     have h2 : okBinder (.atom c :: xs) = true := by
       unfold okBinder
       split
       · rename_i heq
+        exact absurd (Sexp.atom.inj (List.cons.inj heq).1) hc
+      · rename_i heq
         exact absurd (List.cons.inj heq).2 (hx _ _)
       · rfl
-    rw [h1, h2]
+    rw [h2]
     rfl
 
 /-- **Telos has the commands without the defined sorts.** -/
@@ -408,7 +433,7 @@ theorem command_expand (hd : Named ds) {x : Sexp} (h : SortDefinitions.okCommand
     rw [vars_expand hd h'.1.1 h3, sort_expand hd h'.1.2 h1, term_expand hd h'.2 h2]
     rfl
   · rename_i t
-    have := term_expand hd (y := .expr [.atom "assert", t]) (by simp [okTermText, okTermTexts, okHead, okBinder, h']) hz
+    have := term_expand hd (y := .expr [.atom "assert", t]) (by simp [okTermText, okTermTexts, okBinder, h']) hz
     rw [this, inline_other (by simp), inlineTerm, inlineTerms, inlineTerms]
     rfl
   · rename_i c xs _ _ _ _ _ _

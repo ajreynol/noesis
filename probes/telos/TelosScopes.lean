@@ -32,7 +32,7 @@ def okBind (a : String) : Bool :=
   match symbolName a with
   | none => false
   | some x => okName a && (Telos.Frontend.Elab.literal (key x)).isNone && (look (key x)).isEmpty &&
-      !["forall", "exists", "and", "or", "+", "*"].contains (key x)
+      !["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"].contains (key x)
 
 mutual
 
@@ -101,6 +101,14 @@ def okTester (f : String) : List Sexp → Bool
   | [.atom c] => symbolName f == some "is" && canon (unquote f) == "is" && (symbolName c).isSome && okName c
   | _ => false
 
+/-- The sequence and the set without elements. -/
+def empties : List String := ["seq.empty", "set.empty"]
+
+/-- `(as seq.empty (Seq T))` and `(as set.empty (Set T))`. -/
+def okEmpty : List Sexp → Bool
+  | [.atom f, .expr ys] => empties.contains f && key f == f && okSort (.expr ys)
+  | _ => false
+
 /-- Words that Telos reads in a way of their own at the start of a term. -/
 def specials : List String := ["_", "as", "let", "forall", "exists", "lambda", "!"]
 
@@ -113,6 +121,7 @@ def okTerm (bound : List String) : Sexp → Bool
     if h = "let" then okLet bound args
     else if h = "forall" ∨ h = "exists" then okQuantifier bound args
     else if h = "_" then okConstant args
+    else if h = "as" then okEmpty args
     else !specials.contains (unquote h) && okSymbol h && okTerms bound args
   | .expr (.expr (.atom u :: .atom f :: is) :: args) =>
     u == "_" && (okIndexed f || okTester f is) && okTerms bound args
@@ -318,6 +327,11 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
             rwa [ite_eq_left h3] at hok
           · rename_i h3
             rw [ite_eq_right h3] at hok
+            split
+            · rename_i h4
+              rwa [ite_eq_left h4] at hok
+            rename_i h4
+            rw [ite_eq_right h4] at hok
             rw [Bool.and_eq_true] at hok ⊢
             exact ⟨hok.1, okTerms_more (fun x hx => ih x (hsize x hx)) hok.2 hin⟩
     · have hin : ∀ y ∈ more, y ∈ bound ∨ ∀ x ∈ xs, y ∉ quantified x := fun y hy => (hm y hy).imp_right fun h x hx h' =>
@@ -373,7 +387,7 @@ theorem lit_inj {x y : String} (h : native_string_lit x = native_string_lit y) :
 
 theorem okBind_ok {a : String} (h : okBind a = true) : ∃ x, symbolName a = some x ∧ NameOk a x ∧
     Telos.Frontend.Elab.literal (key x) = none ∧ look (key x) = [] ∧
-      key x ∉ ["forall", "exists", "and", "or", "+", "*"] := by
+      key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"] := by
   unfold okBind at h
   split at h
   · contradiction
@@ -381,11 +395,15 @@ theorem okBind_ok {a : String} (h : okBind a = true) : ∃ x, symbolName a = som
     simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, List.isEmpty_iff, Bool.not_eq_true'] at h
     exact ⟨x, hx, okName_ok h.1.1.1 hx, h.1.1.2, h.1.2, by simpa using h.2⟩
 
+theorem word_reserved {w : String} (h : w ∈ ["forall", "exists", "seq.empty", "set.empty"]) :
+    w ∈ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"] :=
+  List.mem_append_left ["and", "or", "+", "*"] h
+
 /-- The scopes of a term, with what quantifiers need. -/
 structure Inside (E : Env) (scope : SortScope) (sc : LogosTheories.Scope) (l : Telos.Frontend.Elab.Scope)
     (bound : List String) : Prop extends InScope E scope sc l bound where
   cached : ∀ x s n, E.bvars (x, s, E.commands) n ↔ Cached scope (x, s) n
-  words : ∀ w ∈ ["forall", "exists"], meanings E l w = []
+  words : ∀ w ∈ ["forall", "exists", "seq.empty", "set.empty"], meanings E l w = []
 
 /-- What a scope means does not depend on what Telos keeps for `let` and definitions. -/
 theorem Inside.congr {l' : Telos.Frontend.Elab.Scope} (h : Inside E scope sc l bound) (h1 : l'.bindings = l.bindings)
@@ -459,7 +477,7 @@ theorem testerName_ne {x y : String} (hx : Name x) : SmtLib.testerName y ≠ x :
 /-- Bring a name into scope for both. -/
 theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.Scope} (h : Inside E scope sc l bound)
     (ha : NameOk a x) (hl : Telos.Frontend.Elab.literal (key x) = none) (ho : look (key x) = [])
-    (hw : key x ∉ ["forall", "exists", "and", "or", "+", "*"]) (hi : Stands [.term n] (some i))
+    (hw : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) (hi : Stands [.term n] (some i))
     (hs : sc'.items = (x, i) :: sc.items) (hv : sc'.binders = sc.binders) :
     Inside E scope sc' (l.insert (key x) (.term n)) bound where
   sorts := h.sorts
@@ -506,7 +524,7 @@ theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.
     rw [meanings_insert, ite_eq_right]
     · exact h.words w hw'
     · rintro rfl
-      exact hw (by simp only [List.mem_cons, List.not_mem_nil, or_false] at hw' ⊢; tauto)
+      exact hw (word_reserved hw')
 
 /-- Bring a variable into scope for both. -/
 theorem Inside.binder {x : String} {T : TypeNode} {U : SmtType} {sc' : LogosTheories.Scope} {l' : Telos.Frontend.Elab.Scope}
@@ -559,7 +577,7 @@ theorem Inside.binder {x : String} {T : TypeNode} {U : SmtType} {sc' : LogosTheo
 
 theorem Inside.letE {a x : String} {n : Node} {r : Read} (h : Inside E scope sc l bound) (ha : NameOk a x)
     (hl : Telos.Frontend.Elab.literal (key x) = none) (ho : look (key x) = [])
-    (hw : key x ∉ ["forall", "exists", "and", "or", "+", "*"]) (hn : Shows n r) (fs : List LogosTheories.Variable) :
+    (hw : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) (hn : Shows n r) (fs : List LogosTheories.Variable) :
     Inside E scope { sc with items := (x, .term r) :: sc.items, replaced := fs } (l.insertLet (key x) n) bound := by
   refine (h.insert ha hl ho hw (i := .term r) (n := n) (sc' :=
     { sc with items := (x, .term r) :: sc.items, replaced := fs }) (.inl ⟨n, rfl, hn⟩) rfl rfl).congr ?_ ?_ <;>
@@ -585,7 +603,7 @@ theorem var_shows {x : String} {T : TypeNode} (fs : List LogosTheories.Variable)
 theorem Inside.bind {a x : String} {T : TypeNode} {v : native_String} {sc' : LogosTheories.Scope}
     (h : Inside E scope sc l bound) (ha : NameOk a x)
     (hl : Telos.Frontend.Elab.literal (key x) = none) (ho : look (key x) = [])
-    (hw : key x ∉ ["forall", "exists", "and", "or", "+", "*"]) (hx : x ∉ bound)
+    (hw : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) (hx : x ∉ bound)
     (hb : sc.bind x T.asTy = some (v, sc')) : v = native_string_lit x ∧
       Inside E scope sc' { l.insert (key x) (.term (.boundVar x T)) with
         binders := l.binders.insert ⟨.boundVar x T⟩ } (x :: bound) := by
