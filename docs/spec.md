@@ -1048,8 +1048,11 @@ leaves out:
 - **Tuples, datatypes and defined sorts with parameters**, and other sorts with arguments that the
   text declares.
 - **Recursive definitions**, and a declaration of datatypes or a `set-logic` after a `define-sort`.
-- **Annotations**, `(as c T)` other than `(as set.empty (Set T))` and `(as seq.empty (Seq T))`, the
-  operators `divisible` and `update`, and `is-C` for a test. The standard's `(_ is C)` is covered.
+- **Annotations other than a quantifier's patterns.** The body of a quantifier may have `:pattern`,
+  `:no-pattern`, `:qid`, `:skolemid` and `:weight`. Noesis's grammar drops them, but Telos reads the
+  terms in a pattern, so these must also occur in the body, outside a `let` or another quantifier.
+- **Some operators**: `(as c T)` other than `(as set.empty (Set T))` and `(as seq.empty (Seq T))`,
+  `divisible`, `update`, and `is-C` for a test. The standard's `(_ is C)` is covered.
 - **Names used twice**: by two declarations, by a quantifier inside another one, or by a
   declaration and a theory. Nor may a quantifier use a name that a quantifier in an earlier
   `define-fun` uses. Telos then renames a variable, so that its term is another one.
@@ -1072,7 +1075,7 @@ The proof follows Telos through the text:
 - [`TelosNames.lean`](../probes/telos/TelosNames.lean) and
   [`TelosLiterals.lean`](../probes/telos/TelosLiterals.lean): names, sorts and literals are the same.
 - [`TelosTerms.lean`](../probes/telos/TelosTerms.lean): so by induction each term is, with `let`
-  and quantifiers.
+  and quantifiers. Telos keeps the patterns of a quantifier, and they do not change its meaning.
 - [`TelosBlocks.lean`](../probes/telos/TelosBlocks.lean),
   [`TelosSorts.lean`](../probes/telos/TelosSorts.lean) and
   [`TelosBlockCommands.lean`](../probes/telos/TelosBlockCommands.lean): datatypes that are declared
@@ -1089,10 +1092,10 @@ The proof follows Telos through the text:
   the terms. In these texts this only writes out the defined sorts, and the assertions come out in
   their order.
 
-**Coverage.** `okScript` accepts 1,994 of the 2,208 files above that both read. The first command that
-it does not accept is an assertion in 102 of the others, most of them with annotations. In 39 it is a
-command such as `get-value` after the `check-sat`, in 35 a datatype, in 34 another declaration and in
-4 a definition.
+**Coverage.** `okScript` accepts 2,025 of the 2,208 files above that both read. The first command that
+it does not accept is an assertion in 70 of the others. About half of these have a `:named`, or a
+pattern that does not occur in the body. In 39 it is a command such as `get-value` after the
+`check-sat`, in 35 a datatype, in 35 another declaration and in 4 a definition.
 
 #### Eremos
 
@@ -1275,9 +1278,8 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
      Kairos also accepts mixed arithmetic without giving it a meaning.
    - **Telos.** [This is proved](#teloss-parser) for most texts, also with definitions and with
-     datatypes that have no parameters. Nothing in Telos is in the way of the rest. Patterns and
-     commands such as `get-value` come next. `solve` can then use the theorem in place of the
-     comparison.
+     datatypes that have no parameters. Nothing in Telos is in the way of the rest. Commands
+     such as `get-value` come next. `solve` can then use the theorem in place of the comparison.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

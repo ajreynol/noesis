@@ -72,12 +72,15 @@ theorem binder_type {vs : List (String × TypeNode)} {ts : List TypeNode}
     exact bound_types hu
   · contradiction
 
-theorem quantifier_type {k : Kind} (hk : k = .FORALL ∨ k = .EXISTS) {vs : List (String × TypeNode)} {b : Node}
-    {T : TypeNode} (h : (Node.app (.kind k) #[binder vs, b]).checkedType = some T) :
+/-- A quantifier may have a list `ps` of patterns after its body. -/
+theorem quantifier_type {k : Kind} (hk : k = .FORALL ∨ k = .EXISTS) {vs : List (String × TypeNode)} {b : Node} {ps : List Node}
+    (hp : ps.length ≤ 1) {T : TypeNode} (h : (Node.app (.kind k) (binder vs :: b :: ps).toArray).checkedType = some T) :
     T = .boolean ∧ vs ≠ [] ∧ (∀ v ∈ vs, v.2.valid = true) ∧ b.checkedType = some .boolean := by
-  rw [Node.checkedType, show #[binder vs, b] = [binder vs, b].toArray from rfl, checkType_app] at h
+  rw [Node.checkedType, checkType_app] at h
   dsimp only at h
-  rw [List.map_cons, List.map_cons, List.map_nil] at h
+  rw [List.map_cons, List.map_cons] at h
+  obtain ⟨cs, hcs, hl⟩ : ∃ cs, ps.map Node.checkType = cs ∧ cs.length ≤ 1 := ⟨_, rfl, by simpa using hp⟩
+  rw [hcs] at h
   have hb : ∃ us, (binder vs).checkType = .binder us ∨ (binder vs).checkType = .invalid := by
     unfold binder
     rw [checkType_app]
@@ -91,27 +94,30 @@ theorem quantifier_type {k : Kind} (hk : k = .FORALL ∨ k = .EXISTS) {vs : List
   · obtain ⟨h1, h2⟩ := binder_type hb
     rw [hb] at h
     cases us with
-    | nil => rcases hk with rfl | rfl <;> contradiction
+    | nil => rcases cs with _ | ⟨c, _ | ⟨c', cs⟩⟩ <;> rcases hk with rfl | rfl <;> contradiction
     | cons u us =>
       have hn : vs ≠ [] := by rintro rfl; contradiction
-      rcases hk with rfl | rfl <;>
-      · unfold Node.Checked.app at h
+      rcases cs with _ | ⟨c, _ | ⟨c', cs⟩⟩ <;> try (simp at hl; done)
+      all_goals rcases hk with rfl | rfl
+      all_goals
+        unfold Node.Checked.app at h
         dsimp only at h
         split at h
         · rename_i h3
           exact ⟨(Option.some.inj h).symm, hn, h2, by simpa [Node.checkedType] using h3⟩
         · contradiction
   · rw [hb] at h
-    rcases hk with rfl | rfl <;> contradiction
+    rcases cs with _ | ⟨c, _ | ⟨c', cs⟩⟩ <;> rcases hk with rfl | rfl <;> contradiction
 
 /-- **The node of a quantifier has the term that Noesis reads.** -/
-theorem quantifier_shows {univ : Bool} {vs : List (String × TypeNode)} {b : Node} {rb r : Read} (hb : Shows b rb)
+theorem quantifier_shows {univ : Bool} {vs : List (String × TypeNode)} {b : Node} {ps : List Node}
+    (hp : ps.length ≤ 1) {rb r : Read} (hb : Shows b rb)
     (hs : r.sort = .Bool)
     (ht : r.term = if univ then .not (close (vs.map fun v => (v.1, v.2.asTy)) (.not rb.term))
       else close (vs.map fun v => (v.1, v.2.asTy)) rb.term) :
-    Shows (.app (.kind (if univ then .FORALL else .EXISTS)) #[binder vs, b]) r := by
+    Shows (.app (.kind (if univ then .FORALL else .EXISTS)) (binder vs :: b :: ps).toArray) r := by
   intro T hT
-  obtain ⟨rfl, h1, h2, h3⟩ := quantifier_type (by cases univ <;> simp) hT
+  obtain ⟨rfl, h1, h2, h3⟩ := quantifier_type (by cases univ <;> simp) hp hT
   obtain ⟨h4, -⟩ := hb _ h3
   obtain ⟨v, us, rfl⟩ := List.exists_cons_of_ne_nil h1
   have hv : (binder (v :: us)).toEo = Telos.eoList ((v :: us).map fun v => (Node.boundVar v.1 v.2).toEo) := by
@@ -121,15 +127,17 @@ theorem quantifier_shows {univ : Bool} {vs : List (String × TypeNode)} {b : Nod
   have hc : ∃ x l, Telos.eoList ((v :: us).map fun v => (Node.boundVar v.1 v.2).toEo) = .Apply x l := ⟨_, _, rfl⟩
   have hx : ∀ t, __eo_to_smt_exists (binder (v :: us)).toEo t = close ((v :: us).map fun v => (v.1, v.2.asTy)) t :=
     fun t => by rw [hv]; exact exists_eo t h2
-  have he : (Node.app (.kind (if univ then .FORALL else .EXISTS)) #[binder (v :: us), b]).toSmt = r.term := by
-    rw [show #[binder (v :: us), b] = [binder (v :: us), b].toArray from rfl, toSmt_app, ht]
+  have he : (Node.app (.kind (if univ then .FORALL else .EXISTS)) (binder (v :: us) :: b :: ps).toArray).toSmt = r.term := by
+    rw [toSmt_app, ht]
     obtain ⟨x, l, hc⟩ := hc
     rw [← h4.term]
-    cases univ
-    · change __eo_to_smt (.Apply (.Apply (.UOp .exists) (binder (v :: us)).toEo) b.toEo) = _
+    rcases ps with _ | ⟨p, _ | ⟨p', ps⟩⟩ <;> try (simp at hp; done)
+    all_goals cases univ
+    all_goals first
+    | change __eo_to_smt (.Apply (.Apply (.UOp .exists) (binder (v :: us)).toEo) b.toEo) = _
       rw [ite_eq_right (by simp), ← hx, hv, hc]
       rfl
-    · change __eo_to_smt (.Apply (.Apply (.UOp .forall) (binder (v :: us)).toEo) b.toEo) = _
+    | change __eo_to_smt (.Apply (.Apply (.UOp .forall) (binder (v :: us)).toEo) b.toEo) = _
       rw [ite_eq_left rfl, ← hx, hv, hc]
       rfl
   refine ⟨⟨he, fun i hi => ?_⟩, hs.symm⟩

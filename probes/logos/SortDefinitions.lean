@@ -67,11 +67,12 @@ end
 
 mutual
 
-/-- The terms in which sorts are only those of variables, and in `(as c S)`: there is no annotation. -/
+/-- The terms in which sorts are only those of variables, and in `(as c S)`. -/
 def plain : Sexp → Bool
   | .atom _ => true
   | .expr [.atom "let", .expr bs, t] => plainBindings bs && plain t
   | .expr [.atom "forall", .expr _, t] | .expr [.atom "exists", .expr _, t] => plain t
+  | .expr (.atom "!" :: t :: .atom _ :: _) => plain t
   | .expr (.atom "_" :: is) => is.all isAtom
   | .expr [.atom "as", .atom _, _] => true
   | .expr (.expr (.atom "_" :: is) :: xs) => is.all isAtom && plainAll xs
@@ -392,6 +393,7 @@ theorem plain_app {f : String} {xs : List Sexp} (hf : f ∉ words) (h : plain (.
   · exact absurd heq.1 hf.1
   · exact absurd heq.1 hf.2.1
   · exact absurd heq.1 hf.2.2.1
+  · exact absurd heq.1 hf.2.2.2.1
   · exact absurd heq.1 hf.2.2.2.2.1
   · exact absurd heq.1 hf.2.2.2.2.2
   · obtain ⟨rfl, rfl⟩ := heq
@@ -485,9 +487,17 @@ theorem term_inline (h : Alias ds A S) : ∀ {x : Sexp} {F : Expr}, plain x = tr
         obtain ⟨bs', h7, G1, h8, rfl⟩ := h'
         exact ⟨bs', h4 _ h7, G1, h6 _ _ h8, rfl⟩
     · -- An annotation
-      rename_i heq
-      obtain rfl := Sexp.expr.inj heq
-      simp [plain] at hp
+      rename_i body k rest heq
+      have hsize : sizeOf body < sizeOf (Sexp.expr xs) := by
+        rw [heq]
+        simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec]
+        omega
+      rw [heq, plain] at hp
+      rw [heq]
+      split at hF <;> try contradiction
+      rename_i hk
+      obtain ⟨G, h1, h2⟩ := term_inline h hp hF
+      exact ⟨G, by rw [inline_other (by simp), inlineTerm, inlineTerms, inlineTerms, inlineTerm, term, ite_eq_left hk, h1], h2⟩
     · -- `(_ f i …)`
       rename_i f i is heq
       obtain rfl := Sexp.expr.inj heq
@@ -545,6 +555,11 @@ theorem term_inline (h : Alias ds A S) : ∀ {x : Sexp} {F : Expr}, plain x = tr
           Option.some.injEq] at h' ⊢
         obtain ⟨bs', h7, rfl⟩ := h'
         exact ⟨bs', h5 _ _ h7, rfl⟩
+termination_by x F => (sizeOf F, sizeOf x)
+decreasing_by
+  all_goals first
+    | (apply Prod.Lex.left; decreasing_tactic)
+    | exact Prod.Lex.right _ hsize
 
 theorem terms_inline (h : Alias ds A S) : ∀ {xs : List Sexp} {Fs : List Expr}, plainAll xs = true → terms xs = some Fs →
     ∃ Gs, terms (inlineTerms ds xs) = some Gs ∧ KeepsTerms A S Fs Gs
@@ -562,6 +577,7 @@ theorem terms_inline (h : Alias ds A S) : ∀ {xs : List Sexp} {Fs : List Expr},
       Option.some.injEq] at h' ⊢
     obtain ⟨F', h7, Fs', h8, rfl⟩ := h'
     exact ⟨F', h4 _ _ h7, Fs', h6 _ _ h8, rfl⟩
+termination_by xs Fs => (sizeOf Fs, sizeOf xs)
 
 theorem bindings_inline (h : Alias ds A S) : ∀ {bs : List Sexp} {es : List (String × Expr)}, plainBindings bs = true →
     bindings bs = some es → ∃ es', bindings (inlineTerms ds bs) = some es' ∧ KeepsBindings A S es es'
@@ -585,6 +601,7 @@ theorem bindings_inline (h : Alias ds A S) : ∀ {bs : List Sexp} {es : List (St
       Option.some.injEq] at h' ⊢
     obtain ⟨F', h8, Fs', h9, rfl⟩ := h'
     exact ⟨F', h5 _ _ h8, Fs', h7 _ _ h9, rfl⟩
+termination_by bs es => (sizeOf es, sizeOf bs)
 
 end
 

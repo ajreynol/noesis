@@ -123,13 +123,59 @@ theorem unary_eq (xs : List Telos.Sexp) : unaryOps (.expr xs) = match xs with
 theorem unary_atom (a : String) : unaryOps (.atom a) = .atom a := by
   rw [unaryOps] <;> simp
 
+/-- A quantifier whose body has annotations. Telos keeps them. -/
+theorem notes_ok {xs : List Sexp} (h : clean.cleanNotes xs = true) : ∃ q v vs t as,
+    xs = [.atom q, .expr (.expr v :: vs), .expr (.atom "!" :: t :: as)] ∧ (q = "forall" ∨ q = "exists") ∧
+      clean (.expr (.expr v :: vs)) = true ∧ clean t = true ∧ clean.cleanAll as = true := by
+  unfold clean.cleanNotes at h
+  split at h
+  · simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+    exact ⟨_, _, _, _, _, rfl, h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+  · contradiction
+
+theorem quantifier_word {q : String} (hq : q = "forall" ∨ q = "exists") :
+    unquote q = q ∧ q ≠ "as" ∧ q.startsWith "is-" = false ∧ ["and", "or", "+", "*"].contains q = false := by
+  rcases hq with rfl | rfl <;> exact ⟨unquote_plain (by decide), by decide, by decide +kernel, by decide +kernel⟩
+
+theorem notations_notes (cons : List String) (d : String → Bool) {q : String} {v vs as : List Sexp} {t : Sexp}
+    (hq : q = "forall" ∨ q = "exists") :
+    termNotations cons d (ofSexp (.expr [.atom q, .expr (.expr v :: vs), .expr (.atom "!" :: t :: as)])) =
+      .expr [.atom q, termNotations cons d (ofSexp (.expr (.expr v :: vs))),
+        .expr (.atom "!" :: termNotations cons d (ofSexp t) :: (ofSexps as).map (termNotations cons d))] := by
+  obtain ⟨h1, h2, h3, -⟩ := quantifier_word hq
+  have h4 : termNotations cons d (ofSexp (.expr (.atom "!" :: t :: as))) =
+      .expr (.atom "!" :: termNotations cons d (ofSexp t) :: (ofSexps as).map (termNotations cons d)) := by
+    rw [ofSexp, ofSexps, ofSexps, ofSexp, notations_app cons d (by decide) (by decide +kernel), unquote_plain (by decide), List.map_cons]
+  rw [ofSexp, ofSexps, ofSexps, ofSexps, ofSexps, ofSexp, notations_app cons d h2 h3, h1, List.map_cons, List.map_cons, List.map_nil, h4]
+
+/-- The variables of a quantifier stay a list. -/
+theorem notations_vars (cons : List String) (d : String → Bool) (v vs : List Sexp) :
+    termNotations cons d (ofSexp (.expr (.expr v :: vs))) = .expr ((ofSexps (.expr v :: vs)).map (termNotations cons d)) := by
+  rw [ofSexp, notations_list cons d (by intro a args; rw [ofSexps, ofSexp]; simp)]
+
 mutual
 
 theorem unary_notations (cons : List String) (hd : Unnamed d) : ∀ {x : Sexp}, clean x = true →
     unaryOps (termNotations cons d (ofSexp x)) = conv x
   | .atom a, _ => by rw [ofSexp, termNotations, unaryOps, conv] <;> simp
   | .expr xs, h => by
-    rw [clean, Bool.and_eq_true] at h
+    rw [clean, Bool.or_eq_true, Bool.and_eq_true] at h
+    rcases h with h | h
+    swap
+    · obtain ⟨q, v, vs, t, as, rfl, hq, h1, h2, h3⟩ := notes_ok h
+      obtain ⟨h4, -, -, h5⟩ := quantifier_word hq
+      have ih1 := unary_notations cons hd h1
+      have ih2 := unary_notations cons hd h2
+      have ih3 := unary_all cons hd h3
+      rw [notations_notes cons d hq, conv_expr (by rw [h4]; exact h5), h4, List.map_cons, List.map_cons, List.map_nil, conv_note, unary_eq]
+      simp only [List.map_cons, List.map_nil, unary_atom, ih1]
+      rw [unary_eq]
+      have h6 : ["and", "or", "+", "*"].contains "!" = false := by decide +kernel
+      rcases as with _ | ⟨a, as⟩
+      · simp only [ofSexps, List.map_nil, h6, Bool.false_eq_true, ite_false, ih2]
+      · rw [← convs_eq, ← ih3]
+        simp only [ofSexps, List.map_cons, unary_atom, ih2, List.map_map]
+        rfl
     have ih := unary_all cons hd h.2
     have h1 := h.1
     unfold clean.cleanHead at h1
@@ -206,7 +252,14 @@ mutual
 theorem no_names (cons : List String) (hd : Unnamed d) : ∀ {x : Sexp}, clean x = true → namedTerms (termNotations cons d (ofSexp x)) = []
   | .atom a, _ => by rw [ofSexp, termNotations, namedTerms] <;> simp
   | .expr xs, h => by
-    rw [clean, Bool.and_eq_true] at h
+    rw [clean, Bool.or_eq_true, Bool.and_eq_true] at h
+    rcases h with h | h
+    swap
+    · obtain ⟨q, v, vs, t, as, rfl, hq, -⟩ := notes_ok h
+      rw [notations_notes cons d hq, namedTerms]
+      · rcases hq with rfl | rfl <;> rfl
+      · rintro t' n he
+        rcases hq with rfl | rfl <;> simp at he
     have ih := no_names_all cons hd h.2
     have h1 := h.1
     have hall : ∀ x ∈ (ofSexps xs).map (termNotations cons d), namedTerms x = [] := by
@@ -288,7 +341,12 @@ theorem no_attrs (cons : List String) (hd : Unnamed d) : ∀ {x : Sexp}, clean x
     rw [ofSexp, termNotations]
     exact ⟨by rw [Telos.Frontend.stripAttrs] <;> simp, fun _ _ h => by cases h⟩
   | .expr xs, h => by
-    rw [clean, Bool.and_eq_true] at h
+    rw [clean, Bool.or_eq_true, Bool.and_eq_true] at h
+    rcases h with h | h
+    swap
+    · obtain ⟨q, v, vs, t, as, rfl, hq, -, h2, -⟩ := notes_ok h
+      rw [notations_notes cons d hq, notations_vars, Telos.Frontend.stripAttrs, (no_attrs cons hd h2).1]
+      rcases hq with rfl | rfl <;> exact ⟨rfl, fun _ _ he => by simp at he⟩
     have ih := no_attrs_all cons hd h.2
     have h1 := h.1
     have hall : ∀ x ∈ (ofSexps xs).map (termNotations cons d), Telos.Frontend.stripAttrs x = x ∧ Bare x := by
@@ -852,7 +910,8 @@ theorem conv_plain_expr {c : String} (h : c ∈ heads) (args : List Sexp) :
 
 theorem clean_command {c : String} (h : c ∈ heads) {args : List Sexp} (ha : clean.cleanAll args = true) :
     clean (.expr (.atom c :: args)) = true := by
-  rw [clean, clean.cleanAll, ha]
+  rw [clean, clean.cleanAll, ha, Bool.or_eq_true]
+  left
   simp only [clean, clean.cleanHead, (head_word h).1, (head_word h).2.2.2.2, beq_eq_false_iff_ne.mpr (head_word h).2.1,
     Bool.false_and, Bool.false_or]
   simp only [heads, List.mem_cons, List.not_mem_nil, or_false] at h

@@ -21,6 +21,8 @@ def covers (text : String) : Bool :=
 def tree := "(declare-datatypes ((Tree 0) (Forest 0))
   (((leaf) (node (val Int) (red Bool) (kids Forest))) ((nil) (cons (head Tree) (tail Forest)))))"
 
+def f := "(declare-fun f (Int) Int) "
+
 run_cmd do
   for (text, expected) in [
       ("(declare-const x Int) (assert (> x 0)) (check-sat)", true),
@@ -42,6 +44,16 @@ run_cmd do
       ("(define-sort S () (Set Int)) (declare-const s S) (assert (= s (as set.empty S))) (check-sat)", true),
       ("(declare-const s (Seq Int)) (assert (= s (as seq.empty (Seq Int)))) (check-sat)", true),
       ("(declare-datatype E ((a) (b))) (declare-const x E) (assert (= x (as a E))) (check-sat)", false),
-      ("(define-sort P (X) (Array X X)) (declare-const a (P Int)) (assert (= a a)) (check-sat)", false)] do
+      ("(define-sort P (X) (Array X X)) (declare-const a (P Int)) (assert (= a a)) (check-sat)", false),
+      (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :pattern ((f x))))) (check-sat)", true),
+      (f ++ "(assert (exists ((x Int)) (! (> (f x) x) :qid q :pattern ((f x) x) :pattern ((> (f x) x))))) (check-sat)", true),
+      (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :no-pattern (f x) :weight 3 :skolemid s))) (check-sat)", true),
+      (f ++ "(define-sort I () Int) (assert (forall ((x I)) (! (> (f x) 0) :pattern ((f x))))) (check-sat)", true),
+      (f ++ "(define-fun p () Bool (forall ((x Int)) (! (> (f x) 0) :pattern ((f x))))) (assert p) (check-sat)", true),
+      -- Noesis does not read the pattern, so it must occur in the body.
+      (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :pattern ((f (f x)))))) (check-sat)", false),
+      (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :pattern (f x)))) (check-sat)", false),
+      (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :named n))) (check-sat)", false),
+      (f ++ "(assert (! (> (f 1) 0) :pattern ((f 1)))) (check-sat)", false)] do
     unless covers text = expected do throwError "covered: {!expected}, expected {expected}: {text}"
   Lean.logInfo "the texts that the theorem covers are as expected"

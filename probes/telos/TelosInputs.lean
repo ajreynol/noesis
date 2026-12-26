@@ -194,11 +194,12 @@ where
     | [] => true
     | x :: xs => still x && stillAll xs
 
-/-- Neither `(! t …)` nor `(is-C t)` occurs, `(as c S)` only for a sequence or set without elements, and
-what is not a name does not become one. Telos rewrites the first three before it reads a term. -/
+/-- `(! t …)` occurs only as the body of a quantifier, `(as c S)` only for a sequence or set without
+elements, `(is-C t)` not at all, and what is not a name does not become one. Telos rewrites the first
+three elsewhere before it reads a term. -/
 def clean : Sexp → Bool
   | .atom _ => true
-  | .expr xs => cleanHead xs && cleanAll xs
+  | .expr xs => (cleanHead xs && cleanAll xs) || cleanNotes xs
 where
   cleanHead : List Sexp → Bool
     | [] => true
@@ -206,6 +207,10 @@ where
     | .expr ys :: _ => match conv (.expr ys) with | .atom _ => false | _ => true
   ascribed : List Sexp → Bool
     | [.atom f, .expr ys] => empties.contains f && still (.expr ys)
+    | _ => false
+  cleanNotes : List Sexp → Bool
+    | [.atom q, .expr (.expr v :: vs), .expr (.atom "!" :: t :: as)] =>
+      (q == "forall" || q == "exists") && clean (.expr (.expr v :: vs)) && clean t && cleanAll as
     | _ => false
   cleanAll : List Sexp → Bool
     | [] => true

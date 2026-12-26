@@ -75,14 +75,89 @@ structure Loop (E : Env) (scope : SortScope) (body : LogosTheories.Scope → Opt
       r.term = close (done.map fun v => (v.1, v.2.asTy)) r'.term ∧ (done = [] → r = r') ∧
         (done ≠ [] → r.sort = .Bool)
 
+/-- What Telos reads for the body of a quantifier. -/
+def Bodied (univ : Bool) (r1 : Read) (n : Node) : Prop := ∃ rb : Read, Shows n rb ∧ rb.sort = .Bool ∧ r1 = rb.notIf univ
+
+/-- The terms that Telos reads in the annotations of a quantifier. -/
+def asked : List Telos.Sexp → List Telos.Sexp
+  | .atom ":pattern" :: .expr ts :: as => ts ++ asked as
+  | .atom ":no-pattern" :: t :: as => t :: asked as
+  | _ :: _ :: as => asked as
+  | _ => []
+
+theorem yields_annotation (as : List Telos.Sexp) (read : (u : Telos.Sexp) → sizeOf u < sizeOf as → M Node)
+    (h : ∀ u ∈ asked as, ∀ hz, Yields E (read u hz) fun _ => True) :
+    Yields E (Telos.Frontend.Elab.annotation as read) fun _ => True := by
+  unfold Telos.Frontend.Elab.annotation
+  split
+  · exact yields_pure trivial
+  · exact yields_annotation _ _ fun u hu hz => h u (by simpa [asked] using hu) _
+  · refine (yields_mapM (R := fun _ _ => True) fun x _ => h x.1 (by simp [asked, x.2]) _).bind fun ts _ => ?_
+    refine (yields_mkApp _ _).bind fun p _ => ?_
+    exact (yields_annotation _ _ fun u hu hz => h u (by simp [asked, hu]) _).bind fun ps _ => yields_pure trivial
+  · refine (h _ (by simp [asked]) _).bind fun t _ => (yields_mkApp _ _).bind fun p _ => ?_
+    exact (yields_annotation _ _ fun u hu hz => h u (by simp [asked, hu]) _).bind fun ps _ => yields_pure trivial
+  · refine (yields_intern _).bind fun a _ => (yields_intern _).bind fun b _ => (yields_mkApp _ _).bind fun p _ => ?_
+    exact (yields_annotation _ _ fun u hu hz => h u (by simp [asked, hu]) _).bind fun ps _ => yields_pure trivial
+  · exact yields_annotation _ _ fun u hu hz => h u (by simp [asked, hu]) _
+  · exact yields_annotation _ _ fun u hu hz => h u (by simp [asked, hu]) _
+  · exact yields_annotation _ _ fun u hu hz => h u (by simp [asked, hu]) _
+  · exact yields_throw
+termination_by as.length
+
+/-- They occur in the body. -/
+theorem asked_occurs {t : Sexp} : ∀ {as : List Sexp}, okNotes t as = true → ∀ u ∈ asked (as.map conv), ∃ p, u = conv p ∧ occurs p t = true
+  | [], _, u, hu => by simp [asked] at hu
+  | [_], h, u, hu => by simp [okNotes] at h
+  | a :: v :: as, h, u, hu => by
+    unfold okNotes at h
+    split at h
+    · contradiction
+    · rename_i k v' as' heq
+      obtain ⟨rfl, h1⟩ := List.cons.inj heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj h1
+      rw [Bool.and_eq_true] at h
+      have ih := asked_occurs h.2 u
+      have h2 := h.1
+      rw [List.map_cons, List.map_cons, conv] at hu
+      split at h2
+      · rename_i ps
+        split at h2
+        · subst_vars
+          rw [Bool.and_eq_true] at h2
+          rw [unquote_plain (by decide), same_eq h2.1, asked, List.mem_append] at hu
+          rcases hu with hu | hu
+          · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hu
+            exact ⟨p, rfl, List.all_eq_true.mp h2.2 p hp⟩
+          · exact ih hu
+        split at h2 <;> try contradiction
+        subst_vars
+        rw [unquote_plain (by decide), asked, List.mem_cons] at hu
+        rcases hu with rfl | hu
+        · exact ⟨_, rfl, h2⟩
+        · exact ih hu
+      · rename_i b
+        split at h2
+        · subst_vars
+          rw [unquote_plain (by decide), asked, List.mem_cons] at hu
+          rcases hu with rfl | hu
+          · exact ⟨_, rfl, h2⟩
+          · exact ih hu
+        · simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_cons, List.not_mem_nil, or_false] at h2
+          rw [show conv (.atom b) = .atom (unquote b) by rw [conv]] at hu
+          rcases h2 with rfl | rfl | rfl <;> rw [unquote_plain (by decide), asked] at hu <;> first | exact ih hu | simp
+    · contradiction
+
 /-- **Telos reads a quantifier as Noesis does**, if it reads the body so. -/
 theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
     {body : LogosTheories.Scope → Option Read} {bound' : List String} {r : Read}
     {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t ≤ sizeOf b → M Node}
     (hs : SortsAgree (sortOf E) scope) (hl : Terms l) (h : Loop E scope body bound' r vs (l, #[]))
-    (hb : ∀ t ts, b ≠ .expr (.atom "!" :: t :: ts))
-    (hbody : ∀ sc' l' r1, Inside E scope sc' l' bound' → body sc' = some r1 → ∀ hz, Yields E (read l' b hz)
-      (fun n => ∃ rb : Read, Shows n rb ∧ rb.sort = .Bool ∧ r1 = rb.notIf univ)) :
+    (hbody : (∀ t ts, b ≠ .expr (.atom "!" :: t :: ts)) → ∀ sc' l' r1, Inside E scope sc' l' bound' → body sc' = some r1 →
+      ∀ hz, Yields E (read l' b hz) (Bodied univ r1))
+    (hnotes : ∀ t ts, b = .expr (.atom "!" :: t :: ts) → ∀ sc' l' r1, Inside E scope sc' l' bound' → body sc' = some r1 →
+      (∀ hz, Yields E (read l' t hz) (Bodied univ r1)) ∧ ∀ hz : ∀ u, sizeOf u < sizeOf ts → sizeOf u ≤ sizeOf b,
+        Yields E (Telos.Frontend.Elab.annotation ts fun u hu => read l' u (hz u hu)) fun _ => True) :
     Yields E (Telos.Frontend.Elab.quant E.commands l (if univ then .FORALL else .EXISTS) vs b read)
       (Shows · (r.notIf univ)) := by
   unfold Telos.Frontend.Elab.quant
@@ -205,20 +280,28 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
     subst hbvl
     refine yields_before.bind fun _ _ => ?_
     have h10 : Inside E scope sc { st.1 with quantifier := q } bound := h2.congr rfl rfl
-    split
-    · exact absurd rfl (hb _ _)
-    · refine (hbody _ _ _ h10 h7 _).bind fun n hn => ?_
-      obtain ⟨rb, h11, h12, rfl⟩ := hn
-      refine (yields_mkApp _ _).mono fun m hm => ?_
-      have : m = .app (.kind (if univ then .FORALL else .EXISTS)) #[binder done, n] := by
+    -- The node, with the patterns or without.
+    have node : ∀ {n : Node} {ps : List Node}, ps.length ≤ 1 → Bodied univ r1 n → ∀ m : Node,
+        m = castNode (.kind (if univ then .FORALL else .EXISTS)) (binder done :: n :: ps).toArray → Shows m (r.notIf univ) := by
+      rintro n ps hp ⟨rb, h11, h12, rfl⟩ m hm
+      have : m = .app (.kind (if univ then .FORALL else .EXISTS)) (binder done :: n :: ps).toArray := by
         rw [hm]; cases univ <;> rfl
       rw [this]
-      refine quantifier_shows h11 ?_ ?_
+      refine quantifier_shows hp h11 ?_ ?_
       · have hsort : r.sort = .Bool := by
           by_cases hd : done = []
           · rw [h8' hd]; cases univ <;> exact h12
           · exact h9 hd
         cases univ <;> exact hsort
       · cases univ <;> simp only [LogosTheories.Read.notIf, h8, Bool.false_eq_true, ite_true, ite_false]
+    split
+    · obtain ⟨h11, h12⟩ := hnotes _ _ rfl _ _ _ h10 h7
+      refine (h11 _).bind fun n hn => (h12 _).bind fun ps _ => ?_
+      split
+      · exact (yields_mkApp _ _).mono fun m hm => node (ps := []) (by simp) hn m hm
+      · refine (yields_mkApp _ _).bind fun p _ => ?_
+        exact (yields_mkApp _ _).mono fun m hm => node (ps := [p]) (by simp) hn m hm
+    · rename_i hne
+      exact (hbody (fun t ts h => hne t ts (h ▸ read) h (by subst h; rfl)) _ _ _ h10 h7 _).bind fun n hn => (yields_mkApp _ _).mono fun m hm => node (ps := []) (by simp) hn m hm
 
 end Noesis.TelosVariables

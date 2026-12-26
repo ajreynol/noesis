@@ -109,6 +109,33 @@ def okEmpty : List Sexp → Bool
   | [.atom f, .expr ys] => empties.contains f && key f == f && okSort (.expr ys)
   | _ => false
 
+mutual
+
+/-- `p` is a part of a term that is read where the term is: it is not below a `let` or a quantifier. -/
+def occurs (p : Sexp) : Sexp → Bool
+  | .atom a => p = .atom a
+  | .expr (.atom h :: xs) => p = .expr (.atom h :: xs) || (!["let", "forall", "exists", "_", "as"].contains h && occursIn p xs)
+  | .expr (.expr ys :: xs) => p = .expr (.expr ys :: xs) || occursIn p xs
+  | .expr [] => false
+
+def occursIn (p : Sexp) : List Sexp → Bool
+  | [] => false
+  | x :: xs => occurs p x || occursIn p xs
+
+end
+
+/-- The annotations of a quantifier with the body `t`. Telos reads the terms in them, which Noesis does
+not, so they must occur in `t`. -/
+def okNotes (t : Sexp) : List Sexp → Bool
+  | [] => true
+  | .atom k :: v :: as =>
+    (match v with
+      | .expr ps => if k = ":pattern" then same (conv (.expr ps)) (.expr (ps.map conv)) && ps.all (occurs · t)
+        else if k = ":no-pattern" then occurs (.expr ps) t else false
+      | .atom a => if k = ":no-pattern" then occurs (.atom a) t else [":qid", ":skolemid", ":weight"].contains k) &&
+    okNotes t as
+  | _ => false
+
 /-- Words that Telos reads in a way of their own at the start of a term. -/
 def specials : List String := ["_", "as", "let", "forall", "exists", "lambda", "!"]
 
@@ -141,6 +168,10 @@ def okBindings (bound : List String) : List Sexp → Bool
   | _ => false
 
 def okQuantifier (bound : List String) : List Sexp → Bool
+  | [.expr vs, .expr (.atom "!" :: t :: as)] =>
+    match okVars bound vs with
+    | some bound' => okTerm bound' t && okNotes t as
+    | none => false
   | [.expr vs, t] =>
     match okVars bound vs with
     | some bound' => okTerm bound' t
@@ -305,21 +336,39 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
         split
         · rename_i h2
           rw [ite_eq_left h2] at hok
-          unfold okQuantifier at hok
-          split at hok <;> try contradiction
-          rename_i vs t
-          split at hok <;> try contradiction
-          rename_i bound' hv
-          obtain ⟨more', h3, h4⟩ := okVars_more hv fun y hy => (hm y hy).imp_right fun h a s ha hs => h (by
-            rw [quantified, binds, ite_eq_left h2, List.mem_append]
-            exact .inl (List.mem_filterMap.mpr ⟨_, ha, hs⟩))
-          rw [okQuantifier, h3]
-          exact ih t (hsize _ (by simp)) hok fun y hy => by
+          have hvars : ∀ {vs : List Sexp} {t : Sexp} {bound'}, xs = [.expr vs, t] → okVars bound vs = some bound' →
+              ∃ more', okVars more vs = some more' ∧ ∀ y ∈ more', y ∈ bound' ∨ y ∉ quantified t := by
+            rintro vs t bound' rfl hv
+            obtain ⟨more', h3, h4⟩ := okVars_more hv fun y hy => (hm y hy).imp_right fun h a s ha hs => h (by
+              rw [quantified, binds, ite_eq_left h2, List.mem_append]
+              exact .inl (List.mem_filterMap.mpr ⟨_, ha, hs⟩))
+            refine ⟨more', h3, fun y hy => ?_⟩
             rcases h4 y hy with h5 | h5
             · exact .inl h5
             · rcases hin y h5 with h6 | h6
               · exact .inl (okVars_keeps hv y h6)
               · exact .inr (h6 _ (by simp))
+          unfold okQuantifier at hok
+          split at hok <;> try contradiction
+          · -- With annotations.
+            rename_i vs t as
+            split at hok <;> try contradiction
+            rename_i bound' hv
+            obtain ⟨more', h3, h4⟩ := hvars rfl hv
+            rw [Bool.and_eq_true] at hok
+            rw [okQuantifier, h3]
+            simp only [hok.2, Bool.and_true]
+            refine ih t ?_ hok.1 fun y hy => (h4 y hy).imp_right fun h5 h6 => h5 (quantified_mem (by simp) y h6)
+            have := hsize (.expr (.atom "!" :: t :: as)) (by simp)
+            simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at this
+            omega
+          · rename_i vs t hne
+            split at hok <;> try contradiction
+            rename_i bound' hv
+            obtain ⟨more', h3, h4⟩ := hvars rfl hv
+            rw [okQuantifier, h3]
+            · exact ih t (hsize _ (by simp)) hok h4
+            · exact hne
         · rename_i h2
           rw [ite_eq_right h2] at hok
           split
