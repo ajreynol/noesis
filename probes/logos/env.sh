@@ -1,12 +1,16 @@
 # Source from the optional checker runners. Use the verification project's
-# own dependencies and put temporary Lean modules outside the checkout.
+# own dependencies. Compiled modules stay in .lake/build/probes, so that the next run compiles
+# only what changed. Deleting that folder is safe.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
 prepare_logos_build() {
   local verification packages libs lib module
   verification=$(cd "$1" && pwd)
   libs=$(cd "$verification" && lake env printenv LEAN_PATH)
-  out=$(mktemp -d)
+  # `$cache` is for every run with this verification project, and `$out` for this run alone.
+  cache="$root/.lake/build/probes/$(cksum <<< "$verification" | cut -d ' ' -f 1)"
+  mkdir -p "$cache"
+  out=$(mktemp -d "$cache/run.XXXXXX")
   trap 'rm -rf -- "$out"' EXIT
 
   # Lean resolves only the first Cpc directory. The definitions and proofs
@@ -22,34 +26,67 @@ prepare_logos_build() {
       if (( ${#links[@]} )); then ln -s "${links[@]}" "$out/Cpc/"; fi
     fi
   done
+  libraries="$root/.lake/build/lib/lean:$libs"
   export LEAN_PATH="$root/.lake/build/lib/lean:$out:$libs"
   export ELAN_TOOLCHAIN="$(cat "$root/lean-toolchain")"
 }
 
-# Compile modules, up to four at a time: FILE... Each one waits for those that it imports. A module
-# that says so in its comment has no limit on the number of steps.
+# What the modules are compiled with. Lake keeps a hash of each module that it compiled.
+compiled_with() {
+  local folder folders
+  cat "$root/lean-toolchain" "$root/probes/logos/env.sh"
+  echo "$libraries"
+  IFS=: read -ra folders <<< "$libraries"
+  for folder in "${folders[@]}"; do
+    if [[ -d "$folder" ]]; then find -L "$folder" -name '*.olean.hash' -exec cat {} +; fi
+  done
+}
+
+# Move a file from `$out` to `$cache`, unless the same is there: NAME
+keep() {
+  if cmp -s "$out/$1" "$cache/$1"; then rm "$out/$1"; else mv "$out/$1" "$cache/$1"; fi
+}
+
+# Compile the modules that changed, up to four at a time: FILE... Each one waits for those that it
+# imports. A module that says so in its comment has no limit on the number of steps. A compiled
+# module gets the time at which its compilation began, so that `make` sees any later change.
 build_modules() {
   local file module import limit names=" "
+  compiled_with > "$out/compiled-with"
+  keep compiled-with
   for file in "$@"; do
     module=${file##*/}
     names+="${module%.lean} "
+    cp "$file" "$out/$module"
+    keep "$module"
   done
   {
     printf 'all:'
-    printf " $out/%s.olean" $names
+    printf ' %s.olean' $names
     for file in "$@"; do
       module=${file##*/}
-      printf '\n%s:' "$out/${module%.lean}.olean"
+      module=${module%.lean}
+      printf '\n%s.olean: %s.lean compiled-with' "$module" "$module"
       while read -r _ import; do
-        if [[ "$names" == *" $import "* ]]; then printf ' %s' "$out/$import.olean"; fi
-      done < <(grep '^import ' "$file")
+        if [[ "$names" == *" $import "* ]]; then
+          printf ' %s.olean' "$import"
+        elif [[ -e "$cache/$import.olean" ]]; then
+          echo "$module needs $import, which this runner does not compile" >&2
+          exit 1
+        fi
+      done < <(grep '^import ' "$cache/$module.lean")
       limit=
-      if grep -q 'checks this module without that limit' "$file"; then limit=-DmaxHeartbeats=0; fi
-      printf '\n\tlean %s -R "%s" -o "$@" "%s"' "$limit" "${file%/*}" "$file"
+      if grep -q 'checks this module without that limit' "$cache/$module.lean"; then limit=-DmaxHeartbeats=0; fi
+      printf '\n\ttouch "%s.start"' "$out/$module"
+      printf '\n\tlean %s -o "%s" %s.lean' "$limit" "$out/$module.olean" "$module"
+      printf '\n\ttouch -r "%s.start" "%s.olean"' "$out/$module" "$out/$module"
+      printf '\n\tmv "%s.olean" $@' "$out/$module"
     done
     echo
   } > "$out/modules.mk"
-  make --silent --jobs=4 --file="$out/modules.mk"
+  LEAN_PATH="$cache:$LEAN_PATH" make --silent --jobs=4 --directory="$cache" --file="$out/modules.mk" || exit 1
+  # Another run may replace a module, and this one then still has its own.
+  for module in $names; do ln "$cache/$module.olean" "$out/"; done
 }
 
 logos_bridge="$root/probes/logos/LogosBridge.lean"

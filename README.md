@@ -92,6 +92,8 @@ probes/telos/run.sh "$telos" theories solve problem.smt2
 probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
 ```
 
+The first run compiles the proofs, which can take a few minutes. Later runs reuse them.
+
 The same reader checks answers of [Eremos](docs/spec.md#eremos) about Booleans,
 integers, reals, bit-vectors, arrays, datatypes, declared sorts, functions and quantifiers.
 

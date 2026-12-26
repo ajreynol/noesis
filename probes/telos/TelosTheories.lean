@@ -9,7 +9,8 @@ This file covers the theories of `probes/logos/Theories.lean`, whose meaning is 
 
 Telos's input assertions must be exactly the terms that `readProblem` reads. No CPC
 signature is involved: the terms are compared after Telos's translation to SMT terms,
-which its own theorem is about.
+which its own theorem is about. `TelosAnswers.lean` has `solve`, which compares only where
+the proof about Telos's parser does not cover the text.
 -/
 
 namespace Noesis.TelosTheories
@@ -107,8 +108,8 @@ removes. -/
 def naming (_ : Nat) (name : String) : native_String :=
   native_uconst_id (Telos.constId (Telos.Frontend.unquote ("|" ++ name ++ "|")))
 
-/-- Telos's script is not trusted: its assertions must be the terms that Noesis reads. The
-instances come from Telos's terms, and are not trusted either. -/
+/-- Solve a script by comparison. The script is not trusted: its assertions must be the terms
+that Noesis reads. The instances come from Telos's terms, and are not trusted either. -/
 def certify (text : String) (sc : Script) (u : Telos.Preprocess.UserOptions := {})
     (viaSat : Bool := false) : Except String { a : Answer // Correct text a } := do
   match hn : inputAssertions sc with
@@ -128,25 +129,5 @@ def certify (text : String) (sc : Script) (u : Telos.Preprocess.UserOptions := {
       match hp : readProblem naming text (Search.findInstances text (ns.map (·.toEo))) with
       | some _ => compare hp
       | none => throw "Noesis cannot read this problem"
-
-private def verify (text : String) (u : Telos.Preprocess.UserOptions) (viaSat : Bool) :
-    Except String { a : Answer // Correct text a } := do
-  certify text (← Telos.Frontend.readScript text) u viaSat
-
-def solve (text : String) (u : Telos.Preprocess.UserOptions := {}) (viaSat : Bool := false) :
-    Except String Answer :=
-  (verify text u viaSat).map Subtype.val
-
-theorem solve_correct {text u viaSat a} (h : solve text u viaSat = .ok a) : Correct text a := by
-  unfold solve at h
-  cases hv : verify text u viaSat with
-  | ok result => rw [hv] at h; cases h; exact result.property
-  | error msg => rw [hv] at h; contradiction
-
-theorem solve_unsat_correct {text u viaSat} (h : solve text u viaSat = .ok .unsat) :
-    UnsatisfiableText text := solve_correct h
-
-theorem solve_sat_correct {text u viaSat} (h : solve text u viaSat = .ok .sat) :
-    SatisfiableText text := solve_correct h
 
 end Noesis.TelosTheories

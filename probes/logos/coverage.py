@@ -7,9 +7,10 @@ The `coverage` mode of each runner builds its integration and then starts this s
     probes/eremos/run.sh EREMOS_VERIFICATION coverage [OPTIONS] CVC5 DIRECTORY...
     probes/kairos/run.sh KAIROS_VERIFICATION theories coverage [OPTIONS] CVC5 DIRECTORY...
 
-For Telos and Eremos it compares the terms that each reads with those that Noesis reads. For
-Kairos it asks cvc5 for proofs in safe mode and checks them against the original text. It
-prints tables in Markdown, with a cause for each kind of failure.
+For Telos and Eremos it compares the terms that each reads with those that Noesis reads, except
+where the proof about Telos's parser covers the file. For Kairos it asks cvc5 for proofs in safe
+mode and checks them against the original text. It prints tables in Markdown, with a cause for
+each kind of failure.
 
 Only problems that cvc5 accepts in safe mode count, with one query, no `push`, `pop` or `reset`,
 and one expected answer of `sat` or `unsat`. The answer comes from an `; EXPECT:` line, as in cvc5's regressions, or else
@@ -268,6 +269,7 @@ def finish(results, options):
 
 def readings(name, program, problems, options):
     names = {
+        'proved': f'{name} is proved to read the same terms as Noesis',
         'same': f'Noesis and {name} read the same terms',
         'neither': 'neither reads the file',
         'only Noesis': 'only Noesis refuses the file',
@@ -289,7 +291,7 @@ def readings(name, program, problems, options):
         table('files', (r for r, _ in results.values()), names.values())
         causes(results.values(), least=10)
         if options.solve:
-            same = [p for p, (r, _) in results.items() if r == names['same']]
+            same = [p for p, (r, _) in results.items() if r in (names['proved'], names['same'])]
             answers = each(lambda path: pool.ask('solve', path), same, options, 'answers')
             answers = {p: (names.get(a, a), *cause, '')[:2] for p, (a, *cause) in answers.items()}
             table('answers', (a for a, _ in answers.values()), ('unsat', 'sat', 'unknown'))

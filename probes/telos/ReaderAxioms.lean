@@ -1,4 +1,4 @@
-import TelosScript
+import TelosAnswers
 
 /-! Which axioms the theorems about Telos's reader use, and some texts that they cover or leave out. -/
 
@@ -13,10 +13,6 @@ run_cmd Lean.Elab.Command.liftCoreM do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on unexpected axiom {ax}"
     IO.println s!"{thm} axioms: {axioms}"
-
-/-- Whether the theorem about Telos's reader covers a text. -/
-def covers (text : String) : Bool :=
-  (Lexer.readText .problem text).any TelosScript.okScript
 
 def tree := "(declare-datatypes ((Tree 0) (Forest 0))
   (((leaf) (node (val Int) (red Bool) (kids Forest))) ((nil) (cons (head Tree) (tail Forest)))))"
@@ -61,5 +57,5 @@ run_cmd do
       ("(define-sort I () Int) (declare-const x I) (assert (> x 0)) (check-sat) (define-sort P (X) X) (declare-const y (P I))", true),
       ("(declare-const x Int) (get-value (x)) (assert (> x 0)) (check-sat)", false),
       ("(declare-const x Int) (assert (> x 0))", false)] do
-    unless covers text = expected do throwError "covered: {!expected}, expected {expected}: {text}"
+    unless TelosTheories.covers text = expected do throwError "covered: {!expected}, expected {expected}: {text}"
   Lean.logInfo "the texts that the theorem covers are as expected"

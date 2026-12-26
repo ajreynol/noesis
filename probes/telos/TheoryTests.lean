@@ -1,4 +1,4 @@
-import TelosTheories
+import TelosAnswers
 
 open Noesis Noesis.LogosTheories Noesis.TelosTheories
 
@@ -189,7 +189,12 @@ def main : IO Unit := do
     (pairs ++ "(assert (forall ((x Int)) (= (fst (pair x x)) x)))")
     "Noesis cannot read this problem"
   mismatch "missing assertion" "(assert (= \"a\" \"b\")) (assert false)" "(assert (= \"a\" \"b\"))"
-  match solve (script s!"(declare-const y0 Int) (assert {nested 40})") with
-  | .error "this problem is too large to compare without sharing" => IO.println "nested lets: rejected"
+  -- The theorem about Telos's parser covers this text, so `solve` does not compare its terms.
+  let shared := script s!"(declare-const y0 Int) (assert {nested 40})"
+  check "nested lets" s!"(declare-const y0 Int) (assert {nested 40})" .sat
+  let .ok sc := Telos.Frontend.readScript shared | throw (IO.userError "bad fixture")
+  match certify shared sc with
+  | .error "this problem is too large to compare without sharing" =>
+    IO.println "comparison of nested lets: rejected"
   | .error msg => throw (IO.userError s!"nested lets: unexpected error {msg}")
   | .ok _ => throw (IO.userError "nested lets: expected a size limit")

@@ -1,12 +1,14 @@
-import TelosTheories
+import TelosAnswers
 import Serve
 
 open Noesis LogosTheories TelosTheories
 
-/-- Whether Telos and Noesis read the same terms, and otherwise Telos's message. -/
+/-- Whether Telos and Noesis read the same terms, and otherwise Telos's message. It is `proved` where
+`solve` does not compare. -/
 def reading (text : String) : String :=
   let theirs := do Telos.Frontend.inputAssertions (← Telos.Frontend.readScript text)
-  let ours := match readProblem naming text, theirs with
+  let alone := readProblem naming text
+  let ours := match alone, theirs with
     | none, .ok nodes =>
       readProblem naming text (Search.findInstances text (nodes.map fun (n : Telos.Node) => n.toEo))
     | p, _ => p
@@ -15,7 +17,8 @@ def reading (text : String) : String :=
   | none, .ok _ => "only Noesis"
   | some _, .error e => s!"only checker\t{e}"
   | some p, .ok nodes =>
-    if p.size > maxSize then "too large"
+    if alone.isSome && covers text then "proved"
+    else if p.size > maxSize then "too large"
     else if nodes.map termOf = p.assertions then "same" else "differ"
 
 def answer (text : String) : String :=
