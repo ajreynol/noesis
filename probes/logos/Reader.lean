@@ -219,7 +219,9 @@ def read : Scope → Expr → Option Read
     let rs ← readAll scope args
     match (SmtLib.declaredQualified f s).bind (scope.items.lookup ·) with
     | some i => i.applyTo scope.binders rs
-    | none => build (← qualifiedTerm f (← sort s)) rs
+    | none =>
+      if ((symbolName f).bind (scope.items.lookup ·)).isSome then none else
+      build (← Dialect.qualifiedBuilder f (← sort s)) rs
 
 def readAll : Scope → List Expr → Option (List Read)
   | _, [] => some []
@@ -1043,15 +1045,26 @@ theorem read_ok : ∀ (e : Expr) {scope : Scope} {ρ : Env (smt M)} {W : SmtMode
     obtain ⟨rs, hrs, h⟩ := h
     obtain ⟨hok, hv⟩ := readAll_ok args hW hρ hrs
     have hx := hρ.lookup (SmtLib.declaredQualified f s)
+    have hf : ((symbolName f).bind (scope.items.lookup ·)).isSome =
+        ((symbolName f).bind ρ).isSome := by
+      have hy := hρ.lookup (symbolName f)
+      generalize (symbolName f).bind (scope.items.lookup ·) = i at hy ⊢
+      generalize (symbolName f).bind ρ = e at hy ⊢
+      cases hy <;> rfl
     simp only [SmtLib.denote, hv, Option.bind_eq_bind]
     generalize (SmtLib.declaredQualified f s).bind (scope.items.lookup ·) = i at hx h
     generalize (SmtLib.declaredQualified f s).bind ρ = e at hx ⊢
     cases hx with
     | some hi => exact hi.applyTo_ok hW hok h
     | none =>
+      dsimp only at h ⊢
+      split at h
+      · contradiction
+      rename_i hs
+      simp only [ite_eq_right (hf ▸ hs)]
       simp only [Option.bind_eq_some_iff] at h
       obtain ⟨T, hT, g, hg, h⟩ := h
-      obtain ⟨m, hm, hmg⟩ := qualified_agrees M hg
+      obtain ⟨m, hm, hmg⟩ := Dialect.qualifiedBuilder_agrees hg M
       obtain ⟨hr, hv'⟩ := build_ok hmg hok h
       exact ⟨hr, by
         have hm' : (smt M).qualified f T = some (m.inModel M) := congrArg (Option.map _) hm

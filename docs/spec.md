@@ -14,10 +14,10 @@ a file's characters to a checker's terms, with a theorem that it agrees with the
 definition.
 
 **The goal is such a theorem for the parser of each tool**: Eremos, Kairos with Logos, and
-Telos. Noesis's own readers have one. [The first layer of Eremos's](#eremos), from characters
-to S-expressions, now has one too, and so do parts of the second. For the rest, Noesis compares the
-terms for each file, which proves an accepted answer but not that the parser is right on
-other files. [What comes next](#what-comes-next) lists what is in the way.
+Telos. Noesis's own readers have one. [Eremos's](#eremos) now has one for texts without definitions
+and datatypes. For the rest, Noesis compares the terms for each file, which proves an accepted
+answer but not that the parser is right on other files. [What comes next](#what-comes-next) lists
+what is in the way.
 
 ## Scope
 
@@ -313,6 +313,9 @@ symbols, each a value of its declared sort, makes every assertion true.
   is the intended one.
 - **`define-const` is a `define-fun` with no parameters**, read as such by the
   grammar.
+- **A declared name hides the theory's symbol of that name**, also in `(as f S)`. If a text declares
+  `seq.empty`, then `(as seq.empty String)` has no meaning, unless `seq.empty` is a constructor of
+  a datatype.
 - **`:named` gives no name.** `(! t :named n)` is `t`, and `n` is not in scope
   afterwards. This is a choice: a text that uses `n` has no meaning, so no answer
   for it holds here.
@@ -1061,31 +1064,44 @@ writes them in Eremos's type, where `|x|` and `x` are one symbol. The second the
 `Problem` that Eremos solves is a function of the text's S-expressions. This covers UTF-8, white
 space, comments, quotes, strings, numerals and nesting.
 
-**Of the second layer, from S-expressions to terms, sorts and declarations are proved.** `solve`
-does not use these proofs yet, and still compares.
-
-- [`EremosNodes.lean`](../probes/eremos/EremosNodes.lean): Eremos stores each term once, and drops
-  the terms that no assertion uses before it solves. This changes no assertion.
-- [`EremosSorts.lean`](../probes/eremos/EremosSorts.lean): where Noesis and Eremos both read a
-  sort, it is the same one.
-- [`EremosNames.lean`](../probes/eremos/EremosNames.lean): after a declaration that both read, each
-  name stands for the same.
-- [`EremosCommands.lean`](../probes/eremos/EremosCommands.lean): so the terms of a whole text are
-  the same, **on the condition that single assertions are**, which is `AssertionsAgree` below.
+**The second layer, from S-expressions to terms, is proved for texts without definitions and
+datatypes.** Where Noesis and Eremos both read such a text, Eremos solves the terms that Noesis
+reads, and those [have the text's meaning](../probes/logos/Reader.lean).
 
 ```lean
-theorem readProblem?_terms (ht : AssertionsAgree) {text p q}
-    (hp : LogosTheories.readProblem naming text = some p)
+theorem readProblem?_terms {text p q} (hp : LogosTheories.readProblem naming text = some p)
     (hc : ∀ xs cs, Lexer.readText .problem text = some xs → SmtLib.Syntax.problem xs = some cs →
-      ∀ c ∈ cs, Covered c)
+      (∀ c ∈ cs, Covered c) ∧ ∀ x ∈ xs, ¬Noted x)
     (h : readProblem? text = .ok q) : termsOf q = p.assertions
 ```
 
-`AssertionsAgree` is not proved. It says that where both read an assertion, and names stand for
-the same, the terms are equal. `Covered` leaves out two things that are not done, definitions and
-datatypes, and one where the terms do differ. In logics whose name ends in `LRA`, `NRA` or `RDL`,
-SMT-LIB's numerals are reals. Eremos reads them so, and Noesis reads `(+ 1 2)` as integers in every
-logic, so `solve` refuses such a file.
+`solve` does not use this theorem yet, and still compares. `hc` leaves out these texts:
+
+- **Definitions and datatypes** are not done.
+- **Numerals in a logic of reals.** In logics whose name ends in `LRA`, `NRA` or `RDL`, SMT-LIB's
+  numerals are reals. Eremos reads them so, and Noesis reads `(+ 1 2)` as integers in every logic, so
+  `solve` refuses such a file.
+- **`(assert (! (distinct a b c) …))`.** Eremos has two terms for `distinct`, one for a whole
+  assertion and one for inside of a term. It takes the second one here, and Noesis the first, since
+  it drops the annotations. The two mean the same, and `solve` refuses the file.
+
+The proof has these parts:
+
+- [`EremosNodes.lean`](../probes/eremos/EremosNodes.lean): Eremos stores each term once, and drops
+  the terms that no assertion uses before it solves. This changes no assertion.
+- [`EremosSorts.lean`](../probes/eremos/EremosSorts.lean) and
+  [`EremosNames.lean`](../probes/eremos/EremosNames.lean): where both read a sort, it is the same
+  one, and after a declaration each name stands for the same.
+- [`EremosLiterals.lean`](../probes/eremos/EremosLiterals.lean): both read the same value for a
+  bit-vector, a decimal or a string, with its escapes.
+- [`EremosOperators.lean`](../probes/eremos/EremosOperators.lean) and
+  [`EremosWordOperators.lean`](../probes/eremos/EremosWordOperators.lean): given the same
+  arguments, each operator gives the same term.
+- [`EremosPatterns.lean`](../probes/eremos/EremosPatterns.lean): Eremos reads the patterns of a
+  quantifier, which Noesis skips. This only adds terms that no assertion uses.
+- [`EremosAssertions.lean`](../probes/eremos/EremosAssertions.lean): so by induction over the text,
+  each term and each assertion is the same.
+- [`EremosCommands.lean`](../probes/eremos/EremosCommands.lean): so the terms of the whole text are.
 
 **Coverage.** This covers Booleans, integers, reals, bit-vectors, arrays, datatypes,
 declared sorts, functions and quantifiers. On the 2,263 problems above, with Eremos `73c0968`:
@@ -1093,9 +1109,9 @@ declared sorts, functions and quantifiers. On the 2,263 problems above, with Ere
 | result | files |
 | --- | ---: |
 | Noesis and Eremos read the same terms | 1,350 |
-| neither reads the file | 409 |
+| neither reads the file | 410 |
 | only Noesis refuses the file | 480 |
-| only Eremos refuses the file | 21 |
+| only Eremos refuses the file | 20 |
 | the terms differ, so Noesis refuses | 1 |
 | too large once every `let` is written out, so Noesis refuses | 2 |
 
@@ -1106,12 +1122,15 @@ On the 1,350, `solve` with a limit of 20,000 steps **answered 1,176 for the orig
 text**: 628 `unsat` and 548 `sat`. It gave `unknown` for 173, and one did not finish
 within 30 seconds. No answer contradicts the one that cvc5's file states.
 
+`readProblem?_terms` covers 1,044 of the 1,350, by the commands in the files. Of the others, 176
+have definitions or datatypes, and 130 a logic of reals.
+
 In the file that differs, a datatype's name needs bars, which Eremos drops. One of the files
 that are too large has 45 nested `or`s with one argument. Eremos reads `(or a)` as `(or a a)`.
 
 **Reproduction.** Build Eremos's verification project and one more module of Logos.
 The [tests](../probes/eremos/TheoryTests.lean) cover 52 `unsat` answers, nine
-`sat` answers, 13 texts that must be refused, and the axioms of the theorems.
+`sat` answers, 15 texts that must be refused, and the axioms of the theorems.
 
 ```sh
 eremos=/path/to/eremos/verification
@@ -1178,11 +1197,11 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
    text. An answer then holds for the text without a comparison, so the limit on a problem's size
    goes away. The order is by how much is in the way, which is set out in the
    [upstream requests](upstream-requests.md#parsers-that-lean-can-reason-about):
-   - **Eremos.** Its reader has no `partial` functions since `1f6df91`. The
-     [first layer](#eremos), from characters to S-expressions, is proved. Of the second, sorts,
-     declarations and scripts are. Terms come next, then definitions and datatypes. Definitions
-     need a [small change](upstream-requests.md#eremos-calls-of-a-defined-function-under-quantifiers)
-     in Eremos or a weaker theorem.
+   - **Eremos.** [This is proved](#eremos) for texts without definitions and datatypes, outside of
+     the logics of reals. Those logics come next, where Noesis has to read numerals as reals, then
+     datatypes and definitions. Definitions need a
+     [small change](upstream-requests.md#eremos-calls-of-a-defined-function-under-quantifiers)
+     in Eremos or a weaker theorem. `solve` can then use the theorem in place of the comparison.
    - **Kairos and Logos.** Kairos translates a problem to Eunoia, and Logos's parser, of about
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
      Kairos also accepts mixed arithmetic without giving it a meaning.

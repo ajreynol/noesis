@@ -40,6 +40,7 @@ structure Agree (scope : SortScope) (n : Nat) (items : List (String × Item)) (b
   theory : ∀ x, Eremos.Reader.isTheorySymbol x = true → b.globals[x]? = none
   checking : b.checking = none
   numerals : b.realNumerals = false
+  nodes : ∀ (x : String) (i : Nat), b.globals[x]? = some (.term i) → i < b.nodes.size
 
 /-! ## Constants and functions -/
 
@@ -135,7 +136,7 @@ theorem declare_ok {scope : SortScope} {n k : Nat} {items : List (String × Item
   split at hc
   · obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hc)
     refine ⟨⟨⟨hr.good.1, hr.good.2, hr.good.3, hr.good.4, hr.good.5⟩,
-      ⟨hr.sorts.1, hr.sorts.2, hr.sorts.3⟩, ?_, ?_, ?_, hr.checking, hr.numerals⟩, rfl⟩
+      ⟨hr.sorts.1, hr.sorts.2, hr.sorts.3⟩, ?_, ?_, ?_, hr.checking, hr.numerals, ?_⟩, rfl⟩
     · intro z g hz
       rw [List.lookup_cons]
       simp only [Std.TreeMap.getElem?_insert] at hz
@@ -168,6 +169,11 @@ theorem declare_ok {scope : SortScope} {n k : Nat} {items : List (String × Item
         rintro rfl
         rw [ht] at hz
         contradiction
+    · intro z i hz
+      simp only [Std.TreeMap.getElem?_insert] at hz
+      split at hz
+      · cases srts <;> simp at hz
+      · exact hr.nodes z i hz
   · contradiction
 
 /-! ## Sorts -/
@@ -197,7 +203,8 @@ theorem addSort_ok {scope : SortScope} {n : Nat} {items : List (String × Item)}
   obtain ⟨rfl, ht, hg⟩ := checkFreshSort_ok hf
   obtain rfl := modify_ok.mp h
   refine ⟨⟨⟨hr.good.1, hr.good.2, hr.good.3, hr.good.4, hr.good.5⟩,
-    ⟨hr.sorts.1, ?_, ?_⟩, hr.names, hr.known, hr.theory, hr.checking, hr.numerals⟩, rfl, rfl⟩
+    ⟨hr.sorts.1, ?_, ?_⟩, hr.names, hr.known, hr.theory, hr.checking, hr.numerals,
+    hr.nodes⟩, rfl, rfl⟩
   · intro z
     rw [List.lookup_cons]
     simp only [Std.TreeMap.getElem?_insert]
@@ -228,7 +235,8 @@ theorem declareSort_ok {scope : SortScope} {n : Nat} {items : List (String × It
   rw [hr.sorts.count] at h1 ⊢
   obtain ⟨h2, h3, -⟩ := addSort_ok hr (.declared n) h1
   exact ⟨⟨⟨h2.good.1, h2.good.2, h2.good.3, h2.good.4, h2.good.5⟩,
-    ⟨rfl, h2.sorts.2, h2.sorts.3⟩, h2.names, h2.known, h2.theory, h2.checking, h2.numerals⟩, h3⟩
+    ⟨rfl, h2.sorts.2, h2.sorts.3⟩, h2.names, h2.known, h2.theory, h2.checking, h2.numerals,
+    h2.nodes⟩, h3⟩
 
 /-- **A defined sort is the same for both.** -/
 theorem defineSort_ok {scope : SortScope} {n : Nat} {items : List (String × Item)}
@@ -242,7 +250,8 @@ theorem defineSort_ok {scope : SortScope} {n : Nat} {items : List (String × Ite
   obtain ⟨srt, b1, h1, h⟩ := h
   obtain ⟨-, rfl⟩ := form _ h1
   obtain ⟨h2, h3, -⟩ := addSort_ok hr
-    (.defined s' srt fun T hT => (readSort_ok y hr.sorts hy (.inl he) hT h1).1) h
+    (.defined s' srt (fun T hT => (readSort_ok y hr.sorts hy (.inl he) hT h1).1)
+      (expands_plain hr.sorts hy (.inl he))) h
   exact ⟨h2, h3⟩
 
 end Noesis.EremosNames

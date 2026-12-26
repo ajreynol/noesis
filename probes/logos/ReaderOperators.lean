@@ -402,6 +402,8 @@ class Dialect extends Style, BlockOrder where
   /-- The same for an operator that is a whole assertion. -/
   assertedBuilder : String → Option Builder
   indexedBuilder : String → List String → Option Builder
+  /-- The same for `(as f S)`. -/
+  qualifiedBuilder : String → SmtType → Option Builder
   /-- How often at most a term repeats its arguments, given the operator, its indices and how many
   arguments it has. This is for the size of terms, and nothing is proved of it. -/
   copies : String → List String → Nat → Nat
@@ -415,6 +417,8 @@ class Dialect extends Style, BlockOrder where
     ∃ f, operators.lookup x = some f ∧ Builds M f g
   indexedBuilder_agrees : ∀ {f is g}, indexedBuilder f is = some g → ∀ M,
     ∃ m, indexed f is = some m ∧ Builds M m g
+  qualifiedBuilder_agrees : ∀ {f T g}, qualifiedBuilder f T = some g → ∀ M,
+    ∃ m, qualified f T = some m ∧ Builds M m g
 
 /-- The terms that Logos translates CPC to. -/
 @[reducible] def cpc (style : Style) : Dialect where
@@ -424,11 +428,13 @@ class Dialect extends Style, BlockOrder where
   builder := (builders.lookup ·)
   assertedBuilder := (builders.lookup ·)
   indexedBuilder := indexedTerm
+  qualifiedBuilder := qualifiedTerm
   copies x _ n := if x = "tuple" then (List.range n).foldl (fun k i => k * (i + 1)) 1 else 1
   primitiveForall := false
   numbersVariables := false
   builder_agrees h M := LogosTheories.builder_agrees M h
   assertedBuilder_agrees h M := LogosTheories.builder_agrees M h
   indexedBuilder_agrees h M := indexed_agrees M h
+  qualifiedBuilder_agrees h M := qualified_agrees M h
 
 end Noesis.LogosTheories

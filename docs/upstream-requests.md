@@ -90,7 +90,7 @@ attribute [local partial_fixpoint_monotone] Lean.Order.MonadTail.monotone_bind_r
 ```
 
 Eremos does this since [`1f6df91`](https://github.com/ajreynol/eremos/commit/1f6df91), and Noesis
-now [proves its first layer correct](spec.md#eremos).
+now [proves its reader correct](spec.md#eremos) for texts without definitions and datatypes.
 
 The other three tools also call themselves in the middle of a computation, such as for each
 argument of a term. There `partial_fixpoint` does not apply in these monads, and Lean needs a
@@ -121,6 +121,8 @@ comparison. **Request.** Insert `to_real` in the reference where an arithmetic o
 equality has arguments of both sorts, or else refuse the file.
 
 ## Eremos: calls of a defined function under quantifiers
+
+**Reported** as [ajreynol/eremos#1](https://github.com/ajreynol/eremos/issues/1).
 
 Eremos remembers the term of each call of a defined function, by its name and arguments
 (`Builder.calls`). A bound variable's name in a term is how many variables are bound around it.

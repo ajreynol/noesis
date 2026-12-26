@@ -1,9 +1,10 @@
 # Source from the optional checker runners. Use the verification project's
 # own dependencies and put temporary Lean modules outside the checkout.
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+
 prepare_logos_build() {
   local verification packages libs lib module
   verification=$(cd "$1" && pwd)
-  root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
   libs=$(cd "$verification" && lake env printenv LEAN_PATH)
   out=$(mktemp -d)
   trap 'rm -rf -- "$out"' EXIT
@@ -25,22 +26,37 @@ prepare_logos_build() {
   export ELAN_TOOLCHAIN="$(cat "$root/lean-toolchain")"
 }
 
-build_logos_bridge() {
-  lean -R "$root/probes/logos" -o "$out/LogosBridge.olean" "$root/probes/logos/LogosBridge.lean"
-}
-
-# The theories that Logos defines, and the reader of problem texts in them.
-build_logos_reader() {
-  local module
-  for module in Theories ReaderTerms ReaderOperators Reader; do
-    lean -R "$root/probes/logos" -o "$out/$module.olean" "$root/probes/logos/$module.lean"
+# Compile modules, up to four at a time: FILE... Each one waits for those that it imports. A module
+# that says so in its comment has no limit on the number of steps.
+build_modules() {
+  local file module import limit names=" "
+  for file in "$@"; do
+    module=${file##*/}
+    names+="${module%.lean} "
   done
+  {
+    printf 'all:'
+    printf " $out/%s.olean" $names
+    for file in "$@"; do
+      module=${file##*/}
+      printf '\n%s:' "$out/${module%.lean}.olean"
+      while read -r _ import; do
+        if [[ "$names" == *" $import "* ]]; then printf ' %s' "$out/$import.olean"; fi
+      done < <(grep '^import ' "$file")
+      limit=
+      if grep -q 'checks this module without that limit' "$file"; then limit=-DmaxHeartbeats=0; fi
+      printf '\n\tlean %s -R "%s" -o "$@" "%s"' "$limit" "${file%/*}" "$file"
+    done
+    echo
+  } > "$out/modules.mk"
+  make --silent --jobs=4 --file="$out/modules.mk"
 }
 
+logos_bridge="$root/probes/logos/LogosBridge.lean"
+# The theories that Logos defines, and the reader of problem texts in them.
+logos_reader=("$root"/probes/logos/{Theories,ReaderTerms,ReaderOperators,Reader}.lean)
 # The search for the instances of sort symbols, in the terms of a checker of CPC proofs.
-build_logos_instances() {
-  lean -R "$root/probes/logos" -o "$out/Instances.olean" "$root/probes/logos/Instances.lean"
-}
+logos_instances="$root/probes/logos/Instances.lean"
 
 # Measure what a checker covers: NAME VERIFICATION PROGRAM ARGUMENTS...
 run_coverage() {

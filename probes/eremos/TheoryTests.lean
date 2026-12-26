@@ -1,11 +1,9 @@
-import EremosCommands
+import EremosTheories
 
 open Noesis Noesis.LogosTheories Noesis.EremosTheories
 
 run_cmd Lean.Elab.Command.liftCoreM do
-  for thm in #[``solve_unsat_correct, ``solve_sat_correct, ``readProblem?_ok,
-      ``EremosNodes.mk_ok, ``EremosNodes.problem_terms, ``EremosSorts.readSort_ok,
-      ``EremosCommands.readProblem?_terms] do
+  for thm in #[``solve_unsat_correct, ``solve_sat_correct, ``readProblem?_ok] do
     let axioms ← Lean.collectAxioms thm
     for ax in axioms do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -136,7 +134,12 @@ private def nested (n : Nat) : String :=
 private def refused : List (String × String × String) := [
   ("differently", "Eremos drops the bars of a datatype's name",
     "(declare-datatype |a b| ((c) (d))) (declare-const x |a b|) (assert (distinct x x))"),
+  ("differently", "an assertion that is a `distinct` with annotations",
+    "(declare-sort U 0) (declare-const a U) (declare-const b U) (declare-const c U)
+    (assert (! (distinct a b c) :weight 3))"),
   ("Noesis cannot", "a reserved name", "(declare-const @x Int) (assert (distinct @x @x))"),
+  ("Noesis cannot", "a declared name after `as`",
+    "(declare-const seq.empty String) (assert (distinct (as seq.empty String) \"\"))"),
   ("Noesis cannot", "use of a name from :named",
     "(declare-const p Bool) (assert (! p :named n)) (assert (not n))"),
   ("too large", "terms that are repeated", nested 40),

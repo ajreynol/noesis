@@ -122,7 +122,8 @@ inductive SameSort : Option SortDef → Option Srt → Prop
   | none : SameSort none none
   | declared (k : Nat) : SameSort (some (.declared k)) (some (.declared (k + 1)))
   | defined (body : SortExpr) (srt : Srt)
-      (h : ∀ T, LogosTheories.readSort body = some T → T = srt.toSmt) :
+      (h : ∀ T, LogosTheories.readSort body = some T → T = srt.toSmt)
+      (hd : ∀ x block, body ≠ .datatype x block) :
       SameSort (some (.defined [] body)) (some srt)
 
 /-- Names of sorts stand for the same. `n` sorts are declared so far. -/
@@ -134,6 +135,57 @@ structure SortNames (scope : SortScope) (n : Nat) (b : Builder) : Prop where
 /-- `s'` is `s` without the names of `scope`. A file without such names is left as it is. -/
 def Expands (scope : SortScope) (s s' : SortExpr) : Prop :=
   s.expand scope = some s' ∨ scope = [] ∧ s' = s
+
+theorem sort_form {x : Sexp} {s : SortExpr} (h : SmtLib.Syntax.sort x = some s) :
+    (∃ a, s = .name a) ∨ (∃ f a as, s = .app f (a :: as)) ∨ ∃ f is, s = .indexed f is := by
+  unfold SmtLib.Syntax.sort at h
+  split at h
+  · obtain ⟨a, -, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact .inl ⟨a, rfl⟩
+  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨f, -, is, -, rfl⟩ := h
+    exact .inr (.inr ⟨f, is, rfl⟩)
+  · simp only [SmtLib.Syntax.sorts, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at h
+    obtain ⟨f, -, _, ⟨a, -, as, -, rfl⟩, rfl⟩ := h
+    exact .inr (.inl ⟨f, a, as, rfl⟩)
+  · contradiction
+
+/-- No name of a sort stands for a datatype yet, and no text writes one. -/
+theorem expands_plain {scope : SortScope} {n : Nat} {b : Builder} {x : Sexp} {s s' : SortExpr}
+    (hn : SortNames scope n b) (hs : SmtLib.Syntax.sort x = some s) (he : Expands scope s s')
+    (y : String) (block : List (String × List (List SortExpr))) : s' ≠ .datatype y block := by
+  rintro rfl
+  rcases sort_form hs with ⟨a, rfl⟩ | ⟨f, a, as, rfl⟩ | ⟨f, is, rfl⟩ <;>
+    rcases he with he | ⟨-, he⟩ <;> try contradiction
+  · simp only [SortExpr.expand, Option.bind_eq_bind, Option.bind_eq_some_iff] at he
+    obtain ⟨m, -, he⟩ := he
+    have := hn.names m
+    generalize scope.lookup m = o at he this
+    generalize b.sortNames[m]? = o' at this
+    cases this with
+    | none => simp at he
+    | declared => simp at he
+    | defined body _ _ hd =>
+      simp only [ite_true, Option.some.injEq] at he
+      exact hd _ _ he
+  · simp only [SortExpr.expand, SortExpr.expandAll, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at he
+    obtain ⟨m, -, _, ⟨c, -, cs, -, rfl⟩, he⟩ := he
+    have := hn.names m
+    generalize scope.lookup m = o at he this
+    generalize b.sortNames[m]? = o' at this
+    cases this with
+    | none =>
+      simp only [Option.some.injEq] at he
+      unfold SortExpr.apply at he
+      split at he
+      · split at he <;> contradiction
+      · contradiction
+    | declared => simp at he
+    | defined => simp at he
+  · simp [SortExpr.expand] at he
 
 theorem checkWidth_ok {w : Nat} {b b' : Builder} {u : Unit}
     (h : Eremos.Reader.checkWidth w b = .ok (u, b')) : w ≠ 0 ∧ b = b' := by
@@ -297,7 +349,7 @@ theorem readSort_ok : ∀ (x : Sexp) {scope : SortScope} {n : Nat} {b b' : Build
     | declared j =>
       obtain rfl := Option.some.inj he
       exact (Option.some.inj hT).symm
-    | defined body _ hb =>
+    | defined body _ hb _ =>
       simp only [ite_true, Option.some.injEq] at he
       exact hb T (he ▸ hT)
   | word hw =>

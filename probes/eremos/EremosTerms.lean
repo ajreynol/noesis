@@ -886,6 +886,8 @@ instance : Dialect where
   builder := builder
   assertedBuilder := assertedBuilder
   indexedBuilder := indexedBuilder
+  -- It has no symbol that needs its sort.
+  qualifiedBuilder _ _ := none
   copies := copies
   primitiveForall := true
   numbersVariables := true
@@ -898,5 +900,6 @@ instance : Dialect where
       exact ⟨_, hx ▸ rfl, distinct_ok⟩
     · exact builder_ok h M
   indexedBuilder_agrees := indexed_ok
+  qualifiedBuilder_agrees h := by contradiction
 
 end Noesis.EremosTerms

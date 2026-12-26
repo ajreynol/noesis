@@ -1,11 +1,12 @@
-import EremosNames
+import EremosAssertions
 
 /-!
 # The commands that Eremos runs
 
 Noesis reads the commands of a text one after another, and so does Eremos. If the names stand for
 the same things before a declaration, a definition of a sort or an option, then they do after it
-(`step_ok`). Or Eremos stops, and answers `unknown` from there on.
+(`step_ok`). Or Eremos stops, and answers `unknown` from there on. With the theorem on assertions
+this gives `readProblem?_terms`: **Eremos solves the terms that Noesis reads in the text.**
 -/
 
 namespace Noesis.EremosCommands
@@ -15,7 +16,7 @@ set_option autoImplicit false
 open Smtm SmtEval
 open LogosTheories hiding Builder Related
 open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
-open EremosNodes EremosSorts EremosNames
+open EremosNodes EremosSorts EremosNames EremosSyntax
 open EremosTheories (runCommand naming)
 open SmtLib (symbolName numeralValue)
 open SmtLib.Syntax (SortExpr SortDef SortScope Command expandCommands)
@@ -384,22 +385,12 @@ theorem step_ok {scope : SortScope} {n k : Nat} {items : List (String × Item)} 
 
 /-! ## The whole text -/
 
-/-- `F'` is `F` without the names of `scope`. -/
-def ExpandsTerm (scope : SortScope) (F F' : SmtLib.Syntax.Expr) : Prop :=
-  F.expand scope = some F' ∨ scope = [] ∧ F' = F
-
-/-- **This is not proved yet:** an assertion that both read has the same term. -/
-def AssertionsAgree : Prop :=
-  ∀ {scope : SortScope} {n : Nat} {items : List (String × Item)} {b b' : Builder} {x : Sexp}
-    {F F' : SmtLib.Syntax.Expr} {r : Read} {a : Nat}, Agree scope n items b →
-    SmtLib.Syntax.term x = some F → ExpandsTerm scope F F' →
-    readAssertion { items } F' = some r → r.sort = .Bool →
-    Eremos.Reader.readAssertion (ofSexp x) b = .ok (a, b') →
-    Agree scope n items b' ∧ Adds b b' ∧ a < b'.nodes.size ∧ term b'.nodes a = r.term
-
 /-- The commands that the theorem below is about. Datatypes and definitions are still missing. -/
 def Covered (c : Command) : Prop :=
   (Simple c ∧ HasIntegers c) ∨ (∃ F, c = .assertion F) ∨ c = .checkSat
+
+/-- `(assert (! (distinct a b c) …))`. See `NotedDistinct`. -/
+def Noted (x : Sexp) : Prop := ∃ y, x = .expr [.atom "assert", y] ∧ NotedDistinct y
 
 theorem reads_assertion {scope : SortScope} {n k : Nat} {items : List (String × Item)}
     {cs : List Command} {p : LogosTheories.Problem} {F : SmtLib.Syntax.Expr}
@@ -438,6 +429,7 @@ theorem agree_start : Agree [] 0 [] EremosTheories.start.builder where
   theory := by simp [EremosTheories.start]
   checking := rfl
   numerals := rfl
+  nodes := by simp [EremosTheories.start]
 
 theorem command_assertion {x : Sexp} {F : SmtLib.Syntax.Expr}
     (hx : SmtLib.Syntax.command x = some (.assertion F)) :
@@ -636,11 +628,12 @@ theorem problemOf_blocked : ∀ {xs : List Sexp} {cs : List Command} {s : Script
       · exact ih hrest (fun c h => hc c (by simp [h]))
           (stays_blocked hxc (hc c (by simp)) hb h) h'
 
-/-- **Eremos solves the terms that Noesis reads**, given that single assertions agree. -/
-theorem problemOf_ok (ht : AssertionsAgree) : ∀ {xs : List Sexp} {cs : List Command}
+/-- **Eremos solves the terms that Noesis reads.** -/
+theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
     {scope : SortScope} {n k : Nat} {items : List (String × Item)} {p : LogosTheories.Problem}
     {s : Script} {q : Eremos.Problem}, SmtLib.Syntax.problem xs = some cs →
-    (∀ c ∈ cs, Covered c) → ReadsFrom scope n k items cs p → Agree scope n items s.builder →
+    (∀ c ∈ cs, Covered c) → (∀ x ∈ xs, ¬Noted x) → ReadsFrom scope n k items cs p →
+    Agree scope n items s.builder →
     s.blocked = none → (∀ a ∈ s.asserts, a < s.builder.nodes.size) →
     EremosTheories.problemOf s (xs.map ofSexp) = .ok q →
     q.asserts.toList.map q.term = s.asserts.toList.map (term s.builder.nodes) ++ p.assertions := by
@@ -648,7 +641,7 @@ theorem problemOf_ok (ht : AssertionsAgree) : ∀ {xs : List Sexp} {cs : List Co
   induction xs with
   | nil => intro cs scope n k items p s q hx; contradiction
   | cons x xs ih =>
-    intro cs scope n k items p s q hx hc hp hr hb ha h
+    intro cs scope n k items p s q hx hc hnote hp hr hb ha h
     obtain ⟨c, hxc, ⟨rfl, rfl⟩ | ⟨hne, rest, hrest, rfl⟩⟩ := problem_cons hx
     · obtain rfl := command_check hxc
       have hp' : p.assertions = [] := by
@@ -665,6 +658,7 @@ theorem problemOf_ok (ht : AssertionsAgree) : ∀ {xs : List Sexp} {cs : List Co
         exact problem_terms hr.good ha
       · exact absurd h runCommand_check
     · have hc' : ∀ c ∈ rest, Covered c := fun c h => hc c (by simp [h])
+      have hnote' : ∀ x ∈ xs, ¬Noted x := fun x h => hnote x (by simp [h])
       rcases problemOf_cons h with h | ⟨s', h, h'⟩
       · refine absurd ?_ hne
         have hx := (runCommand_inr h).1
@@ -680,7 +674,7 @@ theorem problemOf_ok (ht : AssertionsAgree) : ∀ {xs : List Sexp} {cs : List Co
         · rcases step_ok hxc h1 h2 hp hr hb h with hs | hs
           · exact absurd h' (problemOf_blocked hrest hc' hs)
           · obtain ⟨⟨scope', n', k', items', p', hp', heq, hr'⟩, hn, hsa, hb'⟩ := hs
-            have := ih hrest hc' hp' hr' hb' (by rw [hsa, hn]; exact ha) h'
+            have := ih hrest hc' hnote' hp' hr' hb' (by rw [hsa, hn]; exact ha) h'
             rw [this, hsa, hn, heq]
         · obtain ⟨F', r, p', he, hF, hs, hp', heq⟩ := reads_assertion hp
           -- What Eremos does with the assertion.
@@ -690,9 +684,10 @@ theorem problemOf_ok (ht : AssertionsAgree) : ∀ {xs : List Sexp} {cs : List Co
           replace h := (step_assert s (ofSexp y)).symm.trans h
           rcases read_continue hb h with hs | ⟨a, b', hact, h⟩
           · exact absurd h' (problemOf_blocked hrest hc' hs)
-          · obtain ⟨h1, h2, h3, h4⟩ := ht hr hy he hF hs hact
+          · obtain ⟨h1, h2, h3, h4⟩ := assertion_same hr
+              (fun h => hnote _ (by simp) ⟨y, rfl, h⟩) hy he hF hact
             obtain ⟨rfl, -⟩ := Script.Outcome.continue.inj h
-            have := ih hrest hc' hp' h1 hb (s := { s with
+            have := ih hrest hc' hnote' hp' h1 hb (s := { s with
               builder := b', last := none, asserts := s.asserts.push a }) ?_ h'
             · rw [this, heq]
               simp only [Array.toList_push, List.map_append, List.map_cons, List.map_nil,
@@ -706,12 +701,12 @@ theorem problemOf_ok (ht : AssertionsAgree) : ∀ {xs : List Sexp} {cs : List Co
               · exact h3
         · exact absurd rfl hne
 
-/-- **Eremos solves the terms that Noesis reads in the text**, given that single assertions
-agree. The text has only the commands that are covered so far. -/
-theorem readProblem?_terms (ht : AssertionsAgree) {text : String} {p : LogosTheories.Problem}
+/-- **Eremos solves the terms that Noesis reads in the text.** The text has only the commands that
+are covered so far, and no assertion that is a `distinct` with annotations. -/
+theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
     {q : Eremos.Problem} (hp : readProblem naming text = some p)
     (hc : ∀ xs cs, Lexer.readText .problem text = some xs → SmtLib.Syntax.problem xs = some cs →
-      ∀ c ∈ cs, Covered c)
+      (∀ c ∈ cs, Covered c) ∧ ∀ x ∈ xs, ¬Noted x)
     (h : EremosTheories.readProblem? text = .ok q) :
     EremosTheories.termsOf q = p.assertions := by
   simp only [readProblem, Option.bind_eq_bind, Option.bind_eq_some_iff] at hp
@@ -727,7 +722,8 @@ theorem readProblem?_terms (ht : AssertionsAgree) {text : String} {p : LogosTheo
         · contradiction
       · rename_i hb
         exact .inr ⟨rfl, by simpa using hb, (Option.some.inj he).symm⟩
-    exact problemOf_ok ht hcs (hc xs cs hxs hcs) hread agree_start rfl (by simp [EremosTheories.start])
+    obtain ⟨hc, hnote⟩ := hc xs cs hxs hcs
+    exact problemOf_ok hcs hc hnote hread agree_start rfl (by simp [EremosTheories.start])
       (EremosTheories.readProblem?_ok (Lexer.readText_iff.mp hxs) h)
   · contradiction
 

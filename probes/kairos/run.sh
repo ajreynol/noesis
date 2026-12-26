@@ -18,8 +18,7 @@ case "$mode" in
   reference|standalone|test|theories) ;;
   *) echo "unknown mode: $mode" >&2; exit 2 ;;
 esac
-build_logos_bridge
-lean -R "$src" -o "$out/KairosBridge.olean" "$src/KairosBridge.lean"
+modules=("$logos_bridge" "$src/KairosBridge.lean")
 if [[ "$mode" == theories ]]; then
   case "$1" in
     check) main=CheckTheories ;;
@@ -28,11 +27,8 @@ if [[ "$mode" == theories ]]; then
     *) echo "unknown mode: theories $1" >&2; exit 2 ;;
   esac
   shift
-  build_logos_reader
-  build_logos_instances
-  for module in Codes Definitions Extension Transport Asserted KairosTheories; do
-    lean -R "$src" -o "$out/$module.olean" "$src/$module.lean"
-  done
+  build_modules "${modules[@]}" "${logos_reader[@]}" "$logos_instances" \
+    "$src"/{Codes,Definitions,Extension,Transport,Asserted,KairosTheories}.lean
   if [[ "$main" == Coverage ]]; then
     run_coverage Kairos "$verification" "$src/Coverage.lean" "$@"
   else
@@ -41,9 +37,10 @@ if [[ "$mode" == theories ]]; then
   exit
 fi
 if [[ "$mode" == standalone ]]; then
+  build_modules "${modules[@]}"
   lean --run "$src/Standalone.lean" "$@"
 else
-  lean -R "$src" -o "$out/Reference.olean" "$src/Reference.lean"
+  build_modules "${modules[@]}" "$src/Reference.lean"
   if [[ "$mode" == test ]]; then
     lean --run "$src/ReferenceTests.lean" "$@"
   else

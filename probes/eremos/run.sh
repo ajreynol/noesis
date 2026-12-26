@@ -18,17 +18,17 @@ prepare_logos_build "$1"
 verification=$1
 shift 2
 src="$root/probes/eremos"
-build_logos_reader
-modules=(EremosLexer EremosWords EremosTerms EremosTheories)
-# Proofs about Eremos's reader, which the answers do not need yet.
+modules=("${logos_reader[@]}" "$src"/Eremos{Lexer,Words,Terms,Theories}.lean)
 if [[ "$main" == TheoryTests ]]; then
-  modules+=(EremosNodes EremosSorts EremosNames EremosCommands)
+  # Proofs about Eremos's reader, which the answers do not need yet.
+  modules+=("$src"/Eremos{Nodes,Sorts,Names,Syntax,Literals,Typing,Steps,Operators}.lean
+    "$src"/Eremos{WordOperators,Frames,OperatorFrames,TextFrames,Tasks,Patterns,Reader}.lean
+    "$src"/Eremos{Assertions,Commands}.lean)
 fi
-for module in "${modules[@]}"; do
-  lean -R "$src" -o "$out/$module.olean" "$src/$module.lean"
-done
+build_modules "${modules[@]}"
 if [[ "$main" == Coverage ]]; then
   run_coverage Eremos "$verification" "$src/Coverage.lean" "$@"
   exit
 fi
+if [[ "$main" == TheoryTests ]]; then lean "$src/ReaderAxioms.lean"; fi
 lean --run "$src/$main.lean" "$@"

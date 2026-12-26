@@ -28,14 +28,12 @@ prepare_logos_build "$1"
 verification=$1
 shift 2
 src="$root/probes/telos"
-build_logos_bridge
-lean -R "$src" -o "$out/TelosSolver.olean" "$src/TelosSolver.lean"
+modules=("$logos_bridge" "$src/TelosSolver.lean")
 if [[ $theories ]]; then
   shift
-  build_logos_reader
-  build_logos_instances
-  lean -R "$src" -o "$out/TelosTheories.olean" "$src/TelosTheories.lean"
+  modules+=("${logos_reader[@]}" "$logos_instances" "$src/TelosTheories.lean")
 fi
+build_modules "${modules[@]}"
 if [[ "$main" == Coverage ]]; then
   run_coverage Telos "$verification" "$src/Coverage.lean" "$@"
   exit

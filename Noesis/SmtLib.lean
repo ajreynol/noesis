@@ -239,7 +239,11 @@ def denote : Env M → Syntax.Expr → Option M.Val
     let values ← denoteList ρ args
     match (declaredQualified f s).bind ρ with
     | some e => e.applyTo M values
-    | none => do let o ← M.qualified f (← M.sort s); o values
+    | none => do
+      -- A name in scope hides the theory's symbol of that name.
+      if ((symbolName f).bind ρ).isSome then none else
+      let o ← M.qualified f (← M.sort s)
+      o values
 
 /-- The values of a list of expressions, all in `ρ`. -/
 def denoteList : Env M → List Syntax.Expr → Option (List M.Val)
