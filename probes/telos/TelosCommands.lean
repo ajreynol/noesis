@@ -24,15 +24,15 @@ open TelosApplications TelosConstants TelosQuantifiers TelosScopes TelosVariable
 
 attribute [local instance] TelosTheories.style
 
-variable {E E' : Env} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen : List String}
+variable {E E' : Env} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen taken : List String}
 
 theorem moves_bind {name : String} {e : Entry} (hf : E.globals.find? (canon name) = none) :
-    Moves E { E with globals := E.globals.insert (canon name) [(E.commands, [e])] } (Telos.Frontend.Elab.bind name e)
+    Moves E { E with globals := E.globals.insert (canon name) [(E.now, [e])] } (Telos.Frontend.Elab.bind name e)
       fun _ => True := by
   unfold Telos.Frontend.Elab.bind
   dsimp only
   refine (yields_name _).moves.bind fun _ _ => ?_
-  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bind fun s1 h1 => ?_
+  refine (yields_get (P := fun s => s.commands = E.now) fun s hs => hs.commands).moves.bind fun s1 h1 => ?_
   refine (yields_get (P := fun s => s.globals = E.globals) fun s hs => hs.globals).moves.bind fun s2 h2 => ?_
   rw [h1, h2, hf]
   dsimp only [Option.getD, List.head?, Option.map]
@@ -40,7 +40,7 @@ theorem moves_bind {name : String} {e : Entry} (hf : E.globals.find? (canon name
   · simp at h
   refine moves_ite (fun h => ?_) fun _ => ?_
   · simp at h
-  exact moves_modify fun s hs => ⟨by rw [← hs.globals], hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars⟩
+  exact moves_modify fun s hs => ⟨by rw [← hs.globals], hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩
 
 /-- The name that is declared, if the theorem covers it: it is new, and Telos reads it so. -/
 def okNew (seen : List String) (a : String) : Option String :=
@@ -59,18 +59,28 @@ theorem okNew_ok {a x : String} (h : okNew seen a = some x) : okBind a = true �
   exact ⟨hok.1.1, hx, hok.1.2, by simpa using hok.2⟩
 
 /-- The next command. -/
-theorem moves_next {o : Option Node} {scope' : SortScope} {es : List (String × Entry)} {m : Nat} (hc : ∀ k n, E.bvars k n ↔ Cached scope k n)
-    (hl : Later scope scope') :
-    Moves { E with globals := es.foldl (fun g d => g.insert d.1 [(E.commands, [d.2])]) E.globals, sorts := m } (declared E es m scope')
+theorem moves_next (h : Top E real scope n items seen taken) {o : Option Node} {scope' : SortScope}
+    {es : List (String × Entry)} {m : Nat} {X : Array Telos.Key → Node → Prop} (hl : Later scope scope') :
+    Moves { E with globals := es.foldl (fun g d => g.insert d.1 [(E.now, [d.2])]) E.globals, sorts := m } (declared E es m scope' X)
       (do modify fun st => { st with commands := E.commands + 1 }; pure o) (· = o) := by
-  refine (moves_modify (E' := declared E es m scope') fun s hs => ?_).bind fun _ _ => (yields_pure rfl).moves
-  exact ⟨hs.globals, rfl, hs.real, hs.input, hs.sorts, hs.interned, fun k n hk => ((hc _ _).mp (hs.bvars k n hk)).later hl⟩
+  refine (moves_modify (E' := declared E es m scope' X) fun s hs => ?_).bind fun _ _ => (yields_pure rfl).moves
+  refine ⟨hs.globals.trans (by unfold declared; dsimp only; rw [h.now]), rfl, hs.real, hs.input, hs.sorts, hs.interned, fun k n hk => ?_, fun q u ns n hk => ?_⟩
+  · change if k.2.2 ≤ E.commands then _ else _
+    split
+    · exact hs.bvars k n hk
+    · rename_i hu
+      exact ((h.later k.2.2 (Nat.le_of_not_le hu) k.1 k.2.1 n).mp (hs.bvars k n hk)).later hl
+  · change if u = E.commands then _ else _
+    split
+    · rename_i hu
+      exact absurd (hs.expansions q u ns n hk) (h.unused u (Nat.le_of_eq hu.symm) ns n)
+    · exact hs.expansions q u ns n hk
 
-theorem moves_symbol (h : Top E real scope n items seen) {a x : String} {T : SmtType} {F : TypeNode}
+theorem moves_symbol (h : Top E real scope n items seen taken) {a x : String} {T : SmtType} {F : TypeNode}
     {c : LogosTheories.Constant} {i : Item} {k : Nat} (hb : okBind a = true) (hx : symbolName a = some x)
     (hu : unquote a = unquote ("|" ++ x ++ "|")) (hn : x ∉ seen) (hF : F.asTy = T)
     (hd : LogosTheories.declare TelosTheories.naming k x T = some (c, i)) :
-    Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen)) (do
+    Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen) taken) (do
         let n ← Telos.Frontend.Elab.intern (.var (unquote a) F)
         Telos.Frontend.Elab.bind (unquote a) (.term n)
         modify fun st => { st with commands := E.commands + 1 }
@@ -85,8 +95,8 @@ theorem moves_symbol (h : Top E real scope n items seen) {a x : String} {T : Smt
   refine (yields_intern _).moves.bind fun m hm => ?_
   subst hm
   refine (moves_bind hf).bind fun _ _ => ?_
-  have := moves_next (o := some (.var (unquote a) F)) (es := [(canon (unquote a), .term (.var (unquote a) F))])
-    (m := E.sorts) h.inside.cached (Later.refl scope)
+  have := moves_next h (o := some (.var (unquote a) F)) (es := [(canon (unquote a), .term (.var (unquote a) F))])
+    (m := E.sorts) (X := fun _ _ => False) (Later.refl scope)
   rw [ha.canon] at this ⊢
   exact this.mono fun o ho => ⟨_, ho⟩
 
@@ -144,16 +154,16 @@ theorem command_eq (t : Telos.Sexp) : Telos.Frontend.Elab.command t = (do
 
 /-! ## Declarations -/
 
-theorem moves_const (h : Top E real scope n items seen) {a x : String} {y : Sexp} {s s' : SortExpr} {T : SmtType}
+theorem moves_const (h : Top E real scope n items seen taken) {a x : String} {y : Sexp} {s s' : SortExpr} {T : SmtType}
     {c : LogosTheories.Constant} {i : Item} {k : Nat} (hb : okBind a = true) (hx : symbolName a = some x)
     (hu : unquote a = unquote ("|" ++ x ++ "|")) (hn : x ∉ seen) (hok : okSort y = true)
     (h1 : SmtLib.Syntax.sort y = some s) (h2 : Expands scope s s') (h3 : LogosTheories.sort s' = some T)
     (hd : LogosTheories.declare TelosTheories.naming k x T = some (c, i)) :
-    Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen))
+    Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen) taken)
       (Telos.Frontend.Elab.command (.expr [.atom "declare-const", .atom (unquote a), conv y]))
         (fun o => ∃ m, o = some m) := by
   rw [command_eq]
-  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bindSteps fun s1 h4 => ?_
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands.trans h.now).moves.bindSteps fun s1 h4 => ?_
   dsimp only
   rw [h4, declare_const]
   simp only [bind_assoc, pure_bind]
@@ -167,7 +177,7 @@ theorem funType_asTy : ∀ (Fs : List TypeNode) (F : TypeNode),
     rw [List.map_cons, List.foldr_cons, ← funType_asTy Fs F]
     rfl
 
-theorem yields_sorts (h : Top E real scope n items seen) : ∀ {ys : List Sexp} {ss ss' : List SortExpr} {Ts : List SmtType},
+theorem yields_sorts (h : Top E real scope n items seen taken) : ∀ {ys : List Sexp} {ss ss' : List SortExpr} {Ts : List SmtType},
     okSorts ys = true → List.Forall₂ (fun x s => SmtLib.Syntax.sort x = some s) ys ss →
     List.Forall₂ (Expands scope) ss ss' → ss'.mapM LogosTheories.sort = some Ts →
     Yields E ((ys.map conv).mapM (Telos.Frontend.Elab.readSort E.commands {})) (fun Fs => Fs.map TypeNode.asTy = Ts)
@@ -183,18 +193,18 @@ theorem yields_sorts (h : Top E real scope n items seen) : ∀ {ys : List Sexp} 
     refine (yields_sorts h hok.2 h1' h2' h3').bind fun Fs hFs => yields_pure ?_
     rw [List.map_cons, hF, hFs]
 
-theorem moves_fun (h : Top E real scope n items seen) {a x : String} {ys : List Sexp} {y : Sexp}
+theorem moves_fun (h : Top E real scope n items seen taken) {a x : String} {ys : List Sexp} {y : Sexp}
     {ss ss' : List SortExpr} {s s' : SortExpr} {Ts : List SmtType} {T : SmtType}
     {c : LogosTheories.Constant} {i : Item} {k : Nat} (hb : okBind a = true) (hx : symbolName a = some x)
     (hu : unquote a = unquote ("|" ++ x ++ "|")) (hn : x ∉ seen) (hoks : okSorts ys = true) (hok : okSort y = true)
     (h1 : SmtLib.Syntax.sorts ys = some ss) (h2 : ExpandsAll scope ss ss') (h3 : ss'.mapM LogosTheories.sort = some Ts)
     (h1' : SmtLib.Syntax.sort y = some s) (h2' : Expands scope s s') (h3' : LogosTheories.sort s' = some T)
     (hd : LogosTheories.declare TelosTheories.naming k x (Ts.foldr .FunType T) = some (c, i)) :
-    Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen))
+    Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen) taken)
       (Telos.Frontend.Elab.command (.expr [.atom "declare-fun", .atom (unquote a), .expr (ys.map conv), conv y]))
         (fun o => ∃ m, o = some m) := by
   rw [command_eq]
-  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bindSteps fun s1 h4 => ?_
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands.trans h.now).moves.bindSteps fun s1 h4 => ?_
   dsimp only
   rw [h4, declare_fun]
   simp only [bind_assoc, pure_bind]
@@ -202,31 +212,31 @@ theorem moves_fun (h : Top E real scope n items seen) {a x : String} {ys : List 
   refine (yields_readSort h.inside.sorts h.inside.terms y h1' h2' (sort_read h3') hok).moves.bindSteps fun F hF => ?_
   exact moves_symbol h hb hx hu hn (by rw [funType_asTy, hFs, hF]) hd
 
-theorem moves_logic (h : Top E real scope n items seen) (l : String) :
-    Steps E (fun E' => Top E' (telosReal l) scope n items seen)
+theorem moves_logic (h : Top E real scope n items [] taken) (l : String) :
+    Steps E (fun E' => Top E' (telosReal l) scope n items [] taken)
       (Telos.Frontend.Elab.command (.expr [.atom "set-logic", .atom l])) (· = none) := by
   rw [command_eq]
-  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bindSteps fun s1 h4 => ?_
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands.trans h.now).moves.bindSteps fun s1 h4 => ?_
   dsimp only
   rw [h4, declare_logic]
   simp only [bind_assoc, pure_bind]
-  refine Moves.steps (E' := { E with real := telosReal l, commands := E.commands + 1 }) ?_ ?_
+  refine Moves.steps (E' := { E with real := telosReal l, commands := E.commands + 1, now := E.commands + 1 }) ?_ ?_
   · refine (moves_modify (E := E) (E' := { E with real := telosReal l }) fun s hs =>
-      by exact ⟨hs.globals, hs.commands, rfl, hs.input, hs.sorts, hs.interned, hs.bvars⟩).bind fun _ _ => ?_
-    refine (moves_modify (E := { E with real := telosReal l }) (E' := { E with real := telosReal l, commands := E.commands + 1 }) fun s hs =>
-      by exact ⟨hs.globals, rfl, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars⟩).bind fun _ _ => (yields_pure rfl).moves
+      by exact ⟨hs.globals, hs.commands, rfl, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩).bind fun _ _ => ?_
+    refine (moves_modify (E := { E with real := telosReal l }) (E' := { E with real := telosReal l, commands := E.commands + 1, now := E.commands + 1 }) fun s hs =>
+      by exact ⟨hs.globals, rfl, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩).bind fun _ _ => (yields_pure rfl).moves
   · exact h.logic _
 
-theorem moves_sort (h : Top E real scope n items seen) {a x : String} (hb : okBind a = true)
+theorem moves_sort (h : Top E real scope n items seen taken) {a x : String} (hb : okBind a = true)
     (hx : symbolName a = some x) (hn : x ∉ seen) (ht : x ∉ theorySorts) :
-    Steps E (fun E' => Top E' real ((x, .declared n) :: scope) (n + 1) items (x :: seen))
+    Steps E (fun E' => Top E' real ((x, .declared n) :: scope) (n + 1) items (x :: seen) taken)
       (Telos.Frontend.Elab.command (.expr [.atom "declare-sort", .atom (unquote a), .atom "0"])) (· = none) := by
   obtain ⟨x', hx', ha, -⟩ := okBind_ok hb
   obtain rfl := Option.some.inj (hx'.symm.trans hx)
   obtain ⟨h1, h2⟩ := h.sort hb hx hn ht
   refine Moves.steps ?_ h1
   rw [command_eq]
-  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bind fun s1 h4 => ?_
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands.trans h.now).moves.bind fun s1 h4 => ?_
   dsimp only
   rw [h4, declare_sort]
   unfold newSort
@@ -235,12 +245,12 @@ theorem moves_sort (h : Top E real scope n items seen) {a x : String} (hb : okBi
   rw [h5]
   refine (moves_modify (E := E) (E' := { E with sorts := n + 1 }) fun s hs =>
       by
-        exact ⟨hs.globals, hs.commands, hs.real, hs.input, by rw [Array.size_push, hs.sorts, h.count], hs.interned, hs.bvars⟩).bind fun _ _ => ?_
+        exact ⟨hs.globals, hs.commands, hs.real, hs.input, by rw [Array.size_push, hs.sorts, h.count], hs.interned, hs.bvars, hs.expansions⟩).bind fun _ _ => ?_
   have hf := h.fresh ha.name hn
   rw [← ha.canon] at hf
   refine (moves_bind (E := { E with sorts := n + 1 }) hf).bind fun _ _ => ?_
-  have := moves_next (E := E) (o := none) (es := [(canon (unquote a), .sort (.sort (n + 1)))]) (m := n + 1)
-    h.inside.cached h2
+  have := moves_next h (o := none) (es := [(canon (unquote a), .sort (.sort (n + 1)))]) (m := n + 1)
+    (X := fun _ _ => False) h2
   rw [ha.canon] at this ⊢
   exact this
 

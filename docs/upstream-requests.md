@@ -96,7 +96,7 @@ The other tools also call themselves in the middle of a computation, such as for
 term. There `partial_fixpoint` does not apply in these monads, and Lean needs a measure that
 decreases, such as the size of the S-expression. Telos does this since
 [`1b22289`](https://github.com/ajreynol/telos/commit/1b22289), and Noesis now
-[proves its parser correct](spec.md#teloss-parser) for texts without definitions.
+[proves its parser correct](spec.md#teloss-parser), also for texts with definitions.
 
 ## Kairos: mixed integer and real arithmetic in a reference
 

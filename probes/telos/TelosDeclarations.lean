@@ -135,10 +135,11 @@ theorem moves_ite {c : Prop} [Decidable c] {x y : M α} {P : α → Prop} (hx : 
 /-! ## What fits what -/
 
 /-- The tables fit what Noesis has read. `seen` has the names declared so far, of sorts and of
-symbols, which all differ. -/
+symbols, which all differ, and `taken` those of the variables that the bodies of definitions bind. -/
 structure Top (E : Env) (real : Bool) (scope : SortScope) (n : Nat) (items : List (String × Item))
-    (seen : List String) : Prop where
-  inside : Inside E scope { items } {} []
+    (seen taken : List String) : Prop where
+  inside : Inside E scope { items } {} taken
+  now : E.now = E.commands
   real : E.real = real
   count : E.sorts = n
   once : ∀ k ds, E.globals.find? k = some ds → (∃ i e, ds = [(i, [e])] ∧ i < E.commands) ∧ ∃ x ∈ seen, k = key x
@@ -147,10 +148,13 @@ structure Top (E : Env) (real : Bool) (scope : SortScope) (n : Nat) (items : Lis
   names : ∀ x ∈ seen, Name x
   /-- The sorts that are not only declared are datatypes. -/
   closed : ∀ x s, scope.lookup x = some (.defined [] s) → ∃ y block, s = .datatype y block
+  /-- Nothing is kept for texts that Telos has not read. -/
+  later : ∀ u, E.commands ≤ u → ∀ x s n, E.bvars (x, s, u) n ↔ Cached scope (x, s) n
+  unused : ∀ u, E.commands ≤ u → ∀ ks n, ¬E.expansions u ks n
 
-variable {real : Bool} {n : Nat} {seen : List String}
+variable {real : Bool} {n : Nat} {seen taken : List String}
 
-theorem Top.fresh (h : Top E real scope n items seen) {x : String} (hx : Name x) (hn : x ∉ seen) :
+theorem Top.fresh (h : Top E real scope n items seen taken) {x : String} (hx : Name x) (hn : x ∉ seen) :
     E.globals.find? (key x) = none := by
   cases hf : E.globals.find? (key x) with
   | none => rfl
@@ -172,7 +176,7 @@ theorem const_reads {x name : String} {T : TypeNode} {c : LogosTheories.Constant
   dsimp only at hd
   split at hd <;> try contradiction
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hd)
-  refine ⟨_, rfl, ⟨x, T, .inl rfl⟩, fun U hU => ?_⟩
+  refine ⟨_, rfl, .inl ⟨x, T, .inl rfl⟩, fun U hU => ?_⟩
   have hv : T.valid = true ∧ U = T := by
     rw [Node.checkedType, Node.checkType.eq_def] at hU
     dsimp only at hU
@@ -184,13 +188,17 @@ theorem const_reads {x name : String} {T : TypeNode} {c : LogosTheories.Constant
   rw [var_smt hv, hx]
   rfl
 
-/-- The tables after a command that declares what `es` lists. -/
-def declared (E : Env) (es : List (String × Entry)) (sorts : Nat) (scope : SortScope) : Env where
+/-- The tables after a command that declares what `es` lists. `X` says what its definition stands for, if
+it is one. -/
+def declared (E : Env) (es : List (String × Entry)) (sorts : Nat) (scope : SortScope)
+    (X : Array Telos.Key → Node → Prop := fun _ _ => False) : Env where
   globals := es.foldl (fun g d => g.insert d.1 [(E.commands, [d.2])]) E.globals
   commands := E.commands + 1
+  now := E.commands + 1
   real := E.real
   sorts := sorts
-  bvars := Cached scope
+  bvars k n := if k.2.2 ≤ E.commands then E.bvars k n else Cached scope (k.1, k.2.1) n
+  expansions u ks n := if u = E.commands then X ks n else E.expansions u ks n
 
 theorem find_all {γ : Type} (f : Entry → γ) : ∀ (es : List (String × Entry)) (g : Telos.Frontend.NameMap γ),
     (es.map (·.1)).Nodup →
@@ -242,26 +250,51 @@ theorem keyed_nodup {new : List (String × Entry)} (hn : ∀ d ∈ new, Name d.1
   obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hy
   exact key_inj (hn d hd) (hn c hc) he
 
+/-- A command changes nothing of what was before it. -/
+theorem Top.same (h : Top E real scope n items seen taken) {new : List (String × Entry)} {scope' : SortScope} {m : Nat}
+    {X : Array Telos.Key → Node → Prop} (hf : ∀ d ∈ new, Fresh seen d.1) (hd : (new.map (·.1)).Nodup) :
+    Same E.commands E (declared E (keyed new) m scope' X) where
+  real := rfl
+  entries v hv k := by
+    obtain ⟨h1, h2⟩ := find_all (fun e => [(E.commands, [e])]) (keyed new) E.globals (keyed_nodup (fun d hd => (hf d hd).name) hd)
+    unfold TelosState.entries declared
+    dsimp only
+    by_cases hk : k ∈ (keyed new).map (·.1)
+    · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hk
+      rw [h1 c hc]
+      obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hc
+      rw [h.fresh (hf d hd).name (hf d hd).unseen]
+      simp [Nat.not_lt.mpr hv]
+    · rw [h2 k hk]
+  bvars v hv x s n := by
+    change (if v ≤ E.commands then _ else _) ↔ _
+    rw [ite_eq_left hv]
+  expansions v hv ns n := by
+    change (if v = E.commands then _ else _) ↔ _
+    rw [ite_eq_right (Nat.ne_of_lt hv)]
+
 /-- **What a command declares, Telos and Noesis have the same for**, if they do for each name. -/
-theorem Top.extend (h : Top E real scope n items seen) {new : List (String × Entry)} {scope' : SortScope}
-    {items' : List (String × Item)} {seen' : List String} (m : Nat) (hf : ∀ d ∈ new, Fresh seen d.1)
+theorem Top.extendWith (h : Top E real scope n items seen taken) {new : List (String × Entry)} {scope' : SortScope}
+    {items' : List (String × Item)} {seen' taken' : List String} (m : Nat) (X : Array Telos.Key → Node → Prop) (hf : ∀ d ∈ new, Fresh seen d.1)
     (hd : (new.map (·.1)).Nodup) (hs : ∀ y ∉ new.map (·.1), scope'.lookup y = scope.lookup y)
     (hi : ∀ y, Name y → y ∉ new.map (·.1) → items'.lookup y = items.lookup y)
     (hb : ∀ d ∈ new, Brings scope' items' d.1 d.2)
     (ht : ∀ y, Name y → ∀ i, items'.lookup (SmtLib.testerName y) = some i →
       items.lookup (SmtLib.testerName y) = some i ∨ ∃ e, (y, e) ∈ new ∧ Tests [e] i)
     (hc : ∀ x s, scope'.lookup x = some (.defined [] s) → ∃ y block, s = .datatype y block)
-    (hseen : ∀ y, y ∈ seen' ↔ y ∈ new.map (·.1) ∨ y ∈ seen) :
-    Top (declared E (keyed new) m scope') real scope' m items' seen' := by
+    (hseen : ∀ y, y ∈ seen' ↔ y ∈ new.map (·.1) ∨ y ∈ seen) (htaken : ∀ y ∈ taken, y ∈ taken')
+    (hq : ∀ d ∈ new, ∀ u ps re b, d.2 = .macro u ps re b → ∃ k f names, items'.lookup d.1 = some (.function k f) ∧
+      Macro (declared E (keyed new) m scope' X) u ps re b k f names ∧ ∀ y ∈ names, y ∈ taken') :
+    Top (declared E (keyed new) m scope' X) real scope' m items' seen' taken' := by
   obtain ⟨h1, h2⟩ := find_all (fun e => [(E.commands, [e])]) (keyed new) E.globals (keyed_nodup (fun d hd => (hf d hd).name) hd)
   -- What is found under a key, new or not.
-  have hit : ∀ d ∈ new, TelosState.entries (declared E (keyed new) m scope').globals (E.commands + 1) (key d.1) = [d.2] := by
+  have hit : ∀ d ∈ new, TelosState.entries (declared E (keyed new) m scope' X).globals (E.commands + 1) (key d.1) = [d.2] := by
     intro d hd
     unfold TelosState.entries declared
     dsimp only
     rw [h1 (key d.1, d.2) (List.mem_map.mpr ⟨d, hd, rfl⟩)]
     simp
-  have miss : ∀ k ∉ (keyed new).map (·.1), TelosState.entries (declared E (keyed new) m scope').globals (E.commands + 1) k =
+  have miss : ∀ k ∉ (keyed new).map (·.1), TelosState.entries (declared E (keyed new) m scope' X).globals (E.commands + 1) k =
       TelosState.entries E.globals E.commands k := by
     intro k hk
     unfold TelosState.entries declared
@@ -284,8 +317,8 @@ theorem Top.extend (h : Top E real scope n items seen) {new : List (String × En
     obtain ⟨c, hc, h3⟩ := List.mem_map.mp hk
     obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hc
     exact hn (key_inj (hf d hd).name hy h3 ▸ List.mem_map.mpr ⟨d, hd, rfl⟩)
-  have hm : ∀ k, meanings (declared E (keyed new) m scope') {} k =
-      TelosState.entries (declared E (keyed new) m scope').globals (E.commands + 1) k := by
+  have hm : ∀ k, meanings (declared E (keyed new) m scope' X) {} k =
+      TelosState.entries (declared E (keyed new) m scope' X).globals (E.commands + 1) k := by
     intro k
     unfold meanings
     rw [show ({} : Telos.Frontend.Elab.Scope).bindings.find? k = none from find_empty k]
@@ -294,19 +327,19 @@ theorem Top.extend (h : Top E real scope n items seen) {new : List (String × En
     intro k
     unfold meanings
     rw [show ({} : Telos.Frontend.Elab.Scope).bindings.find? k = none from find_empty k]
-  refine ⟨{ sorts := ⟨fun y hy => ?_, ?_⟩, items := fun y hy => ?_, names := fun k hk => ?_, operators := fun y hy hy' => ?_, testers := fun y hy i hy' => ?_, terms := h.inside.terms, binders := h.inside.binders, vars := h.inside.vars, cached := fun _ _ => Iff.rfl, words := fun w hw => ?_ },
-    h.real, rfl, fun k ds hk => ?_, fun y hy => ?_, fun y hy hy' => ?_, fun y hy => ?_, hc⟩
+  refine ⟨{ sorts := ⟨fun y hy => ?_, ?_⟩, items := fun y hy => ?_, names := fun k hk => ?_, operators := fun y hy hy' => ?_, testers := fun y hy i hy' => ?_, terms := h.inside.terms, binders := fun v hv => by simp at hv, vars := fun v hv => by simp at hv, macros := fun y hy u ps re b he => ?_, cached := fun x s k => ?_, words := fun w hw => ?_ },
+    rfl, h.real, rfl, fun k ds hk => ?_, fun y hy => ?_, fun y hy hy' => ?_, fun y hy => ?_, hc, fun u hu x s k => ?_, fun u hu ks k => ?_⟩
   · by_cases hn : y ∈ new.map (·.1)
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hn
       unfold sortOf
-      rw [show (declared E (keyed new) m scope').commands = E.commands + 1 from rfl, hit d hd]
+      rw [show (declared E (keyed new) m scope' X).commands = E.commands + 1 from rfl, hit d hd]
       rcases hb d hd with ⟨T, he, -, ht, ⟨n, hn, rfl⟩ | ⟨s, hn, hT⟩⟩ | ⟨he, hn, -⟩
       · rw [hn, he]; exact .inl rfl
       · rw [hn, he]; exact .inl ⟨T, rfl, hT⟩
       · rw [hn]
         simp [he]
     · unfold sortOf
-      rw [show (declared E (keyed new) m scope').commands = E.commands + 1 from rfl, miss _ (other y hy hn), hs y hn]
+      rw [show (declared E (keyed new) m scope' X).commands = E.commands + 1 from rfl, miss _ (other y hy hn), hs y hn]
       exact h.inside.sorts.sorts y hy
   · have hbool : ∀ d ∈ new, d.1 = "Bool" → scope'.lookup "Bool" = none ∧ d.2.isSort = false := by
       intro d hd he
@@ -320,7 +353,7 @@ theorem Top.extend (h : Top E real scope n items seen) {new : List (String × En
       · rw [hs _ hn]
         exact h.inside.sorts.bool.1
     · unfold sortOf
-      rw [show (declared E (keyed new) m scope').commands = E.commands + 1 from rfl]
+      rw [show (declared E (keyed new) m scope' X).commands = E.commands + 1 from rfl]
       rcases cases "Bool" with ⟨d, hd, he⟩ | hn
       · rw [he, hit d hd]
         simp [(hbool d hd (key_bool (hf d hd).name he.symm)).2]
@@ -363,6 +396,21 @@ theorem Top.extend (h : Top E real scope n items seen) {new : List (String × En
         contradiction
     · rw [hit _ he]
       exact h3
+  · -- A definition is as it was, or the new one.
+    have none : ∀ names, Apart names [] ∧ ApartKeys names ({} : Telos.Frontend.Elab.Scope).binders :=
+      fun names => ⟨⟨[], by simp, by simp⟩, ⟨[], by simp, fun v hv => by simp at hv⟩⟩
+    rw [hm] at he
+    by_cases hn : y ∈ new.map (·.1)
+    · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hn
+      rw [hit d hd] at he
+      obtain ⟨k, f, names, h3, h4, h5⟩ := hq d hd u ps re b (List.cons.inj he).1
+      exact ⟨k, f, names, h3, h4, h5, none names⟩
+    · rw [miss _ (other y hy hn), ← hm'] at he
+      obtain ⟨k, f, names, h3, h4, h5, -⟩ := h.inside.macros y hy u ps re b he
+      exact ⟨k, f, names, (hi y hy hn).trans h3, h4.later (h.same hf hd) (Nat.le_succ _), fun y hy => htaken y (h5 y hy),
+        none names⟩
+  · change (if E.commands + 1 ≤ E.commands then _ else _) ↔ _
+    rw [ite_eq_right (Nat.not_succ_le_self _)]
   · rw [hm]
     rcases cases w with ⟨d, hd, rfl⟩ | hn
     · exact absurd (by simp only [List.mem_cons, List.not_mem_nil, or_false] at hw ⊢; tauto) (hf d hd).words
@@ -389,6 +437,24 @@ theorem Top.extend (h : Top E real scope n items seen) {new : List (String × En
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hn
       exact (hf d hd).name
     · exact h.names y hn
+  · change (if u ≤ E.commands then _ else _) ↔ _
+    rw [ite_eq_right (Nat.not_le_of_lt hu)]
+  · change ¬(if u = E.commands then _ else _)
+    rw [ite_eq_right (Nat.ne_of_gt hu)]
+    exact h.unused u (Nat.le_of_succ_le hu) ks k
+
+/-- The same for a command that defines no function with parameters. -/
+theorem Top.extend (h : Top E real scope n items seen taken) {new : List (String × Entry)} {scope' : SortScope}
+    {items' : List (String × Item)} {seen' : List String} (m : Nat) (hf : ∀ d ∈ new, Fresh seen d.1)
+    (hd : (new.map (·.1)).Nodup) (hs : ∀ y ∉ new.map (·.1), scope'.lookup y = scope.lookup y)
+    (hi : ∀ y, Name y → y ∉ new.map (·.1) → items'.lookup y = items.lookup y)
+    (hb : ∀ d ∈ new, Brings scope' items' d.1 d.2)
+    (ht : ∀ y, Name y → ∀ i, items'.lookup (SmtLib.testerName y) = some i →
+      items.lookup (SmtLib.testerName y) = some i ∨ ∃ e, (y, e) ∈ new ∧ Tests [e] i)
+    (hc : ∀ x s, scope'.lookup x = some (.defined [] s) → ∃ y block, s = .datatype y block)
+    (hseen : ∀ y, y ∈ seen' ↔ y ∈ new.map (·.1) ∨ y ∈ seen) (hq : ∀ d ∈ new, ∀ u ps re b, d.2 ≠ .macro u ps re b) :
+    Top (declared E (keyed new) m scope') real scope' m items' seen' taken :=
+  h.extendWith m _ hf hd hs hi hb ht hc hseen (fun _ h => h) fun d hd u ps re b he => absurd he (hq d hd u ps re b)
 
 theorem okBind_fresh {a x : String} (hb : okBind a = true) (hx : symbolName a = some x) (hn : x ∉ seen) :
     Fresh seen x := by
@@ -404,31 +470,31 @@ theorem lookup_same {γ : Type} {x : String} {c : γ} {cs : List (String × γ)}
   rw [List.lookup_cons, beq_self_eq_true]
 
 /-- A declared constant or function. -/
-theorem Top.symbol (h : Top E real scope n items seen) {a x : String} {m : Node} {i : Item} (hb : okBind a = true)
+theorem Top.symbol (h : Top E real scope n items seen taken) {a x : String} {m : Node} {i : Item} (hb : okBind a = true)
     (hx : symbolName a = some x) (hn : x ∉ seen) (hi : Stands [.term m] (some i)) :
-    Top (declared E [(key x, .term m)] n scope) real scope n ((x, i) :: items) (x :: seen) := by
+    Top (declared E [(key x, .term m)] n scope) real scope n ((x, i) :: items) (x :: seen) taken := by
   have hf : Fresh seen x := okBind_fresh hb hx hn
   have hs : scope.lookup x = none := by
     by_contra hc
     exact hn (h.sorts _ hc)
   refine h.extend (new := [(x, .term m)]) n ?_ (by simp) (fun _ _ => rfl) (fun y _ hy => lookup_other (by simpa using hy))
-    ?_ (fun y hy j hj => .inl ?_) h.closed (by simp)
+    ?_ (fun y hy j hj => .inl ?_) h.closed (by simp) (by simp)
   · simpa using hf
   · simp only [List.mem_singleton, forall_eq]
     exact .inr ⟨rfl, hs, i, lookup_same, hi⟩
   · rwa [lookup_other (testerName_ne hf.name)] at hj
 
 /-- A declared sort. -/
-theorem Top.sort (h : Top E real scope n items seen) {a x : String} (hb : okBind a = true)
+theorem Top.sort (h : Top E real scope n items seen taken) {a x : String} (hb : okBind a = true)
     (hx : symbolName a = some x) (hn : x ∉ seen) (ht : x ∉ theorySorts) :
     Top (declared E [(key x, .sort (.sort (n + 1)))] (n + 1) ((x, .declared n) :: scope)) real
-      ((x, .declared n) :: scope) (n + 1) items (x :: seen) ∧ Later scope ((x, .declared n) :: scope) := by
+      ((x, .declared n) :: scope) (n + 1) items (x :: seen) taken ∧ Later scope ((x, .declared n) :: scope) := by
   have hf : Fresh seen x := okBind_fresh hb hx hn
   have hs : scope.lookup x = none := by
     by_contra hc
     exact hn (h.sorts _ hc)
   refine ⟨h.extend (new := [(x, .sort (.sort (n + 1)))]) (n + 1) ?_ (by simp) (fun y hy => lookup_other (by simpa using hy))
-    (fun _ _ _ => rfl) ?_ (fun y hy j hj => .inl hj) (fun y s hy => ?_) (by simp), fun y d hy => ?_, fun y hy => ?_⟩
+    (fun _ _ _ => rfl) ?_ (fun y hy j hj => .inl hj) (fun y s hy => ?_) (by simp) (by simp), fun y d hy => ?_, fun y hy => ?_⟩
   · simpa using hf
   · simp only [List.mem_singleton, forall_eq]
     refine .inl ⟨_, rfl, ?_, ht, .inl ⟨n, lookup_same, rfl⟩⟩
@@ -451,9 +517,10 @@ theorem Top.sort (h : Top E real scope n items seen) {a x : String} (hb : okBind
     · rw [lookup_other hxy]
       exact .inl hy
 
-/-- A command that declares nothing, but may say what numerals are. -/
-theorem Top.logic (h : Top E real scope n items seen) (r : Bool) :
-    Top { E with real := r, commands := E.commands + 1 } r scope n items seen := by
+/-- A command that says what numerals are. It comes before the declarations, since Telos reads the body
+of a definition with the numerals that there are where it is used. -/
+theorem Top.logic (h : Top E real scope n items [] taken) (r : Bool) :
+    Top { E with real := r, commands := E.commands + 1, now := E.commands + 1 } r scope n items [] taken := by
   have he : ∀ k, TelosState.entries E.globals (E.commands + 1) k = TelosState.entries E.globals E.commands k := by
     intro k
     unfold TelosState.entries
@@ -462,18 +529,19 @@ theorem Top.logic (h : Top E real scope n items seen) (r : Bool) :
     | some ds =>
       obtain ⟨⟨i, e, rfl, hi⟩, -⟩ := h.once _ _ hf
       simp [hi, Nat.lt_succ_of_lt hi]
-  have hm : ∀ k, meanings { E with real := r, commands := E.commands + 1 } {} k = meanings E {} k := by
+  have hm : ∀ k, meanings { E with real := r, commands := E.commands + 1, now := E.commands + 1 } {} k = meanings E {} k := by
     intro k
     unfold meanings
     dsimp only
     rw [he]
-  have hs : ∀ k, sortOf { E with real := r, commands := E.commands + 1 } k = sortOf E k := by
+  have hs : ∀ k, sortOf { E with real := r, commands := E.commands + 1, now := E.commands + 1 } k = sortOf E k := by
     intro k
     unfold sortOf
     dsimp only
     rw [he]
-  refine ⟨{ sorts := ⟨fun x hx => ?_, h.inside.sorts.bool.1, ?_⟩, items := fun x hx => ?_, names := fun k hk => ?_, operators := h.inside.operators, testers := fun x hx i hi => ?_, terms := h.inside.terms, binders := h.inside.binders, vars := h.inside.vars, cached := h.inside.cached, words := fun w hw => ?_ },
-    rfl, h.count, fun k ds hk => ?_, h.sorts, h.symbols, h.names, h.closed⟩
+  refine ⟨{ sorts := ⟨fun x hx => ?_, h.inside.sorts.bool.1, ?_⟩, items := fun x hx => ?_, names := fun k hk => ?_, operators := h.inside.operators, testers := fun x hx i hi => ?_, terms := h.inside.terms, binders := h.inside.binders, vars := h.inside.vars, macros := fun x hx u ps re b he => ?_, cached := fun x s k => h.later _ (Nat.le_succ _) x s k, words := fun w hw => ?_ },
+    rfl, rfl, h.count, fun k ds hk => ?_, h.sorts, h.symbols, h.names, h.closed,
+    fun u hu => h.later u (Nat.le_of_succ_le hu), fun u hu => h.unused u (Nat.le_of_succ_le hu)⟩
   · rw [hs]; exact h.inside.sorts.sorts x hx
   · rw [hs]; exact h.inside.sorts.bool.2
   · rw [hm]; exact h.inside.items x hx
@@ -481,6 +549,16 @@ theorem Top.logic (h : Top E real scope n items seen) (r : Bool) :
   · change Tests (TelosState.entries E.globals (E.commands + 1) _) i
     rw [he]
     exact h.inside.testers x hx i hi
+  · rw [hm] at he
+    have hf : E.globals.find? (key x) = none := by
+      cases hf : E.globals.find? (key x) with
+      | none => rfl
+      | some ds =>
+        obtain ⟨-, y, hy, -⟩ := h.once _ _ hf
+        simp at hy
+    unfold meanings TelosState.entries at he
+    rw [show ({} : Telos.Frontend.Elab.Scope).bindings.find? (key x) = none from find_empty _, hf] at he
+    contradiction
   · rw [hm]; exact h.inside.words w hw
   · obtain ⟨⟨i, e, h1, hi⟩, h2⟩ := h.once _ _ hk
     exact ⟨⟨i, e, h1, Nat.lt_succ_of_lt hi⟩, h2⟩

@@ -46,7 +46,7 @@ theorem yields_loop {α β : Type} {I : List α → β → Prop} : ∀ {xs : Lis
 /-- A change to the parts of the state that the theorem does not mention. -/
 theorem yields_before {f : Telos.Frontend.Elab.State → Array Node} :
     Yields E (modify fun s => { s with before := f s }) (fun _ => True) :=
-  yields_modify (fun _ hs => ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars⟩)
+  yields_modify (fun _ hs => ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩)
     trivial
 
 theorem yields_readArgs {ts : List Telos.Sexp} {rs : List Read} {read : (t : Telos.Sexp) → t ∈ ts → M Node}
@@ -81,15 +81,120 @@ theorem no_flat {ds : List SmtOps.Decl} (h : ∀ d ∈ ds, isPlain d = true) {m 
 
 variable {xs : List Telos.Sexp} {rs : List Read}
 
+/-- The arguments of a definition, with their casts. -/
+theorem yields_castParams (ps : List (String × Bool)) (cs : Array Node) :
+    Yields E ((cs.zip ps.toArray).mapM fun (p : Node × String × Bool) =>
+      if p.2.2 then Telos.Frontend.toReal Telos.Frontend.Elab.intern p.1 else pure p.1)
+      (fun ds => ds.toList = castParams ps cs.toList) := by
+  rw [Array.mapM_eq_mapM_toList]
+  refine Yields.map ?_
+  refine (yields_mapM (R := fun p n => n = if p.2.2 then realNode p.1 else p.1) fun p _ => ?_).mono fun ns hns => ?_
+  · split
+    · exact yields_toReal _
+    · exact yields_pure rfl
+  · unfold castParams
+    simp only [Array.toList_zip] at hns ⊢
+    generalize cs.toList.zip ps = qs at hns
+    induction hns with
+    | nil => rfl
+    | cons h _ ih => rw [List.map_cons, h, ← ih]
+
+/-- **Telos expands a definition as Noesis does.** -/
+theorem yields_macro (hs : InScope E scope sc l bound) {f x : String} {r : Read} (hf : NameOk f x)
+    {u : Nat} {ps : List (String × Bool)} {re : Bool} {b : Telos.Sexp} (hm : meanings E l (key x) = [.macro u ps re b])
+    {i : Item} (hi : sc.items.lookup x = some i) (hr : i.applyTo sc.binders rs = some r)
+    {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t < sizeOf (Telos.Sexp.expr (.atom (unquote f) :: xs)) →
+      M Node}
+    {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
+    (hexp : ∀ u h l b, expand u h l b = Telos.Frontend.Elab.readTerm u l b)
+    (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs) :
+    Yields E (app E.commands l (.atom (unquote f)) xs read expand) (Shows · r) := by
+  obtain ⟨k, g0, names, hl, hM, -, hA, hK⟩ := hs.macros x hf.name u ps re b hm
+  obtain rfl := Option.some.inj (hl.symm.trans hi)
+  simp only [LogosTheories.Item.applyTo] at hr
+  split at hr <;> try contradiction
+  rename_i hlen
+  obtain ⟨g, h1, h2, h3⟩ := hM.reads
+  obtain ⟨rs', h4, h5⟩ := h1 _ _ _ hr
+  unfold Telos.Frontend.Elab.app
+  dsimp only
+  refine (yields_lookup _).bind fun es hes => ?_
+  rw [hf.canon, hm] at hes
+  subst hes
+  dsimp only [List.head?_cons]
+  refine yields_ite (fun _ => yields_fail) fun _ => ?_
+  refine (yields_readArgs (hargs.imp fun t r h ht => h _)).bind fun cs hcs => ?_
+  refine (yields_castParams ps cs).bind fun ds hds => ?_
+  have h6 := h5 _ hcs
+  rw [← hds] at h6
+  have hkeys : ds.map Telos.Key.mk = (ds.toList.map Telos.Key.mk).toArray := by
+    apply Array.toList_inj.mp
+    rw [Array.toList_map]
+  refine (yields_get (P := fun s => ∀ n, s.expansions[(l.quantifier, u, ds.map Telos.Key.mk)]? = some n → Shows n r)
+    fun s hs n hn => (h2 _ _).mp (hs.expansions _ _ _ _ hn) ds.toList _ _ _ hkeys hA h6 h4).bind fun s hs' => ?_
+  split
+  · rename_i n hn
+    exact yields_pure (hs' n hn)
+  rw [dite_eq_left hM.before, hexp]
+  -- What the expansion stands for does not depend on what Noesis has for the arguments.
+  have hall : Yields E (expansion u ps re b l ds.toList) fun n => ∀ i : { i : List LogosTheories.Variable × List Read × Read //
+      Apart names i.1 ∧ List.Forall₂ Shows ds.toList i.2.1 ∧ g i.1 i.2.1 = some i.2.2 }, Shows n i.1.2.2 :=
+    yields_all ((h3 E (.refl _ _) l _ _ _ _ hK hA h6 h4).mono fun _ _ => trivial)
+      fun ⟨_, h7, h8, h9⟩ => h3 E (.refl _ _) l _ _ _ _ hK h7 h8 h9
+  have hstore : ∀ n : Node, (∀ i : { i : List LogosTheories.Variable × List Read × Read //
+      Apart names i.1 ∧ List.Forall₂ Shows ds.toList i.2.1 ∧ g i.1 i.2.1 = some i.2.2 }, Shows n i.1.2.2) →
+      Yields E (do
+        let expansions ← modifyGet fun s => (s.expansions, { s with expansions := {} })
+        modify fun s => { s with expansions := expansions.insert (l.quantifier, u, ds.map Telos.Key.mk) n }
+        pure n) (Shows · r) := by
+    intro n hn
+    refine (yields_modifyGet (P := fun m => ∀ (q u : Nat) (ns : Array Telos.Key) (n : Node), m[(q, u, ns)]? = some n →
+      E.expansions u ns n) fun s hs => ⟨⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars,
+        by simp⟩, hs.expansions⟩).bind fun m hm => ?_
+    refine Yields.bind (P := fun _ => True) (yields_modify (fun s hs => ⟨hs.globals, hs.commands, hs.real, hs.input,
+      hs.sorts, hs.interned, hs.bvars, fun q u' ns n' hq => ?_⟩) trivial) fun _ _ => yields_pure ?_
+    · dsimp only at hq
+      rw [Std.HashMap.getElem?_insert] at hq
+      split at hq
+      · rename_i he
+        obtain ⟨-, he'⟩ := Prod.mk.inj (eq_of_beq he)
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj he'
+        obtain rfl := Option.some.inj hq
+        refine (h2 _ _).mpr fun ns vs rs r hk h7 h8 h9 => ?_
+        have : ds.toList = ns := by
+          have hk' := congrArg Array.toList (hkeys.symm.trans hk)
+          exact List.map_injective_iff.mpr (fun _ _ h => (Telos.Key.mk.inj h)) hk'
+        subst this
+        exact hn ⟨⟨vs, rs, r⟩, h7, h8, h9⟩
+      · exact hm q u' ns n' hq
+    · exact hn ⟨⟨_, _, _⟩, hA, h6, h4⟩
+  unfold expansion bodyScope at hall
+  cases re <;> simp only [Bool.false_eq_true, ite_true, ite_false, pure_bind, bind_pure] at hall ⊢
+  · exact hall.bind hstore
+  · rw [← bind_assoc]
+    exact hall.bind hstore
+
 theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read} (hx : symbolName f = some x)
     (hok : okSymbol f = true) (hr : LogosTheories.readApplication LogosTheories.Dialect.builder sc f rs = some r)
     (hn : rs ≠ [])
     {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t < sizeOf (Telos.Sexp.expr (.atom (unquote f) :: xs)) →
       M Node}
     {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
+    (hexp : ∀ u h l b, expand u h l b = Telos.Frontend.Elab.readTerm u l b)
     (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs) :
     Yields E (app E.commands l (.atom (unquote f)) xs read expand) (Shows · r) := by
   obtain ⟨ha, htuple, -, -⟩ := okSymbol_ok hok hx
+  by_cases hmac : ∃ u ps re b, meanings E l (key x) = [.macro u ps re b]
+  · obtain ⟨u, ps, re, b, hm⟩ := hmac
+    simp only [LogosTheories.readApplication, hx, Option.bind_eq_bind, Option.bind_some] at hr
+    cases hl : sc.items.lookup x with
+    | none =>
+      obtain ⟨k, g, _, h1, -⟩ := hs.macros x ha.name u ps re b hm
+      rw [hl] at h1
+      contradiction
+    | some i =>
+      rw [hl] at hr
+      exact yields_macro hs ha hm hl hr hexp hargs
   have hi := hs.items x ha.name
   have ho := hs.operators x ha.name
   rw [← ha.canon] at hi ho
@@ -110,7 +215,7 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
           ∃ m, Yields E (Telos.Frontend.Elab.applyEntry (unquote f) e cs) (· = m) ∧ Shows m r := by
       cases i with
       | function n g =>
-        obtain ⟨e, k, c, h1, h2, h3⟩ := hi
+        obtain ⟨e, k, c, h1, h2, h3⟩ := hi.resolve_right (ha.canon ▸ hmac)
         simp only [LogosTheories.Item.applyTo] at hr
         split at hr <;> try contradiction
         rename_i hlen
@@ -127,6 +232,13 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
           rw [h] at hcs
           cases hcs
           exact hn rfl
+        replace h2 : TelosFunctions.Symbol n := by
+          refine h2.resolve_right fun h => ?_
+          cases rs with
+          | nil => exact hn rfl
+          | cons a rest =>
+            simp only [LogosTheories.Item.applyTo, LogosTheories.applyAll] at hr
+            contradiction
         refine ⟨castNode (.node .APPLY_UF n) cs, ?_, by simpa using apply_shows h2 h3 hcs hne hr⟩
         unfold Telos.Frontend.Elab.applyEntry
         dsimp only

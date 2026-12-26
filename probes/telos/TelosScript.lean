@@ -1,5 +1,6 @@
 import TelosInputs
 import TelosLexer
+import TelosSortDefinitions
 
 /-!
 # Telos solves the right problem
@@ -22,12 +23,14 @@ open Telos.Frontend (unquote sexpText)
 open Telos.Frontend.Elab (Input M Entry canon varName readTerm)
 open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosNames TelosAtoms
 open TelosApplications TelosConstants TelosQuantifiers TelosScopes TelosVariables TelosTerms TelosDeclarations TelosCommands TelosInputs
-open DatatypeSyntax TelosBinds TelosFields TelosSorts TelosBlockCommands
+open DatatypeSyntax TelosBinds TelosFields TelosSorts TelosBlockCommands TelosDefinitions
 
 attribute [local instance] TelosTheories.style
 open Telos.Frontend (termNotations unaryOps namedTerms desugar prepareScript Script inputAssertions)
 open LogosTheories (readProblem)
 open TelosLexer (ofSexp ofSexps ofSexps_eq)
+open SortDefinitions (Defs inlineFile inlineCommand inlineSort reads_inline)
+open TelosSortDefinitions (Named macrosOf okText okAtom_ok sort_expand command_expand)
 
 /-! ## What Telos makes of a term before it reads it -/
 
@@ -49,6 +52,9 @@ theorem notations_list (cons : List String) (d : String → Bool) {xs : List Tel
     exact h _ _ rfl
   · rintro a args rfl
     exact h _ _ rfl
+
+theorem notations_atom (cons : List String) (d : String → Bool) (a : String) :
+    termNotations cons d (.atom a) = .atom (unquote a) := by rw [termNotations]
 
 theorem unary_eq (xs : List Telos.Sexp) : unaryOps (.expr xs) = match xs with
     | [.atom op, t] => if ["and", "or", "+", "*"].contains op then unaryOps t else .expr [.atom op, unaryOps t]
@@ -187,6 +193,85 @@ theorem no_names_all (cons : List String) (d : String → Bool) : ∀ {xs : List
 
 end
 
+/-- `x` has no annotation at its start. -/
+def Bare (x : Telos.Sexp) : Prop := ∀ t as, x ≠ .expr (.atom "!" :: t :: as)
+
+theorem strip_eq {xs : List Telos.Sexp} (h : Bare (.expr xs)) (hb : ∀ x ∈ xs, Bare x)
+    (hx : ∀ x ∈ xs, Telos.Frontend.stripAttrs x = x) : Telos.Frontend.stripAttrs (.expr xs) = .expr xs := by
+  rw [Telos.Frontend.stripAttrs]
+  · congr 1
+    refine (List.attach_map_val (f := Telos.Frontend.stripAttrs)).trans ?_
+    exact (List.map_congr_left hx).trans (List.map_id _)
+  · rintro q vs t as rfl
+    exact hb _ (by simp) t as rfl
+  · rintro t as rfl
+    exact h t as rfl
+
+mutual
+
+/-- Telos finds no annotations to remove. -/
+theorem no_attrs (cons : List String) (d : String → Bool) : ∀ {x : Sexp}, clean x = true →
+    Telos.Frontend.stripAttrs (termNotations cons d (ofSexp x)) = termNotations cons d (ofSexp x) ∧
+      Bare (termNotations cons d (ofSexp x))
+  | .atom a, _ => by
+    rw [ofSexp, termNotations]
+    exact ⟨by rw [Telos.Frontend.stripAttrs] <;> simp, fun _ _ h => by cases h⟩
+  | .expr xs, h => by
+    rw [clean, Bool.and_eq_true] at h
+    have ih := no_attrs_all cons d h.2
+    have h1 := h.1
+    have hall : ∀ x ∈ (ofSexps xs).map (termNotations cons d), Telos.Frontend.stripAttrs x = x ∧ Bare x := by
+      intro x hx
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+      exact ih y hy
+    unfold clean.cleanHead at h1
+    split at h1
+    · rw [ofSexp, ofSexps, notations_list cons d (by simp)]
+      have : Bare (.expr (List.map (termNotations cons d) [])) := fun _ _ h => by cases h
+      exact ⟨strip_eq this (by simp) (by simp), this⟩
+    · rename_i a ys
+      simp only [Bool.and_eq_true, bne_iff_ne, Bool.not_eq_true'] at h1
+      have ha : a ≠ "as" := by
+        rintro rfl
+        exact h1.1.1 (unquote_plain (by decide))
+      rw [ofSexps, ofSexp] at hall
+      rw [ofSexp, ofSexps, ofSexp, notations_app cons d ha h1.2]
+      have hbare : Bare (.expr (.atom (unquote a) :: (ofSexps ys).map (termNotations cons d))) := fun t as he =>
+        h1.1.2 (Telos.Sexp.atom.inj (List.cons.inj (Telos.Sexp.expr.inj he)).1)
+      have hall' : ∀ x ∈ Telos.Sexp.atom (unquote a) :: (ofSexps ys).map (termNotations cons d),
+          Telos.Frontend.stripAttrs x = x ∧ Bare x := by
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact ⟨by rw [Telos.Frontend.stripAttrs] <;> simp, fun _ _ h => by cases h⟩
+        · exact hall x (List.mem_cons_of_mem _ hx)
+      exact ⟨strip_eq hbare (fun x hx => (hall' x hx).2) fun x hx => (hall' x hx).1, hbare⟩
+    · rename_i zs ys
+      rw [ofSexp, notations_list cons d (by intro a args; rw [ofSexps, ofSexp]; simp)]
+      split at h1 <;> try contradiction
+      rename_i hne
+      have hbare : Bare (.expr ((ofSexps (.expr zs :: ys)).map (termNotations cons d))) := by
+        intro t as he
+        rw [ofSexps, List.map_cons] at he
+        have hz := unary_notations cons d (x := .expr zs) (by
+          have := h.2
+          rw [clean.cleanAll, Bool.and_eq_true] at this
+          exact this.1)
+        rw [(List.cons.inj (Telos.Sexp.expr.inj he)).1, unary_atom] at hz
+        exact hne _ hz.symm
+      exact ⟨strip_eq hbare (fun x hx => (hall x hx).2) fun x hx => (hall x hx).1, hbare⟩
+
+theorem no_attrs_all (cons : List String) (d : String → Bool) : ∀ {xs : List Sexp}, clean.cleanAll xs = true →
+    ∀ x ∈ ofSexps xs, Telos.Frontend.stripAttrs (termNotations cons d x) = termNotations cons d x ∧
+      Bare (termNotations cons d x)
+  | [], _, x, hx => by simp [ofSexps] at hx
+  | y :: ys, h, x, hx => by
+    rw [clean.cleanAll, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact no_attrs cons d h.1
+    · exact no_attrs_all cons d h.2 x hx
+
+end
+
 /-! ## Computations that may fail -/
 
 /-- What `x` gives if it does not fail. -/
@@ -319,71 +404,71 @@ theorem desugar_eq (ss : List Telos.Sexp) : desugar ss = (do
     funext s st
     rfl)
 
-/-- Telos does nothing more to `t`, after its terms, than to keep it. -/
+/-- Telos does nothing more to `t`, after its terms, than to make a defined constant a function. -/
 structure Kept (t : Telos.Sexp) : Prop where
-  const : constToFun t = t
-  names : namesOf t = []
-  define : stripDefinition t = t
+  names : namesOf (constToFun t) = []
+  define : stripDefinition (constToFun t) = constToFun t
 
 variable {atoms : Std.HashMap String Nat} {sorts : Std.HashSet String} {userIs : List String}
   {out : Array Telos.Sexp} {names : Std.HashMap String Bool} {s : Telos.Sexp}
 
-theorem finish_ok {cons : List String} (h : ∀ cons d, Kept (termNotations cons d s)) :
-    Gives' (finish atoms [] sorts cons userIs out names s) fun r => ∃ sorts' cons' userIs' names' c d,
-      r = .yield ([], sorts', cons', userIs', out.push (termNotations c d s), names') := by
+theorem finish_ok {ms : List Telos.Frontend.SortMacro} {t : Telos.Sexp} {cons : List String}
+    (hx : Gives' (Telos.Frontend.expandSorts ms s) (· = t)) (h : ∀ cons d, Kept (termNotations cons d t)) :
+    Gives' (finish atoms ms sorts cons userIs out names s) fun r => ∃ sorts' cons' userIs' names' c d,
+      r = .yield (ms, sorts', cons', userIs', out.push (constToFun (termNotations c d t)), names') := by
   unfold finish
-  refine Gives'.bind (P := (· = s)) (gives_ok rfl) fun s' hs => ?_
+  refine Gives'.bind hx fun s' hs => ?_
   subst hs
-  obtain ⟨h1, h3, h4⟩ := h (cons.filter (!userIs.contains ·)) (names.getD · false)
+  obtain ⟨h3, h4⟩ := h (cons.filter (!userIs.contains ·)) (names.getD · false)
   dsimp only
-  rw [h1, h3]
+  rw [h3]
   simp only [List.filter_nil, List.map_nil, List.any_nil, Bool.false_eq_true, ite_false, List.forIn_nil, pure_bind]
   rw [h4]
   exact gives_pure ⟨_, _, _, _, _, _, rfl⟩
 
-theorem round_ok {cons : List String} (h : ∀ cons d, Kept (termNotations cons d s))
+theorem round_ok {ms : List Telos.Frontend.SortMacro} {t : Telos.Sexp} {cons : List String}
+    (hx : Gives' (Telos.Frontend.expandSorts ms s) (· = t)) (h : ∀ cons d, Kept (termNotations cons d t))
     (hne : ∀ n ps body, s ≠ .expr [.atom "define-sort", .atom n, .expr ps, body]) :
-    Gives' (round atoms s ([], sorts, cons, userIs, out, names)) fun r => ∃ sorts' cons' userIs' names' c d,
-      r = .yield ([], sorts', cons', userIs', out.push (termNotations c d s), names') := by
+    Gives' (round atoms s (ms, sorts, cons, userIs, out, names)) fun r => ∃ sorts' cons' userIs' names' c d,
+      r = .yield (ms, sorts', cons', userIs', out.push (constToFun (termNotations c d t)), names') := by
   unfold round
   dsimp only
   repeat' first
-    | exact finish_ok h
+    | exact finish_ok hx h
     | exact Gives'.bind (P := fun _ => False) gives_error fun _ h => h.elim
     | exact absurd rfl (hne _ _ _)
     | split
 
-theorem desugar_ok {ss : List Telos.Sexp} (h : ∀ s ∈ ss, (∀ cons d, Kept (termNotations cons d s)) ∧
-      ∀ n ps body, s ≠ .expr [.atom "define-sort", .atom n, .expr ps, body]) :
-    Gives' (desugar ss) (List.Forall₂ (fun s s' => ∃ cons d, s' = termNotations cons d s) ss) := by
-  rw [desugar_eq]
-  refine Gives'.bind (gives_forIn (I := fun rest (st : Rewriting) => ∃ done sorts cons userIs names out,
-    st = ([], sorts, cons, userIs, out, names) ∧ ss = done ++ rest ∧
-      List.Forall₂ (fun s s' => ∃ cons d, s' = termNotations cons d s) done out.toList) ?_ ?_) fun st hst => ?_
-  · exact ⟨[], _, _, _, _, _, rfl, rfl, .nil⟩
-  · rintro s rest _ ⟨done, sorts, cons, userIs, names, out, rfl, rfl, hd⟩
-    obtain ⟨h1, h2⟩ := h s (by simp)
-    intro r hr
-    obtain ⟨sorts', cons', userIs', names', c, d, rfl⟩ := round_ok h1 h2 r hr
-    exact ⟨_, rfl, done ++ [s], _, _, _, _, _, rfl, by simp, by
-      rw [Array.toList_push]
-      exact List.rel_append hd (.cons ⟨c, d, rfl⟩ .nil)⟩
-  · obtain ⟨done, _, _, _, _, out, rfl, rfl, hd⟩ := hst
-    rw [List.append_nil]
-    exact gives_pure hd
+/-- A round for a defined sort. -/
+theorem round_define {ms : List Telos.Frontend.SortMacro} {n : String} {b b' : Telos.Sexp} {cons : List String}
+    (hx : Gives' (Telos.Frontend.expandSort ms b) (· = b')) :
+    Gives' (round atoms (.expr [.atom "define-sort", .atom n, .expr [], b]) (ms, sorts, cons, userIs, out, names)) fun r =>
+      ∃ sorts', r = .yield (⟨canon n, [], b'⟩ :: ms, sorts', cons, userIs, out, names) := by
+  unfold round
+  generalize Telos.Frontend.newSortNames _ = new
+  dsimp only
+  split
+  · rename_i heq
+    exact absurd (Telos.Sexp.atom.inj (List.cons.inj (Telos.Sexp.expr.inj heq)).1) (by decide)
+  generalize List.find? _ _ = clash
+  split
+  · exact Gives'.bind (P := fun _ => False) gives_error fun _ h => h.elim
+  · refine Gives'.bind hx fun s' hs => ?_
+    subst hs
+    exact gives_pure ⟨_, rfl⟩
 
 /-! ## The commands of a covered script -/
 
 def heads : List String :=
-  ["declare-const", "declare-fun", "declare-sort", "declare-datatype", "declare-datatypes", "set-logic", "set-option", "set-info", "assert", "check-sat",
+  ["declare-const", "declare-fun", "define-const", "define-fun", "declare-sort", "declare-datatype", "declare-datatypes", "set-logic", "set-option", "set-info", "assert", "check-sat",
     "exit", "get-model", "get-proof", "get-unsat-core"]
 
 /-- A command of a covered script. -/
-def Tame (x : Sexp) : Prop := (∃ seen seen', Covered seen x seen') ∨ okAfter x = true
+def Tame (x : Sexp) : Prop := (∃ seen taken seen' taken', Covered seen taken x seen' taken') ∨ okAfter x = true
 
-theorem okFile_tame : ∀ {xs : List Sexp} {seen : List String}, okFile seen xs = true → ∀ x ∈ xs, Tame x
-  | [], _, _, x, hx => by simp at hx
-  | y :: ys, seen, h, x, hx => by
+theorem okFile_tame : ∀ {xs : List Sexp} {seen taken : List String}, okFile seen taken xs = true → ∀ x ∈ xs, Tame x
+  | [], _, _, _, x, hx => by simp at hx
+  | y :: ys, seen, taken, h, x, hx => by
     unfold okFile at h
     split at h
     · contradiction
@@ -397,29 +482,35 @@ theorem okFile_tame : ∀ {xs : List Sexp} {seen : List String}, okFile seen xs 
       split at h <;> try contradiction
       rename_i hc
       rcases List.mem_cons.mp hx with rfl | hx
-      · exact .inl ⟨_, _, okCommand_ok hc⟩
+      · exact .inl ⟨_, _, _, _, okCommand_ok hc⟩
       · exact okFile_tame h x hx
 
 theorem tame_shape {x : Sexp} (h : Tame x) : ∃ c args, x = .expr (.atom c :: args) ∧ c ∈ heads ∧
-    (c = "assert" → ∃ y, args = [y] ∧ clean y = true) := by
-  rcases h with ⟨seen, seen', h⟩ | h
+    (c = "assert" → ∃ y, args = [y] ∧ clean y = true) ∧
+    (c = "define-const" → ∃ a y t, args = [a, y, t] ∧ clean t = true) ∧
+    (c = "define-fun" → ∃ a ps y t, args = [a, ps, y, t] ∧ clean t = true) := by
+  rcases h with ⟨seen, taken, seen', taken', h⟩ | h
   · cases h with
     | option h => exact ⟨_, _, rfl, by rcases h with rfl | rfl <;> decide, by rcases h with rfl | rfl <;> simp⟩
-    | assertion h1 h2 => exact ⟨_, _, rfl, by decide, fun _ => ⟨_, rfl, h2⟩⟩
+    | assertion h1 h2 => exact ⟨_, _, rfl, by decide, fun _ => ⟨_, rfl, h2⟩, by simp, by simp⟩
+    | defConst h h1 h2 h3 h4 h5 => exact ⟨_, _, rfl, by decide, by simp, fun _ => ⟨_, _, _, rfl, h5⟩, by simp⟩
+    | define h h1 h2 h3 h4 h5 => exact ⟨_, _, rfl, by decide, by simp, by simp, fun _ => ⟨_, _, _, _, rfl, h5⟩⟩
+    | defineFun h h0 h1 h2 h3 h4 h5 h6 => exact ⟨_, _, rfl, by decide, by simp, by simp, fun _ => ⟨_, _, _, _, rfl, h6⟩⟩
     | _ => exact ⟨_, _, rfl, by decide, by simp⟩
   · unfold okAfter at h
     split at h <;> try contradiction
-    refine ⟨_, _, rfl, ?_, ?_⟩
+    refine ⟨_, _, rfl, ?_, ?_, ?_, ?_⟩
     · simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_cons, List.not_mem_nil, or_false] at h
       rcases h with rfl | rfl | rfl | rfl | rfl <;> decide
-    · rintro rfl
+    all_goals
+      rintro rfl
       exact absurd h (by decide)
 
 theorem head_word {c : String} (h : c ∈ heads) : unquote c = c ∧ c ≠ "as" ∧
-    c ∉ ["define-const", "define-fun", "define-sort"] ∧ ["and", "or", "+", "*"].contains c = false ∧
+    c ≠ "define-sort" ∧ ["and", "or", "+", "*"].contains c = false ∧
       c.startsWith "is-" = false := by
   simp only [heads, List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     exact ⟨unquote_plain (by decide), by decide, by decide, by decide +kernel, by decide +kernel⟩
 
 theorem tame_notations {c : String} (h : c ∈ heads) (args : List Sexp) (cons : List String) (d : String → Bool) :
@@ -428,23 +519,57 @@ theorem tame_notations {c : String} (h : c ∈ heads) (args : List Sexp) (cons :
   obtain ⟨h1, h2, -, -, h3⟩ := head_word h
   rw [ofSexp, ofSexps, ofSexp, notations_app cons d h2 h3, h1]
 
+theorem const_other {c : String} (h : c ≠ "define-const") (args : List Telos.Sexp) :
+    constToFun (.expr (.atom c :: args)) = .expr (.atom c :: args) := by
+  unfold constToFun
+  split
+  · rename_i heq
+    exact absurd (Telos.Sexp.atom.inj (List.cons.inj (Telos.Sexp.expr.inj heq)).1) h
+  · rfl
+
+/-- What Telos has for a command that is not `define-const`. -/
+theorem tame_command {c : String} (h : c ∈ heads) (hc : c ≠ "define-const") (args : List Sexp) (cons : List String)
+    (d : String → Bool) : constToFun (termNotations cons d (ofSexp (.expr (.atom c :: args)))) =
+      .expr (.atom c :: (ofSexps args).map (termNotations cons d)) := by
+  rw [tame_notations h, const_other hc]
+
 theorem tame_kept {x : Sexp} (h : Tame x) : (∀ cons d, Kept (termNotations cons d (ofSexp x))) ∧
     ∀ n ps body, ofSexp x ≠ .expr [.atom "define-sort", .atom n, .expr ps, body] := by
-  obtain ⟨c, args, rfl, hc, ha⟩ := tame_shape h
+  obtain ⟨c, args, rfl, hc, ha, ha1, ha2⟩ := tame_shape h
   obtain ⟨-, -, hw, -⟩ := head_word hc
-  simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hw
-  obtain ⟨h1, h2, h3⟩ := hw
   have head : ∀ {w : String} {as bs : List Telos.Sexp}, c ≠ w →
       Telos.Sexp.expr (.atom c :: as) ≠ .expr (.atom w :: bs) := by
     intro w as bs hw he
     exact hw (Telos.Sexp.atom.inj (List.cons.inj (Telos.Sexp.expr.inj he)).1)
-  refine ⟨fun cons d => ?_, fun n ps body => by rw [ofSexp, ofSexps, ofSexp]; exact head h3⟩
+  refine ⟨fun cons d => ?_, fun n ps body => by rw [ofSexp, ofSexps, ofSexp]; exact head hw⟩
+  -- What there is for a definition.
+  have define : ∀ {a ps y : Telos.Sexp} {t : Sexp}, clean t = true →
+      namesOf (.expr [.atom "define-fun", a, ps, y, termNotations cons d (ofSexp t)]) = [] ∧
+        stripDefinition (.expr [.atom "define-fun", a, ps, y, termNotations cons d (ofSexp t)]) =
+          .expr [.atom "define-fun", a, ps, y, termNotations cons d (ofSexp t)] := by
+    intro a ps y t ht
+    refine ⟨?_, ?_⟩
+    · unfold namesOf
+      split
+      · rename_i heq
+        simp at heq
+      · rename_i heq
+        simp only [Telos.Sexp.expr.injEq, List.cons.injEq, true_and, and_true] at heq
+        rw [← heq.2.2.2]
+        exact no_names cons d ht
+      · rfl
+    rw [stripDefinition, (no_attrs cons d ht).1]
   rw [tame_notations hc]
-  refine ⟨?_, ?_, ?_⟩
-  · unfold constToFun
-    split
-    · rename_i heq; exact absurd heq (head h1)
-    · rfl
+  by_cases h1 : c = "define-const"
+  · obtain ⟨a, y, t, rfl, ht⟩ := ha1 h1
+    subst h1
+    exact ⟨(define ht).1, (define ht).2⟩
+  by_cases h2 : c = "define-fun"
+  · obtain ⟨a, ps, y, t, rfl, ht⟩ := ha2 h2
+    subst h2
+    simp only [ofSexps, List.map_cons, List.map_nil]
+    exact ⟨by rw [const_other h1]; exact (define ht).1, by rw [const_other h1]; exact (define ht).2⟩
+  refine ⟨?_, ?_⟩ <;> rw [const_other h1]
   · unfold namesOf
     split
     · rename_i t heq
@@ -461,16 +586,90 @@ theorem tame_kept {x : Sexp} (h : Tame x) : (∀ cons d, Kept (termNotations con
     · rename_i heq; exact absurd heq (head h2)
     · rfl
 
-/-- What Telos has for each command after its rewriting. -/
-theorem desugar_tame {xs : List Sexp} (h : ∀ x ∈ xs, Tame x) : Gives' (desugar (ofSexps xs))
-    (List.Forall₂ (fun x s => ∃ cons d, s = termNotations cons d (ofSexp x)) xs) := by
-  intro ss hss
-  have := desugar_ok (ss := ofSexps xs) (fun s hs => by
-    rw [ofSexps_eq] at hs
-    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hs
-    exact tame_kept (h x hx)) ss hss
-  rw [ofSexps_eq] at this
-  exact List.forall₂_map_left_iff.mp this
+theorem no_define {ds : Defs} {x : Sexp} (h : SortDefinitions.okCommand ds x = true) (n : String) (ps : List Telos.Sexp)
+    (body : Telos.Sexp) : ofSexp x ≠ .expr [.atom "define-sort", .atom n, .expr ps, body] := by
+  intro he
+  obtain ⟨args, rfl⟩ : ∃ args, x = .expr (.atom "define-sort" :: args) := by
+    rcases x with a | (_ | ⟨w | w, xs⟩) <;> simp only [ofSexp, ofSexps, Telos.Sexp.expr.injEq, List.cons.injEq, reduceCtorEq,
+      Telos.Sexp.atom.injEq, false_and] at he
+    exact ⟨xs, by rw [he.1]⟩
+  unfold SortDefinitions.okCommand at h
+  split at h <;> try contradiction
+  all_goals
+    rename_i heq
+    simp only [Sexp.expr.injEq, List.cons.injEq, Sexp.atom.injEq, String.reduceEq, false_and] at heq
+  obtain ⟨rfl, rfl⟩ := heq
+  simp at h
+
+/-- Where Telos's loop is: it has rewritten a part of the commands `xs'`, and has the text `rest` to read. -/
+def Desugared (xs' : List Sexp) (rest : List Telos.Sexp) (st : Rewriting) : Prop :=
+  ∃ ds ys done todo sorts cons userIs names out,
+    st = (macrosOf ds, sorts, cons, userIs, out, names) ∧ rest = ofSexps ys ∧ inlineFile okText ds ys = some todo ∧
+      xs' = done ++ todo ∧ Named ds ∧
+      List.Forall₂ (fun x s => ∃ cons d, s = constToFun (termNotations cons d (ofSexp x))) done out.toList
+
+/-- What Telos has for each command after its rewriting: `xs'` are the commands without the defined sorts. -/
+theorem desugar_tame {xs xs' : List Sexp} (hi : inlineFile okText [] xs = some xs') (h : ∀ x ∈ xs', Tame x) :
+    Gives' (desugar (ofSexps xs))
+      (List.Forall₂ (fun x s => ∃ cons d, s = constToFun (termNotations cons d (ofSexp x))) xs') := by
+  rw [desugar_eq]
+  refine Gives'.bind (gives_forIn (I := Desugared xs') ?_ ?_) fun st hst => ?_
+  · exact ⟨[], xs, [], xs', _, _, _, _, _, rfl, rfl, hi, rfl, by simp [Named], .nil⟩
+  · rintro s rest _ ⟨ds, ys, done, todo, sorts, cons, userIs, names, out, rfl, hr, hy, rfl, hd, hf⟩ r hr'
+    cases ys with
+    | nil => simp [ofSexps] at hr
+    | cons y ys =>
+      obtain ⟨rfl, rfl⟩ := List.cons.inj hr
+      -- A command that stays.
+      have stays : ∀ {x' : Sexp} {todo' : List Sexp}, todo = x' :: todo' → inlineFile okText ds ys = some todo' →
+          Gives' (Telos.Frontend.expandSorts (macrosOf ds) (ofSexp y)) (· = ofSexp x') →
+          (∀ n ps body, ofSexp y ≠ .expr [.atom "define-sort", .atom n, .expr ps, body]) →
+          ∃ st', r = .yield st' ∧ Desugared (done ++ todo) (ofSexps ys) st' := by
+        intro x' todo' ht h1 h2 h3
+        subst ht
+        obtain ⟨sorts', cons', userIs', names', c, d, rfl⟩ := round_ok h2 (tame_kept (h x' (by simp))).1 h3 r hr'
+        exact ⟨_, rfl, ds, ys, done ++ [x'], todo', _, _, _, _, _, rfl, rfl, h1, by simp, hd, by
+          rw [Array.toList_push]
+          exact List.rel_append hf (.cons ⟨c, d, rfl⟩ .nil)⟩
+      unfold inlineFile at hy
+      split at hy
+      · contradiction
+      · rename_i a b zs heq
+        obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+        split at hy <;> try contradiction
+        rename_i x hx
+        split at hy <;> try contradiction
+        rename_i hok
+        rw [okText, Bool.and_eq_true, Bool.and_eq_true] at hok
+        obtain ⟨x', hx', hn, hc⟩ := okAtom_ok hok.1.1
+        obtain rfl := Option.some.inj (hx'.symm.trans hx)
+        have := round_define (n := a) (fun _ hz => sort_expand hd hok.2 hz) r (by simpa only [ofSexp, ofSexps] using hr')
+        obtain ⟨sorts', rfl⟩ := this
+        refine ⟨_, rfl, (x', _) :: _, ys, done, todo, _, _, _, _, _, by rw [hc]; rfl, rfl, hy, rfl, ?_, hf⟩
+        intro d hd'
+        rcases List.mem_cons.mp hd' with rfl | hd'
+        · exact ⟨hn, by rintro rfl; simp [hx] at hok⟩
+        · exact hd d hd'
+      · rename_i heq
+        obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+        split at hy
+        · rename_i he
+          obtain rfl := List.isEmpty_iff.mp he
+          obtain ⟨todo', h1, rfl⟩ := Option.map_eq_some_iff.mp hy
+          exact stays rfl h1 (gives_ok rfl) (tame_kept (h _ (by simp))).2
+        · rename_i he
+          split at hy <;> try contradiction
+          rename_i hok
+          rw [Bool.and_eq_true] at hok
+          obtain ⟨todo', h1, rfl⟩ := Option.map_eq_some_iff.mp hy
+          exact stays rfl h1 (fun z hz => command_expand hd hok.1 hok.2 hz (by simpa using he)) (no_define hok.1)
+  · obtain ⟨ds, ys, done, todo, _, _, _, _, out, rfl, hr, hy, rfl, -, hf⟩ := hst
+    cases ys with
+    | cons => simp [ofSexps] at hr
+    | nil =>
+      obtain rfl := Option.some.inj hy
+      rw [List.append_nil]
+      exact gives_pure hf
 
 /-! ## The inputs of Telos's reader -/
 
@@ -485,6 +684,13 @@ theorem gives_then {x a b : Except String α} {P : α → Prop} (c : Bool) (hc :
   subst hc
   rw [hx]
   exact h
+
+theorem gives_cases {x a b : Except String α} {P : α → Prop} {c : Bool} (hx : x = if c = true then a else b)
+    (ha : Gives' a P) (hb : Gives' b P) : Gives' x P := by
+  rw [hx]
+  split
+  · exact ha
+  · exact hb
 
 /-- A value that is used under a name. -/
 theorem gives_let {γ : Type} {v : γ} {f : γ → Except String α} {P : α → Prop} (h : ∀ y, y = v → Gives' (f y) P) :
@@ -522,23 +728,25 @@ theorem clean_command {c : String} (h : c ∈ heads) {args : List Sexp} (ha : cl
   rw [clean, clean.cleanAll, ha]
   simp only [clean, clean.cleanHead, (head_word h).1, (head_word h).2.2.2.2]
   simp only [heads, List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
 
 /-- What Telos has for a command when it collects the inputs. -/
 theorem unary_command {c : String} (h : c ∈ heads) {args : List Sexp} (ha : clean.cleanAll args = true) (cons : List String) (d : String → Bool) :
     unaryOps (.expr (.atom c :: (ofSexps args).map (termNotations cons d))) = .expr (.atom c :: args.map conv) := by
   rw [← tame_notations h, unary_notations cons d (clean_command h ha), conv_plain_expr h]
 
-theorem prepare_ok {text : String} {xs : List Sexp} (hr : Telos.readSexps text = .ok (ofSexps xs)) (h : ∀ x ∈ xs, Tame x) :
+set_option maxHeartbeats 600000 in
+theorem prepare_ok {text : String} {xs0 xs : List Sexp} (hr : Telos.readSexps text = .ok (ofSexps xs0))
+    (hi : inlineFile okText [] xs0 = some xs) (h : ∀ x ∈ xs, Tame x) :
     Gives' (prepareScript text) fun p => p.inputs.toList = xs.flatMap inputOf ∧
       p.items.toList.map (·.1) = xs.flatMap kindOf := by
   unfold Telos.Frontend.prepareScript
-  rw [show (Telos.Profile.time "frontend" (fun _ => "read s-expressions") fun _ => Telos.readSexps text) = .ok (ofSexps xs) from hr]
-  refine Gives'.bind (P := (· = ofSexps xs)) (gives_ok rfl) fun ss hss => ?_
+  rw [show (Telos.Profile.time "frontend" (fun _ => "read s-expressions") fun _ => Telos.readSexps text) = .ok (ofSexps xs0) from hr]
+  refine Gives'.bind (P := (· = ofSexps xs0)) (gives_ok rfl) fun ss hss => ?_
   subst hss
-  refine Gives'.bind (desugar_tame h) fun ss hss => ?_
+  refine Gives'.bind (desugar_tame hi h) fun ss hss => ?_
   refine Gives'.bind (gives_forIn (I := fun rest st => ∃ done todo, xs = done ++ todo ∧
-    List.Forall₂ (fun x s => ∃ cons d, s = termNotations cons d (ofSexp x)) todo rest ∧
+    List.Forall₂ (fun x s => ∃ cons d, s = constToFun (termNotations cons d (ofSexp x))) todo rest ∧
     st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.toList = done.flatMap inputOf ∧
     st.2.2.2.1.toList.map (·.1) = done.flatMap kindOf) ?_ ?_) fun st hst => ?_
   · exact ⟨[], xs, rfl, hss, rfl, rfl⟩
@@ -549,13 +757,13 @@ theorem prepare_ok {text : String} {xs : List Sexp} (hr : Telos.readSexps text =
     refine Gives'.mono (P := fun r => ∃ st', r = .yield st' ∧
       st'.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.toList = st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.toList ++ inputOf x ∧
       st'.2.2.2.1.toList.map (·.1) = st.2.2.2.1.toList.map (·.1) ++ kindOf x) ?_ ?_
-    · rcases hx with ⟨seen, seen', hx⟩ | hx
+    · rcases hx with ⟨seen, taken, seen', taken', hx⟩ | hx
       · cases hx with
         | const h1 h2 h3 =>
           rename_i a x y
           have hu := unary_command (c := "declare-const") (by decide) (args := [.atom a, y])
             (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, h3, clean]; rfl) cons d
-          rw [tame_notations (by decide), conv_command _ (by simp [declaring])]
+          rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
           rw [List.map_cons, List.map_cons, List.map_nil, conv] at hu ⊢
           rw [hu]
           refine Gives'.bind gives_any fun symbols _ => ?_
@@ -564,16 +772,57 @@ theorem prepare_ok {text : String} {xs : List Sexp} (hr : Telos.readSexps text =
           rename_i a x ys y
           have hu := unary_command (c := "declare-fun") (by decide) (args := [.atom a, .expr ys, y])
             (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, clean.cleanAll, h4, h5, clean]; rfl) cons d
-          rw [tame_notations (by decide), conv_command _ (by simp [declaring])]
+          rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
           rw [List.map_cons, List.map_cons, List.map_cons, List.map_nil, conv, h6] at hu ⊢
           rw [hu]
           refine Gives'.bind gives_any fun symbols _ => ?_
           exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
+        | defConst h0 h1 h2 h3 h4 h5 =>
+          rename_i a x y t
+          have hu := unary_command (c := "define-fun") (by decide) (args := [.atom a, .expr [], y, t])
+            (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, clean.cleanAll, clean.cleanAll, h4, h5, clean]; rfl) cons d
+          have he : termNotations cons d (.expr []) = .expr [] := notations_list cons d (by simp)
+          rw [show constToFun (termNotations cons d (ofSexp (.expr [.atom "define-const", .atom a, y, t]))) =
+              .expr (.atom "define-fun" :: (ofSexps [.atom a, .expr [], y, t]).map (termNotations cons d)) by
+            rw [tame_notations (by decide)]
+            simp only [ofSexps, ofSexp, List.map_cons, List.map_nil, he]
+            rfl]
+          rw [show inputOf (.expr [.atom "define-const", .atom a, y, t]) =
+            [.cmd (.expr [.atom "define-fun", conv (.atom a), .expr [], conv y, conv t])] from rfl]
+          rw [List.map_cons, List.map_cons, List.map_cons, List.map_cons, List.map_nil, conv,
+            show conv (.expr []) = .expr [] from rfl] at hu
+          rw [conv]
+          simp only [ofSexps, ofSexp, List.map_cons, List.map_nil, notations_atom] at hu ⊢
+          rw [hu]
+          refine Gives'.bind gives_any fun symbols _ => ?_
+          refine gives_cases (c := !List.contains _ (unquote a)) rfl ?_ ?_ <;> exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
+        | define h0 h1 h2 h3 h4 h5 =>
+          rename_i a x y t
+          have hu := unary_command (c := "define-fun") (by decide) (args := [.atom a, .expr [], y, t])
+            (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, clean.cleanAll, clean.cleanAll, h4, h5, clean]; rfl) cons d
+          rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
+          rw [List.map_cons, List.map_cons, List.map_cons, List.map_cons, List.map_nil, conv,
+            show conv (.expr []) = .expr [] from rfl] at hu ⊢
+          simp only [ofSexps, ofSexp, List.map_cons, List.map_nil, notations_atom] at hu ⊢
+          rw [hu]
+          refine Gives'.bind gives_any fun symbols _ => ?_
+          refine gives_cases (c := !List.contains _ (unquote a)) rfl ?_ ?_ <;> exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
+        | defineFun h0 hp h1 h2 h3 h4 h5 h6 =>
+          rename_i a x q qs y t
+          have hu := unary_command (c := "define-fun") (by decide) (args := [.atom a, .expr (q :: qs), y, t])
+            (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, clean.cleanAll, clean.cleanAll, h4, h5, h6, clean]; rfl) cons d
+          rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
+          rw [List.map_cons, List.map_cons, List.map_cons, List.map_cons, List.map_nil, conv,
+            conv_list (okParams_mem hp)] at hu ⊢
+          simp only [ofSexps, ofSexp, List.map_cons, List.map_nil, notations_atom] at hu ⊢
+          rw [hu]
+          refine Gives'.bind gives_any fun symbols _ => ?_
+          refine gives_cases (c := !List.contains _ (unquote a)) rfl ?_ ?_ <;> exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
         | sort h1 h2 =>
           rename_i a x
           have hu := unary_command (c := "declare-sort") (by decide) (args := [.atom a, .atom "0"])
             (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, clean, clean]; rfl) cons d
-          rw [tame_notations (by decide), conv_command _ (by simp [declaring])]
+          rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
           rw [List.map_cons, List.map_cons, List.map_nil, conv, conv] at hu ⊢
           rw [hu]
           refine Gives'.bind gives_any fun symbols _ => ?_
@@ -582,7 +831,7 @@ theorem prepare_ok {text : String} {xs : List Sexp} (hr : Telos.readSexps text =
           rename_i a cs cs'
           have hu := unary_command (c := "declare-datatype") (by decide) (args := [.atom a, .expr cs])
             (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, h3, clean]; rfl) cons d
-          rw [tame_notations (by decide), conv_command _ (by simp [declaring])]
+          rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
           rw [List.map_cons, List.map_cons, List.map_nil, conv] at hu ⊢
           rw [hu]
           refine Gives'.bind gives_any fun symbols _ => ?_
@@ -592,7 +841,7 @@ theorem prepare_ok {text : String} {xs : List Sexp} (hr : Telos.readSexps text =
           rename_i ds bodies B
           have hu := unary_command (c := "declare-datatypes") (by decide) (args := [.expr ds, .expr bodies])
             (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, h4, h5]; rfl) cons d
-          rw [tame_notations (by decide), conv_command _ (by simp [declaring])]
+          rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
           rw [List.map_cons, List.map_cons, List.map_nil, h2, h3] at hu ⊢
           rw [hu]
           refine Gives'.bind gives_any fun symbols _ => ?_
@@ -600,11 +849,11 @@ theorem prepare_ok {text : String} {xs : List Sexp} (hr : Telos.readSexps text =
             ((B.map toTelos).map bodySexp).length) (by simp) rfl ?_
           refine Gives'.bind gives_any fun names _ => ?_
           exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
-        | logic h1 =>
+        | logic h1 h2 =>
           rename_i l
           have hu := unary_command (c := "set-logic") (by decide) (args := [.atom l])
             (by rw [clean.cleanAll, clean.cleanAll, clean]; rfl) cons d
-          rw [tame_notations (by decide), conv_command _ (by simp [declaring])]
+          rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
           rw [List.map_cons, List.map_nil, conv] at hu ⊢
           rw [hu]
           refine Gives'.bind gives_any fun symbols _ => ?_
@@ -613,7 +862,7 @@ theorem prepare_ok {text : String} {xs : List Sexp} (hr : Telos.readSexps text =
           rename_i y
           have hu := unary_command (c := "assert") (by decide) (args := [y])
             (by rw [clean.cleanAll, clean.cleanAll, h2]; rfl) cons d
-          rw [tame_notations (by decide)]
+          rw [tame_command (by decide) (by decide)]
           rw [List.map_cons, List.map_nil] at hu
           rw [hu]
           refine Gives'.bind gives_any fun symbols _ => ?_
@@ -623,10 +872,10 @@ theorem prepare_ok {text : String} {xs : List Sexp} (hr : Telos.readSexps text =
             exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
         | option h1 =>
           rename_i c args
-          have hc : c ∈ heads := by rcases h1 with rfl | rfl <;> decide
+          have hc : c ∈ heads ∧ c ≠ "define-const" := by rcases h1 with rfl | rfl <;> decide
           obtain ⟨h2, h3⟩ := option_nothing args h1
-          rw [tame_notations hc, h2, h3, List.append_nil, List.append_nil]
-          rw [unary_head (head_word hc).2.2.2.1]
+          rw [tame_command hc.1 hc.2, h2, h3, List.append_nil, List.append_nil]
+          rw [unary_head (head_word hc.1).2.2.2.1]
           generalize (ofSexps args).map (termNotations cons d) = args'
           refine Gives'.bind gives_any fun symbols _ => ?_
           rcases h1 with rfl | rfl
@@ -670,9 +919,9 @@ theorem prepare_ok {text : String} {xs : List Sexp} (hr : Telos.readSexps text =
         split at hx <;> try contradiction
         rename_i c
         simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_cons, List.not_mem_nil, or_false] at hx
-        have hc : c ∈ heads := by rcases hx with rfl | rfl | rfl | rfl | rfl <;> decide
-        rw [tame_notations hc]
-        rw [unary_head (head_word hc).2.2.2.1]
+        have hc : c ∈ heads ∧ c ≠ "define-const" := by rcases hx with rfl | rfl | rfl | rfl | rfl <;> decide
+        rw [tame_command hc.1 hc.2]
+        rw [unary_head (head_word hc.1).2.2.2.1]
         refine Gives'.bind gives_any fun symbols _ => ?_
         rcases hx with rfl | rfl | rfl | rfl | rfl <;>
           exact gives_ok ⟨_, rfl, by simp [inputOf, declaring], by simp [kindOf]⟩
@@ -780,7 +1029,7 @@ theorem input_nodes {sc : Script} {ns : List Node} (h : inputAssertions sc = .ok
 /-! ## The theorem -/
 
 /-- What there is before the first command. -/
-def nothing : Env := ⟨{}, 0, false, 0, Cached []⟩
+def nothing : Env := ⟨{}, 0, 0, false, 0, fun k => Cached [] (k.1, k.2.1), fun _ _ _ => False⟩
 
 theorem good_nothing : Good nothing { cvc5Output := false } where
   globals := rfl
@@ -790,12 +1039,13 @@ theorem good_nothing : Good nothing { cvc5Output := false } where
   sorts := rfl
   interned n m h := by simp at h
   bvars k n h := by simp at h
+  expansions q u ns n h := by simp at h
 
 theorem no_entries (n : Nat) (k : String) : entries nothing.globals n k = [] := rfl
 
 theorem no_meanings (k : String) : meanings nothing {} k = [] := rfl
 
-theorem top_nothing : Top nothing false [] 0 [] [] where
+theorem top_nothing : Top nothing false [] 0 [] [] [] where
   inside := {
     sorts := {
       sorts := fun x _ => rfl
@@ -807,8 +1057,10 @@ theorem top_nothing : Top nothing false [] 0 [] [] where
     terms := fun k e h => by cases h
     binders := fun v h => by simp at h
     vars := fun v h => by simp at h
-    cached := fun _ _ => Iff.rfl
+    macros := fun x _ u ps re b h => by rw [no_meanings] at h; contradiction
+    cached := fun _ _ _ => Iff.rfl
     words := fun w _ => no_meanings w }
+  now := rfl
   real := rfl
   count := rfl
   once := fun k ds h => by cases h
@@ -816,6 +1068,8 @@ theorem top_nothing : Top nothing false [] 0 [] [] where
   symbols := fun x _ h => absurd rfl h
   names := fun x h => by simp at h
   closed := fun x s h => by cases h
+  later := fun _ _ _ _ _ => Iff.rfl
+  unused := fun _ _ _ _ h => h
 
 theorem shown_terms : ∀ {ns : List Node} {ts : List SmtTerm},
     List.Forall₂ (fun r t => ∀ n, r = .ok n → ∃ q : Read, q.term = t ∧ Shows n q)
@@ -832,11 +1086,17 @@ theorem shown_terms : ∀ {ns : List Node} {ts : List SmtTerm},
       congr 1
       exact (hq T hT).1.term
 
-/-- **Telos reads the right problem.** If Noesis reads a text, the text is of the kind that `okFile` accepts,
+/-- The scripts that the theorem covers. -/
+def okScript (xs : List Sexp) : Bool :=
+  match inlineFile okText [] xs with
+  | some xs => okFile [] [] xs
+  | none => false
+
+/-- **Telos reads the right problem.** If Noesis reads a text, the text is of the kind that `okScript` accepts,
 and Telos reads it too, then the terms that Telos solves are the assertions of the problem. -/
 theorem readScript_terms {text : String} {p : LogosTheories.Problem} {sc : Script} {ns : List Node}
     (hp : readProblem TelosTheories.naming text = some p)
-    (hc : ∀ xs, Lexer.readText .problem text = some xs → okFile [] xs = true)
+    (hc : ∀ xs, Lexer.readText .problem text = some xs → okScript xs = true)
     (h : Telos.Frontend.readScript text = .ok sc) (hn : inputAssertions sc = .ok ns) :
     ns.map TelosTheories.termOf = p.assertions := by
   simp only [readProblem, Option.bind_eq_bind, Option.bind_eq_some_iff] at hp
@@ -853,11 +1113,15 @@ theorem readScript_terms {text : String} {p : LogosTheories.Problem} {sc : Scrip
       · rename_i hb
         exact .inr ⟨rfl, by simpa using hb, (Option.some.inj he).symm⟩
     have hok := hc xs hxs
+    unfold okScript at hok
+    split at hok <;> try contradiction
+    rename_i xs' hi
+    obtain ⟨cs1, hcs1, hread1⟩ := reads_inline hi hcs hread
     unfold Telos.Frontend.readScript at h
     obtain ⟨q, hq, h⟩ := bind_ok h
-    obtain ⟨hi, hk⟩ := prepare_ok (TelosLexer.readSexps_ok (Lexer.readText_iff.mp hxs)) (okFile_tame hok) q hq
-    have hr := reads_inputs hok hcs hread top_nothing #[] _ good_nothing
-    rw [← hi, ← readInputs_eq] at hr
+    obtain ⟨hin, hk⟩ := prepare_ok (TelosLexer.readSexps_ok (Lexer.readText_iff.mp hxs)) hi (okFile_tame hok) q hq
+    have hr := reads_inputs hok hcs1 hread1 top_nothing #[] _ good_nothing
+    rw [← hin, ← readInputs_eq] at hr
     split at h
     · rename_i reads st hrun
       -- (the terms are as many as the items, or Telos refuses the script)

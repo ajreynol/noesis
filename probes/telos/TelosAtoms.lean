@@ -100,12 +100,86 @@ inductive Part : Entry → Kind → Telos.Const → Prop
 def Runs (k : Kind) (c : Telos.Const) (n : Nat) (f : List LogosTheories.Variable → List Read → Option Read) : Prop :=
   ∀ {vs cs rs r}, rs.length = n → List.Forall₂ Shows cs rs → f vs rs = some r → Shows (part k c cs) r
 
+/-! ### Definitions with parameters
+
+Telos keeps the text of the body, and reads it where the function is applied: after the commands
+before the definition, and with the variables of the enclosing quantifiers still bound. -/
+
+/-- The scope of the body of a definition that is applied to `ns` in the scope `l`. -/
+def bodyScope (ps : List (String × Bool)) (l : Telos.Frontend.Elab.Scope) (ns : List Node) : Telos.Frontend.Elab.Scope :=
+  (ps.zip ns).foldl (fun m p => m.insertArg p.1.1 p.2) { binders := l.binders, quantifier := l.quantifier }
+
+/-- What Telos does for a definition that is applied to `ns`, which have the sorts of the parameters. -/
+def expansion (u : Nat) (ps : List (String × Bool)) (re : Bool) (b : Telos.Sexp) (l : Telos.Frontend.Elab.Scope)
+    (ns : List Node) : M Node := do
+  let n ← Telos.Frontend.Elab.readTerm u (bodyScope ps l ns) b
+  if re then Telos.Frontend.toReal Telos.Frontend.Elab.intern n else pure n
+
+/-- The arguments, with those that must be reals as reals. -/
+def castParams (ps : List (String × Bool)) (ns : List Node) : List Node :=
+  (ns.zip ps).map fun p => if p.2.2 then realNode p.1 else p.1
+
+/-- The tables have the same about the first `u` commands. -/
+structure Same (u : Nat) (E E' : Env) : Prop where
+  real : E'.real = E.real
+  entries : ∀ v ≤ u, ∀ k, entries E'.globals v k = entries E.globals v k
+  bvars : ∀ v ≤ u, ∀ x s n, E'.bvars (x, s, v) n ↔ E.bvars (x, s, v) n
+  expansions : ∀ v < u, ∀ ns n, E'.expansions v ns n ↔ E.expansions v ns n
+
+theorem Same.refl (u : Nat) (E : Env) : Same u E E := ⟨rfl, fun _ _ _ => rfl, fun _ _ _ _ _ => .rfl, fun _ _ _ _ => .rfl⟩
+
+theorem Same.trans {u : Nat} {E E' E'' : Env} (h : Same u E E') (h' : Same u E' E'') : Same u E E'' where
+  real := h'.real.trans h.real
+  entries v hv k := (h'.entries v hv k).trans (h.entries v hv k)
+  bvars v hv x s n := (h'.bvars v hv x s n).trans (h.bvars v hv x s n)
+  expansions v hv ns n := (h'.expansions v hv ns n).trans (h.expansions v hv ns n)
+
+theorem Same.less {u v : Nat} {E E' : Env} (h : Same u E E') (hv : v ≤ u) : Same v E E' where
+  real := h.real
+  entries w hw := h.entries w (hw.trans hv)
+  bvars w hw := h.bvars w (hw.trans hv)
+  expansions w hw := h.expansions w (Nat.lt_of_lt_of_le hw hv)
+
+/-- No variable of `vs` has a name in `names`. -/
+def Apart (names : List String) (vs : List LogosTheories.Variable) : Prop :=
+  ∃ bound : List String, (∀ x ∈ bound, x ∉ names) ∧ ∀ v ∈ vs, ∃ x ∈ bound, v.1 = native_string_lit x
+
+/-- The same for the variables that Telos has in scope. -/
+def ApartKeys (names : List String) (vs : Std.HashSet Telos.Key) : Prop :=
+  ∃ bound : List String, (∀ x ∈ bound, x ∉ names) ∧ ∀ v, vs.contains v = true → ∃ x ∈ bound, ∃ T, v = ⟨.boundVar x T⟩
+
+/-- The definition of a function with parameters is the same for both. `f` is what Noesis has for it,
+and `names` has the names of the variables that its body binds. -/
+structure Macro (E : Env) (u : Nat) (ps : List (String × Bool)) (re : Bool) (b : Telos.Sexp) (k : Nat)
+    (f : List LogosTheories.Variable → List Read → Option Read) (names : List String) : Prop where
+  before : u < E.commands
+  length : ps.length = k
+  /-- `g` takes arguments of the sorts of the parameters. -/
+  reads : ∃ g : List LogosTheories.Variable → List Read → Option Read,
+    (∀ vs rs r, f vs rs = some r → ∃ rs', g vs rs' = some r ∧
+      ∀ ns, List.Forall₂ Shows ns rs → List.Forall₂ Shows (castParams ps ns) rs') ∧
+    (∀ ks n, E.expansions u ks n ↔ ∀ ns vs rs r, ks = (ns.map Telos.Key.mk).toArray → Apart names vs →
+      List.Forall₂ Shows ns rs → g vs rs = some r → Shows n r) ∧
+    ∀ E', Same u E E' → ∀ l ns vs rs r, ApartKeys names l.binders → Apart names vs → List.Forall₂ Shows ns rs →
+      g vs rs = some r → Yields E' (expansion u ps re b l ns) (Shows · r)
+
+/-- What later commands bring does not change a definition. -/
+theorem Macro.later {E E' : Env} {u : Nat} {ps : List (String × Bool)} {re : Bool} {b : Telos.Sexp} {k : Nat}
+    {f : List LogosTheories.Variable → List Read → Option Read} {names : List String} (h : Macro E u ps re b k f names)
+    (hs : Same E.commands E E') (hc : E.commands ≤ E'.commands) : Macro E' u ps re b k f names where
+  before := Nat.lt_of_lt_of_le h.before hc
+  length := h.length
+  reads := by
+    obtain ⟨g, h1, h2, h3⟩ := h.reads
+    exact ⟨g, h1, fun ks n => (hs.expansions u h.before ks n).trans (h2 ks n), fun E'' h' =>
+      h3 E'' ((hs.less (Nat.le_of_lt h.before)).trans h')⟩
+
 /-- Telos and Noesis have the same for a name. Telos may also have a sort of that name. -/
 def Stands (es : List Entry) : Option Item → Prop
   | none => ∀ e ∈ es, e.isSort = true
-  | some (.value r) => ∃ n, es = [.term n] ∧ Symbol n ∧ Shows n r
+  | some (.value r) => ∃ n, es = [.term n] ∧ (Symbol n ∨ ∀ A B, r.sort ≠ .FunType A B) ∧ Shows n r
   | some (.term r) => (∃ n, es = [.term n] ∧ Shows n r) ∨ ∃ e k c, es = [e] ∧ Part e k c ∧ Shows (part k c []) r
-  | some (.function n f) => ∃ e k c, es = [e] ∧ Part e k c ∧ Runs k c n f
+  | some (.function n f) => (∃ e k c, es = [e] ∧ Part e k c ∧ Runs k c n f) ∨ ∃ u ps re b, es = [.macro u ps re b]
 
 /-- `(_ is C)` is the tester of the constructor that Telos has for `C`. -/
 def Tests (es : List Entry) (i : Item) : Prop :=
@@ -124,6 +198,9 @@ structure InScope (E : Env) (scope : SortScope) (sc : LogosTheories.Scope) (l : 
   terms : Terms l
   binders : ∀ v, l.binders.contains v = true → ∃ x ∈ bound, ∃ T, v = ⟨.boundVar x T⟩
   vars : ∀ v ∈ sc.binders, ∃ x ∈ bound, v.1 = native_string_lit x
+  macros : ∀ x, Name x → ∀ u ps re b, meanings E l (key x) = [.macro u ps re b] → ∃ k f names,
+    sc.items.lookup x = some (.function k f) ∧ Macro E u ps re b k f names ∧ (∀ y ∈ names, y ∈ bound) ∧
+      Apart names sc.binders ∧ ApartKeys names l.binders
 
 variable {E : Env} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
   {bound : List String}

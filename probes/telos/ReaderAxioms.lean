@@ -5,7 +5,8 @@ import TelosScript
 open Noesis
 
 run_cmd Lean.Elab.Command.liftCoreM do
-  for thm in #[``TelosLexer.readSexps_ok, ``TelosTerms.yields_term, ``TelosInputs.reads_inputs,
+  for thm in #[``TelosLexer.readSexps_ok, ``TelosTerms.yields_term, ``TelosDefinitions.moves_macro,
+      ``TelosInputs.reads_inputs, ``SortDefinitions.reads_inline,
       ``TelosScript.prepare_ok, ``TelosScript.readScript_terms] do
     let axioms ← Lean.collectAxioms thm
     for ax in axioms do
@@ -15,7 +16,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
 
 /-- Whether the theorem about Telos's reader covers a text. -/
 def covers (text : String) : Bool :=
-  (Lexer.readText .problem text).any (TelosInputs.okFile [])
+  (Lexer.readText .problem text).any TelosScript.okScript
 
 def tree := "(declare-datatypes ((Tree 0) (Forest 0))
   (((leaf) (node (val Int) (red Bool) (kids Forest))) ((nil) (cons (head Tree) (tail Forest)))))"
@@ -29,6 +30,14 @@ run_cmd do
       ("(declare-datatype E ((a) (b))) (declare-const x E) (assert (is-a x)) (check-sat)", false),
       ("(declare-datatype E ((a) (a))) (declare-const x E) (assert (= x a)) (check-sat)", false),
       ("(declare-datatype P (par (X) ((p (q X))))) (declare-const x (P Int)) (assert (= x x)) (check-sat)", false),
-      ("(define-fun f () Int 1) (assert (= f 1)) (check-sat)", false)] do
+      ("(define-fun f () Int 1) (assert (= f 1)) (check-sat)", true),
+      ("(define-const c Int 1) (assert (= c 1)) (check-sat)", true),
+      ("(define-fun f ((x Int) (y Int)) Bool (< x y)) (declare-const a Int) (assert (f a (+ a 1))) (check-sat)", true),
+      ("(define-fun f ((x Int)) Bool (exists ((y Int)) (< x y))) (assert (forall ((z Int)) (f z))) (check-sat)", true),
+      -- Telos renames the `y` of the definition here.
+      ("(define-fun f ((x Int)) Bool (exists ((y Int)) (< x y))) (assert (forall ((y Int)) (f y))) (check-sat)", false),
+      ("(define-fun-rec f ((x Int)) Int (f x)) (assert (= (f 1) 1)) (check-sat)", false),
+      ("(define-sort I () Int) (define-sort A () (Array I I)) (declare-const a A) (assert (forall ((i I)) (= (select a i) i))) (check-sat)", true),
+      ("(define-sort P (X) (Array X X)) (declare-const a (P Int)) (assert (= a a)) (check-sat)", false)] do
     unless covers text = expected do throwError "covered: {!expected}, expected {expected}: {text}"
   Lean.logInfo "the texts that the theorem covers are as expected"

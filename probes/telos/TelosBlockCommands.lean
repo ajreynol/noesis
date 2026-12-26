@@ -24,7 +24,7 @@ open TelosFields TelosSorts
 
 attribute [local instance] TelosTheories.style
 
-variable {E : Env} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen : List String}
+variable {E : Env} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen taken : List String}
   {B : List RawDatatype}
 
 /-! ## The names in a block -/
@@ -316,12 +316,12 @@ abbrev scopeAfter (B : List RawDatatype) (sorts : List (String × List (List Sor
   defines (sortNames B) (.datatype · sorts) ++ scope
 
 /-- **What a block declares, Telos and Noesis have the same for.** -/
-theorem Top.block (h : Top E real scope n items seen) (hB : BlockOk seen B)
+theorem Top.block (h : Top E real scope n items seen taken) (hB : BlockOk seen B)
     {sorts : List (String × List (List SortExpr))} {new : List (String × Item)} (hi : ItemsOf B sorts new)
     (hd : (new.map (·.1)).Nodup) {fields : List (List (List TypeNode))}
     (hT : ∀ i d, B[i]? = some d → IsSort (telosSort B fields i) (.datatype (nameOf d.1) sorts)) :
     Top (declared E (keyed (newIn B fields)) n (scopeAfter B sorts scope)) real (scopeAfter B sorts scope) n
-      (new.reverse ++ items) (blockNames B ++ seen) := by
+      (new.reverse ++ items) (blockNames B ++ seen) taken := by
   have hperm := newIn_names (B := B) fields
   have hmem : ∀ y, y ∈ (newIn B fields).map (·.1) ↔ y ∈ blockNames B := fun y => hperm.mem_iff
   -- The sort of a datatype for Telos is the one for Noesis.
@@ -367,6 +367,7 @@ theorem Top.block (h : Top E real scope n items seen) (hB : BlockOk seen B)
     contradiction
   refine h.extend n (fun d hd => hfresh _ (hin hd)) (hperm.nodup_iff.mpr hB.nodup) (fun y hy => ?_) (fun y hn hy => ?_)
     (fun ⟨y, e⟩ he => ?_) (fun y hy i hl => ?_) (fun y s hs => ?_) (fun y => ?_)
+    fun ⟨y, e⟩ hd u ps re b he => ?_
   · rw [lookup_defines, ite_eq_right]
     intro h1
     obtain ⟨i, d, -, -, h2⟩ := hsortName h1
@@ -401,12 +402,12 @@ theorem Top.block (h : Top E real scope n items seen) (hB : BlockOk seen B)
       · rename_i q hq
         split at hq <;> try contradiction
         exact .inr ⟨_, _, _, rfl, .constructor _ _, constructor_shows .nil hq⟩
-      · exact ⟨_, _, _, rfl, .constructor _ _, fun _ hcs hr => constructor_shows hcs hr⟩
+      · exact .inl ⟨_, _, _, rfl, .constructor _ _, fun _ hcs hr => constructor_shows hcs hr⟩
     · -- A selector.
       obtain ⟨T, h2, h3⟩ := hi.selector d hdB j c k s hj hk
       refine .inr ⟨rfl, hother he rfl, _, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, ?_⟩
       rw [← hsort hm h2]
-      exact ⟨_, _, _, rfl, .selector _ _ _, fun _ hcs hr => selector_shows hcs hr⟩
+      exact .inl ⟨_, _, _, rfl, .selector _ _ _, fun _ hcs hr => selector_shows hcs hr⟩
   · -- A tester.
     rw [lookup_append] at hl
     cases h1 : new.reverse.lookup (testerName y) with
@@ -433,8 +434,13 @@ theorem Top.block (h : Top E real scope n items seen) (hB : BlockOk seen B)
       exact ⟨_, _, rfl⟩
     · exact h.closed y s hs
   · rw [List.mem_append, hmem]
+  · -- A block defines no functions.
+    obtain ⟨m, d, -, h1⟩ := mem_newIn.mp hd
+    dsimp only at he
+    subst he
+    rcases mem_newOf.mp h1 with ⟨-, h2⟩ | ⟨j, c, -, ⟨-, h2⟩ | ⟨k, s, -, -, h2⟩⟩ <;> cases h2
 
-theorem later_block (h : Top E real scope n items seen) (hB : BlockOk seen B) (sorts : List (String × List (List SortExpr))) :
+theorem later_block (h : Top E real scope n items seen taken) (hB : BlockOk seen B) (sorts : List (String × List (List SortExpr))) :
     Later scope (scopeAfter B sorts scope) := by
   have hnew : ∀ y ∈ sortNames B, scope.lookup y = none ∧ y ∉ theorySorts := by
     intro y hy
@@ -473,7 +479,7 @@ theorem _root_.Noesis.TelosDeclarations.Steps.bind {α β : Type} {T T' : Env �
     · cases he
   · trivial
 
-theorem unused_block (h : Top E real scope n items seen) (hB : BlockOk seen B) (fields : List (List (List TypeNode))) :
+theorem unused_block (h : Top E real scope n items seen taken) (hB : BlockOk seen B) (fields : List (List (List TypeNode))) :
     Unused E (blockEntries (telosNames B) (B.map toTelos) fields) := by
   have hperm := newIn_names (B := B) fields
   have hfresh : ∀ d ∈ newIn B fields, Fresh seen d.1 := by
@@ -496,9 +502,9 @@ structure BlockRead (scope : SortScope) (B : List RawDatatype) (sorts : List (St
   names : List.Forall₂ (fun (d : RawDatatype) (s : String × List (List SortExpr)) => symbolName d.1 = some s.1) B sorts
 
 /-- **Telos declares a block of datatypes as Noesis does.** -/
-theorem steps_datatypes (h : Top E real scope n items seen) (hB : BlockOk seen B)
+theorem steps_datatypes (h : Top E real scope n items seen taken) (hB : BlockOk seen B)
     {sorts : List (String × List (List SortExpr))} {new : List (String × Item)} (hr : BlockRead scope B sorts new) :
-    Steps E (fun E' => Top E' real (scopeAfter B sorts scope) n (new.reverse ++ items) (blockNames B ++ seen)) (do
+    Steps E (fun E' => Top E' real (scopeAfter B sorts scope) n (new.reverse ++ items) (blockNames B ++ seen) taken) (do
         Telos.Frontend.Elab.declareDatatypes ((telosNames B).map (·, 0)) ((B.map toTelos).map bodySexp)
         modify fun st => { st with commands := E.commands + 1 }
         pure (none : Option Node)) (· = none) := by
@@ -514,13 +520,13 @@ theorem steps_datatypes (h : Top E real scope n items seen) (hB : BlockOk seen B
         rw [List.map_cons, List.flatMap_cons]
         exact .cons_cons _ (ih.trans (List.sublist_append_right _ _))
     exact hB.nodup.sublist this
-  refine Steps.bind (steps_block (yields_fields h.inside.sorts hB.sorts hnd hB.fields h1) (unused_block h hB)) ?_
+  refine Steps.bind (steps_block h.now (yields_fields h.inside.sorts hB.sorts hnd hB.fields h1) (unused_block h hB)) ?_
   rintro E' - ⟨fields, hf, rfl⟩ -
   have hT : ∀ i d, B[i]? = some d → IsSort (telosSort B fields i) (.datatype (nameOf d.1) sorts) := fun i d hi =>
     sort_same h.inside.sorts h.closed hB.sorts hnd hB.fields h1 hr.names h2 hr.items.sort hf hi
   have key := Top.block h hB hr.items hr.nodup hT
   refine Moves.steps ?_ key
-  have := moves_next (E := E) (o := none) (es := keyed (newIn B fields)) (m := n) h.inside.cached (later_block h hB sorts)
+  have := moves_next h (o := none) (es := keyed (newIn B fields)) (m := n) (X := fun _ _ => False) (later_block h hB sorts)
   obtain rfl := h.count
   rw [newIn_keyed hB] at this ⊢
   exact this
@@ -544,27 +550,27 @@ theorem yields_heads (names : List String) : Yields E ((names.map fun x => Telos
   exact yields_pure rfl
 
 /-- `(declare-datatype x (…))` -/
-theorem moves_datatype (h : Top E real scope n items seen) {d : RawDatatype} (hB : BlockOk seen [d])
+theorem moves_datatype (h : Top E real scope n items seen taken) {d : RawDatatype} (hB : BlockOk seen [d])
     {sorts : List (String × List (List SortExpr))} {new : List (String × Item)} (hr : BlockRead scope [d] sorts new) :
-    Steps E (fun E' => Top E' real (scopeAfter [d] sorts scope) n (new.reverse ++ items) (blockNames [d] ++ seen))
+    Steps E (fun E' => Top E' real (scopeAfter [d] sorts scope) n (new.reverse ++ items) (blockNames [d] ++ seen) taken)
       (Telos.Frontend.Elab.command (.expr [.atom "declare-datatype", .atom (unquote d.1), bodySexp (toTelos d)]))
         (· = none) := by
   rw [command_eq]
-  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bindSteps fun s1 h4 => ?_
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands.trans h.now).moves.bindSteps fun s1 h4 => ?_
   dsimp only
   rw [h4, declare_datatype]
   simp only [bind_assoc, pure_bind]
   exact steps_datatypes h hB hr
 
 /-- `(declare-datatypes ((x 0) …) (…))` -/
-theorem moves_datatypes (h : Top E real scope n items seen) (hB : BlockOk seen B)
+theorem moves_datatypes (h : Top E real scope n items seen taken) (hB : BlockOk seen B)
     {sorts : List (String × List (List SortExpr))} {new : List (String × Item)} (hr : BlockRead scope B sorts new) :
-    Steps E (fun E' => Top E' real (scopeAfter B sorts scope) n (new.reverse ++ items) (blockNames B ++ seen))
+    Steps E (fun E' => Top E' real (scopeAfter B sorts scope) n (new.reverse ++ items) (blockNames B ++ seen) taken)
       (Telos.Frontend.Elab.command (.expr [.atom "declare-datatypes",
         .expr ((telosNames B).map fun x => .expr [.atom x, .atom "0"]), .expr ((B.map toTelos).map bodySexp)]))
         (· = none) := by
   rw [command_eq]
-  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bindSteps fun s1 h4 => ?_
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands.trans h.now).moves.bindSteps fun s1 h4 => ?_
   dsimp only
   rw [h4]
   unfold Telos.Frontend.Elab.command.declare

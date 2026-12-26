@@ -15,7 +15,7 @@ definition.
 
 **The goal is such a theorem for the parser of each tool**: Eremos, Kairos with Logos, and
 Telos. Noesis's own readers have one. [Eremos's](#eremos) now has one for texts without definitions
-and datatypes, and [Telos's](#teloss-parser) for texts without definitions. For the rest, Noesis
+and datatypes, and [Telos's](#teloss-parser) for most texts, also with definitions. For the rest, Noesis
 compares the terms for each file, which proves an accepted answer but not that the parser is right
 on other files.
 [What comes next](#what-comes-next) lists what is in the way.
@@ -477,7 +477,7 @@ The optional Kairos and Telos integrations use their respective verification bui
 | SMT-LIB | [`SmtLib.lean`](../Noesis/SmtLib.lean) defines `SatisfiableText` and `UnsatisfiableText`. [`Problem.readText`](../Noesis/Proof/Problem.lean) reads declarations of constants and functions, `let`, quantifiers, `assert` and `check-sat`. [`unsatisfiableText_iff`](../Noesis/Proof/ProblemAgrees.lean) connects a successful read to the first query given a `Link` | [the typed cvc5 model](../Noesis/Proof/Cvc5.lean) covers the quantifier-free fragment. The definition has no `match` or recursive definitions |
 | Eunoia | [`Eunoia.lean`](../Noesis/Eunoia.lean) defines term elaboration, including binding, macros, application sugar, literals, overloads and typed nil terminators. `noesis signature` and `noesis proof` print the terms it gives a file | `as` and list operators where the safe CPC signature needs them |
 | CPC | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) proves agreement with the grammar and elaborator. [`Standalone.lean`](../probes/kairos/Standalone.lean) proves correspondence with Kairos's model on the initial fragment | semantics for `declare-sort` and datatypes, and wider coverage of assumption terms |
-| Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text, and [the same for more theories](../probes/telos/TelosTheories.lean). [`readScript_terms`](../probes/telos/TelosScript.lean): its parser reads the right terms in a text without definitions, also with datatypes | validation of printed models |
+| Telos | [`solve_sat_correct` and `solve_unsat_correct`](../probes/telos/TelosSolver.lean) for Boolean and integer problem text, and [the same for more theories](../probes/telos/TelosTheories.lean). [`readScript_terms`](../probes/telos/TelosScript.lean): its parser reads the right terms in most texts, also with definitions and datatypes | validation of printed models |
 | Kairos | [`correct_reference`](../probes/kairos/Reference.lean) for the original Boolean/integer problem and [`refutedText_of_check`](../probes/kairos/Standalone.lean) for the standalone proof. [`check_correct`](../probes/kairos/KairosTheories.lean) for problems in more theories | broader coverage of standalone proofs |
 
 **The lexical grammar is ethos's, as far as testing can show.** The theorem
@@ -1029,28 +1029,30 @@ axiom other than `propext`, `Classical.choice` and `Quot.sound`.
 
 #### Telos's parser
 
-**Telos's parser is proved correct for texts without definitions.** They may declare datatypes that
-have no parameters. If Noesis and Telos both read such a text, then the terms that Telos solves are
-those that Noesis reads, and those [have the text's meaning](../probes/logos/Reader.lean). Lean
-checks this theorem in [`TelosScript.lean`](../probes/telos/TelosScript.lean).
+**Telos's parser is proved correct for most texts, also with definitions and datatypes.** If Noesis
+and Telos both read such a text, then the terms that Telos solves are those that Noesis reads, and
+those [have the text's meaning](../probes/logos/Reader.lean). Lean checks this theorem in
+[`TelosScript.lean`](../probes/telos/TelosScript.lean).
 
 ```lean
 theorem readScript_terms {text p sc ns} (hp : LogosTheories.readProblem naming text = some p)
-    (hc : ∀ xs, Lexer.readText .problem text = some xs → okFile [] xs = true)
+    (hc : ∀ xs, Lexer.readText .problem text = some xs → okScript xs = true)
     (h : Telos.Frontend.readScript text = .ok sc) (hn : inputAssertions sc = .ok ns) :
     ns.map termOf = p.assertions
 ```
 
 `readScript` and `inputAssertions` are Telos's own functions. `solve` does not use this theorem
-yet, and still compares. [`okFile`](../probes/telos/TelosInputs.lean) is a program that says
-whether the theorem covers a text. It leaves out:
+yet, and still compares. `okScript` is a program that says whether the theorem covers a text. It
+leaves out:
 
-- **Definitions, tuples, datatypes with parameters**, and other sorts with arguments that the text
-  declares.
+- **Tuples, datatypes and defined sorts with parameters**, and other sorts with arguments that the
+  text declares.
+- **Recursive definitions**, and a declaration of datatypes or a `set-logic` after a `define-sort`.
 - **Annotations**, `(as c T)`, the operators `divisible` and `update`, and `is-C` for a test. The
   standard's `(_ is C)` is covered.
 - **Names used twice**: by two declarations, by a quantifier inside another one, or by a
-  declaration and a theory.
+  declaration and a theory. Nor may a quantifier use a name that a quantifier in an earlier
+  `define-fun` uses. Telos then renames a variable, so that its term is another one.
 - **Logics** for which Telos and Noesis disagree on whether `1` is a real. None of the files above
   has one.
 - **Later queries.** After the first `check-sat` there may only be commands such as `get-model`,
@@ -1076,15 +1078,21 @@ The proof follows Telos through the text:
   [`TelosBlockCommands.lean`](../probes/telos/TelosBlockCommands.lean): datatypes that are declared
   together get the same sorts, also where they use each other, and so do their constructors,
   selectors and tests.
+- [`TelosDefinitions.lean`](../probes/telos/TelosDefinitions.lean): a call of a defined function
+  gives the body with the arguments in it, on both sides.
+- [`SortDefinitions.lean`](../probes/logos/SortDefinitions.lean) and
+  [`TelosSortDefinitions.lean`](../probes/telos/TelosSortDefinitions.lean): both sides read a text
+  with a `define-sort` as they read the text with that sort written out.
 - [`TelosInputs.lean`](../probes/telos/TelosInputs.lean): declarations keep the names of both
   sides together, so each assertion is the same.
 - [`TelosScript.lean`](../probes/telos/TelosScript.lean): Telos rewrites a script before it reads
-  the terms. This changes nothing in these texts, and the assertions come out in their order.
+  the terms. In these texts this only writes out the defined sorts, and the assertions come out in
+  their order.
 
-**Coverage.** `okFile` accepts 1,868 of the 2,208 files above that both read. The first command that
-it does not accept is a definition in 123 of the others, an assertion in 113 and a datatype in 33,
-of which 29 have parameters. Of the remaining 71, 37 have a command such as `get-value` after the
-`check-sat`.
+**Coverage.** `okScript` accepts 1,944 of the 2,208 files above that both read. The first command that
+it does not accept is an assertion in 137 of the others, most of them with annotations or
+`(as c T)`. In 39 it is a command such as `get-value` after the `check-sat`, in 35 a datatype, in 34
+another declaration and in 19 a definition.
 
 #### Eremos
 
@@ -1266,9 +1274,10 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
    - **Kairos and Logos.** Kairos translates a problem to Eunoia, and Logos's parser, of about
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
      Kairos also accepts mixed arithmetic without giving it a meaning.
-   - **Telos.** [This is proved](#teloss-parser) for texts without definitions, also with
-     datatypes that have no parameters. Nothing in Telos is in the way of the rest. Definitions
-     come next.
+   - **Telos.** [This is proved](#teloss-parser) for most texts, also with definitions and with
+     datatypes that have no parameters. Nothing in Telos is in the way of the rest. Terms such as
+     `(as set.empty (Set Int))`, patterns, and commands such as `get-value` come next. `solve` can
+     then use the theorem in place of the comparison.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

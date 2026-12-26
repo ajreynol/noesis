@@ -59,6 +59,8 @@ logos_reader=("$root"/probes/logos/{Theories,ReaderTerms,ReaderOperators,Reader}
 reader_syntax="$root/probes/logos/ReaderSyntax.lean"
 # How a text declares datatypes. So far only the proof about Telos's reader uses it.
 datatype_syntax="$root/probes/logos/DatatypeSyntax.lean"
+# What a text means without the sorts that it defines. Only the proof about Telos's reader uses it.
+sort_definitions="$root/probes/logos/SortDefinitions.lean"
 # The search for the instances of sort symbols, in the terms of a checker of CPC proofs.
 logos_instances="$root/probes/logos/Instances.lean"
 

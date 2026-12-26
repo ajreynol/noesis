@@ -80,22 +80,29 @@ def entries (g : Globals) (upto : Nat) (k : String) : List Entry :=
 /-- What does not change while Telos reads a term. -/
 structure Env where
   globals : Globals
+  /-- How many commands there are before the text that is read. The body of a definition is read
+  where it is used, but as after the commands before the definition. -/
   commands : Nat
+  /-- How many commands Telos has read. -/
+  now : Nat
   real : Bool
   /-- How many sorts there are. -/
   sorts : Nat
-  /-- The variables that a name and the text of a sort may stand for. -/
-  bvars : String × String → Node → Prop
+  /-- The variables that a name and the text of a sort may stand for, after so many commands. -/
+  bvars : String × String × Nat → Node → Prop
+  /-- What the definition with so many commands before it may stand for, applied to these terms. -/
+  expansions : Nat → Array Key → Node → Prop
 
 /-- The tables are right. -/
 structure Good (E : Env) (s : State) : Prop where
   globals : s.globals = E.globals
-  commands : s.commands = E.commands
+  commands : s.commands = E.now
   real : s.realNumerals = E.real
   input : s.cvc5Output = false
   sorts : s.sorts.size = E.sorts
   interned : ∀ (n m : Node), s.interned[(⟨n⟩ : Key)]? = some m → m = n
-  bvars : ∀ (k : String × String × Nat) (n : Node), s.bvars[k]? = some n → E.bvars (k.1, k.2.1) n
+  bvars : ∀ (k : String × String × Nat) (n : Node), s.bvars[k]? = some n → E.bvars k n
+  expansions : ∀ (q u : Nat) (ns : Array Key) (n : Node), s.expansions[(q, u, ns)]? = some n → E.expansions u ns n
 
 /-- What a computation gives, if the tables are right. They stay so. -/
 def Yields (E : Env) (x : M α) (P : α → Prop) : Prop :=
@@ -168,6 +175,26 @@ theorem yields_ite {c : Prop} [Decidable c] {x y : M α} {P : α → Prop} (hx :
   split
   · exact hx ‹_›
   · exact hy ‹_›
+
+theorem yields_all {ι : Type} {x : M α} {P : ι → α → Prop} (h0 : Yields E x fun _ => True)
+    (h : ∀ i, Yields E x (P i)) : Yields E x (fun a => ∀ i, P i a) := by
+  intro s hs
+  have h1 := h0 s hs
+  split <;> rename_i he <;> rw [he] at h1
+  · refine ⟨h1.1, fun i => ?_⟩
+    exact ((h i).ok hs he).2
+  · exact h1
+
+/-- The tables, for a text with only the first `u` commands before it. -/
+def Env.view (E : Env) (u : Nat) : Env := { E with commands := u }
+
+theorem Yields.view {u : Nat} {x : M α} {P : α → Prop} (h : Yields (E.view u) x P) : Yields E x P := by
+  intro s hs
+  have := h s ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩
+  split <;> rename_i he <;> rw [he] at this
+  · obtain ⟨h1, h2⟩ := this
+    exact ⟨⟨h1.globals, h1.commands, h1.real, h1.input, h1.sorts, h1.interned, h1.bvars, h1.expansions⟩, h2⟩
+  · exact ⟨this.globals, this.commands, this.real, this.input, this.sorts, this.interned, this.bvars, this.expansions⟩
 
 /-- A loop that reads one thing after another. -/
 theorem yields_mapM {γ : Type} {f : γ → M β} {R : γ → β → Prop} : ∀ {xs : List γ},

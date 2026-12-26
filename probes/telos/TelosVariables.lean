@@ -135,7 +135,7 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
       refine (yields_name _).bind fun z hz => ?_
       subst hz
       rw [ha.var, ha.canon]
-      refine Yields.bind (P := fun s0 => ∀ (k : String × String × Nat) (n : Node), s0.bvars[k]? = some n → E.bvars (k.1, k.2.1) n)
+      refine Yields.bind (P := fun s0 => ∀ (k : String × String × Nat) (n : Node), s0.bvars[k]? = some n → E.bvars k n)
         (yields_get fun s0 h0 => h0.bvars) fun s0 h0 => ?_
       -- The rest of the step, for the variable found or made.
       have hrep : ∀ T, l'.binders.contains ⟨.boundVar x T⟩ = false := by
@@ -164,7 +164,7 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
       · rename_i bv hbv
         refine (yields_pure (P := (· = bv)) rfl).bind fun bv' hbv' => ?_
         subst hbv'
-        obtain ⟨T, rfl, hT⟩ := hthis ((h2.cached _ _).mp (h0 _ _ hbv))
+        obtain ⟨T, rfl, hT⟩ := hthis ((h2.cached _ _ _).mp (h0 _ _ hbv))
         simp only [hrep, Bool.false_and, Bool.false_or, Bool.false_eq_true, ite_false]
         refine (yields_pure (P := (· = Node.boundVar x T)) rfl).bind fun bv' hbv' => ?_
         subst hbv'
@@ -172,18 +172,18 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
       · refine hread.bind fun T hT => ?_
         refine (yields_intern _).bind fun bv hbv => ?_
         subst hbv
-        refine (yields_modifyGet (P := fun m => ∀ (k : String × String × Nat) (n : Node), m[k]? = some n → E.bvars (k.1, k.2.1) n)
-          fun s1 h21 => ⟨⟨h21.globals, h21.commands, h21.real, h21.input, h21.sorts, h21.interned, by simp⟩, h21.bvars⟩).bind
+        refine (yields_modifyGet (P := fun m => ∀ (k : String × String × Nat) (n : Node), m[k]? = some n → E.bvars k n)
+          fun s1 h21 => ⟨⟨h21.globals, h21.commands, h21.real, h21.input, h21.sorts, h21.interned, by simp, h21.expansions⟩, h21.bvars⟩).bind
             fun m hm => ?_
         refine Yields.bind (P := fun _ => True) (yields_modify (fun s1 h21 => ⟨h21.globals, h21.commands, h21.real,
-          h21.input, h21.sorts, h21.interned, fun k n hk => ?_⟩) trivial) fun _ _ => ?_
+          h21.input, h21.sorts, h21.interned, fun k n hk => ?_, h21.expansions⟩) trivial) fun _ _ => ?_
         · dsimp only at hk
           rw [Std.HashMap.getElem?_insert] at hk
           split at hk
           · rename_i he
             obtain rfl := eq_of_beq he
             obtain rfl := Option.some.inj hk
-            exact (h2.cached _ _).mpr hT
+            exact (h2.cached _ _ _).mpr hT
           · exact hm k n hk
         obtain ⟨T1, h21, hT1⟩ := hthis hT
         obtain ⟨-, rfl⟩ := Node.boundVar.inj h21
@@ -199,7 +199,7 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
     cases h5
     obtain rfl := Option.some.inj h6
     refine Yields.bind (P := fun _ => True) (yields_modifyGet (fun s hs => ⟨⟨hs.globals, hs.commands, hs.real, hs.input,
-      hs.sorts, hs.interned, hs.bvars⟩, trivial⟩)) fun q _ => ?_
+      hs.sorts, hs.interned, hs.bvars, hs.expansions⟩, trivial⟩)) fun q _ => ?_
     refine (yields_mkApp _ _).bind fun bvl hbvl => ?_
     replace hbvl : bvl = binder done := by rw [hbvl, h3]; rfl
     subst hbvl

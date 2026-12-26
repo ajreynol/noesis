@@ -657,6 +657,34 @@ theorem reads_fun {x : String} {ss : List SortExpr} {s : SortExpr}
   obtain ⟨Ts, hTs, T, hT, ⟨c, item⟩, hc, p', hp', rfl⟩ := hp
   exact ⟨ss', s', Ts, T, name, c, item, p', hes, he, hTs, hT, hname, hc, ⟨rest, hrest, hp'⟩, rfl⟩
 
+/-- What is read of a definition. -/
+theorem reads_defineFun {f : String} {params : List SortedVar} {s : SortExpr} {body : Expr}
+    (h : ReadsFrom naming real scope n k items (.defineFun f params s body :: cs) p) :
+    ∃ params' s' body' name names Ts T item, ExpandsVars scope params params' ∧ Expands scope s s' ∧
+      ExpandsTerm real scope body body' ∧ symbolName f = some name ∧ SmtLib.paramNames params' = some names ∧
+      (params'.map (·.2)).mapM sort = some Ts ∧ sort s' = some T ∧ readFunction items names Ts T body' = some item ∧
+      ReadsFrom naming real scope n k ((name, item) :: items) cs p := by
+  obtain ⟨cs', hcs, hp⟩ := h
+  obtain ⟨params', s', body', rest, rfl, hes, he, hb, hrest⟩ : ∃ params' s' body' rest,
+      cs' = .defineFun f params' s' body' :: rest ∧ ExpandsVars scope params params' ∧ Expands scope s s' ∧
+      ExpandsTerm real scope body body' ∧ (expandCommands [] scope n (readNumerals real cs) = some rest ∨
+        scope = [] ∧ (readNumerals real cs).any Command.bindsSort = false ∧
+        rest = readNumerals real cs) := by
+    rcases hcs with h | ⟨h0, h1, rfl⟩
+    · simp only [readNumerals, expandCommands, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq] at h
+      obtain ⟨params', h1, s', h2, body', h3, rest, h4, rfl⟩ := h
+      exact ⟨params', s', body', rest, rfl, expands_vars (.inl h1), .inl h2, .inl h3, .inl h4⟩
+    · exact ⟨params, s, _, _, rfl, expands_vars (.inr ⟨h0, rfl⟩), .inr ⟨h0, rfl⟩, .inr ⟨h0, rfl⟩,
+        .inr ⟨h0, by simpa [readNumerals, Command.bindsSort] using h1, rfl⟩⟩
+  simp only [readCommands, Option.bind_eq_bind, Option.bind_eq_some_iff] at hp
+  obtain ⟨name, hname, hp⟩ := hp
+  split at hp
+  · contradiction
+  simp only [Option.bind_eq_some_iff] at hp
+  obtain ⟨names, hnames, Ts, hTs, T, hT, item, hi, hp⟩ := hp
+  exact ⟨params', s', body', name, names, Ts, T, item, hes, he, hb, hname, hnames, hTs, hT, hi, ⟨rest, hrest, hp⟩⟩
+
 /-- An option changes nothing, and a logic only what numerals are. -/
 theorem reads_skip {c : Command} {real' : Bool} (hs : c.bindsSort = false)
     (hn : readNumerals real (c :: cs) = c :: readNumerals real' cs)

@@ -25,7 +25,7 @@ variable {α β : Type} {E : Env}
 
 /-- `E` with the entries `es`, before the command ends. -/
 def adds (E : Env) (es : List (String × Entry)) : Env :=
-  { E with globals := es.foldl (fun g d => g.insert d.1 [(E.commands, [d.2])]) E.globals }
+  { E with globals := es.foldl (fun g d => g.insert d.1 [(E.now, [d.2])]) E.globals }
 
 /-- The entries have new names, all different. -/
 def Unused (E : Env) (es : List (String × Entry)) : Prop :=
@@ -65,11 +65,11 @@ theorem binds_bind (name : String) (e : Entry) :
   have hd := hu.1
   rw [List.map_append, List.nodup_append] at hd
   have hf : (adds E es0).globals.find? (canon name) = none := by
-    refine ((find_all (fun e => [(E.commands, [e])]) es0 E.globals hd.1).2 _ fun h => ?_).trans (hu.2 (canon name, e) (by simp))
+    refine ((find_all (fun e => [(E.now, [e])]) es0 E.globals hd.1).2 _ fun h => ?_).trans (hu.2 (canon name, e) (by simp))
     exact hd.2.2 _ h _ (by simp) rfl
   have key := moves_bind (E := adds E es0) (e := e) hf
   have : adds E (es0 ++ [(canon name, e)]) =
-      { adds E es0 with globals := (adds E es0).globals.insert (canon name) [((adds E es0).commands, [e])] } := by
+      { adds E es0 with globals := (adds E es0).globals.insert (canon name) [((adds E es0).now, [e])] } := by
     unfold adds
     rw [List.foldl_append]
     rfl
@@ -200,7 +200,7 @@ theorem binds_entries (name : String) (cs : Constructors) (T : TypeNode) : Binds
 
 /-- **What Telos does with a block of datatypes** that have no parameters. -/
 theorem steps_block {names : List String} {ctors : List Constructors} {P : List (List (List TypeNode)) → Prop}
-    (hf : Yields E (readFields E.commands names ctors) P)
+    (hc : E.now = E.commands) (hf : Yields E (readFields E.commands names ctors) P)
     (hu : ∀ fields, Unused E (blockEntries names ctors fields)) :
     Steps E (fun E' => ∃ fields, P fields ∧ E' = adds E (blockEntries names ctors fields))
       (Telos.Frontend.Elab.declareDatatypes (names.map (·, 0)) (ctors.map bodySexp)) fun _ => True := by
@@ -210,7 +210,7 @@ theorem steps_block {names : List String} {ctors : List Constructors} {P : List 
   unfold Telos.Frontend.Elab.declareDatatypes
   dsimp only
   rw [hn]
-  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands).moves.bindSteps fun s hs => ?_
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands.trans hc).moves.bindSteps fun s hs => ?_
   rw [hs]
   refine (Yields.moves (P := (· = ctors.map fun cs => (([] : List String), cs))) ?_).bindSteps fun bodies hb => ?_
   · rw [List.mapM_map]

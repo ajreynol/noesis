@@ -34,11 +34,11 @@ if [[ $theories ]]; then
   modules+=("${logos_reader[@]}" "$logos_instances" "$src/TelosTheories.lean")
   if [[ "$main" == TheoryTests ]]; then
     # Proofs about Telos's reader, which the answers do not need yet.
-    modules+=("$reader_syntax" "$datatype_syntax"
+    modules+=("$reader_syntax" "$datatype_syntax" "$sort_definitions"
       "$src"/Telos{Sexp,Lexer,State,Nodes,Operators,Table,Literals,Apply,Functions}.lean
       "$src"/Telos{Names,Typing,Atoms,Applications,Constants,Quantifiers,Scopes,Variables,Terms}.lean
       "$src"/Telos{Datatypes,Testers,Blocks,Binds,Fields,Sorts,BlockCommands}.lean
-      "$src"/Telos{Declarations,Commands,Inputs,Script}.lean)
+      "$src"/Telos{Declarations,Commands,Definitions,Inputs,SortDefinitions,Script}.lean)
   fi
 fi
 build_modules "${modules[@]}"
