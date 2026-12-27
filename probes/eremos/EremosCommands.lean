@@ -94,7 +94,7 @@ theorem read_done {s s' : Script} {action : ReadM Unit} {out : List String} (hb 
 
 /-- What is true after a command that asserts nothing. `c` says whether it defines a function. -/
 structure After (c : Bool) (s s' : Script) (cs : List Command) (p : LogosTheories.Problem) : Prop where
-  state : ∃ real scope n k items p', ReadsFrom naming real scope n k items cs p' ∧ p'.assertions = p.assertions ∧
+  state : ∃ real scope n k items p', ReadsFrom [] naming real scope n k items cs p' ∧ p'.assertions = p.assertions ∧
     Agree real scope n items s'.builder
   nodes : Grows s.builder.nodes s'.builder.nodes
   scopes : c = false → s'.builder.scopes = s.builder.scopes
@@ -158,14 +158,14 @@ theorem step_option (s : Script) (k : String) (t : Eremos.Sexp) :
 theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)} {x : Sexp}
     {c : Command} {cs : List Command} {p : LogosTheories.Problem} {s s' : Script}
     (hx : SmtLib.Syntax.command x = some c) (hc : Simple c) (hi : SameLogic c)
-    (hp : ReadsFrom naming real scope n k items (c :: cs) p) (hr : Agree real scope n items s.builder)
+    (hp : ReadsFrom [] naming real scope n k items (c :: cs) p) (hr : Agree real scope n items s.builder)
     (hlogic : setsLogic c = true → s.builder.scopes.size = 0)
     (hbar : ProperNames x) (hb : s.blocked = none) (h : runCommand s (ofSexp x) = .ok (.inl s')) :
     s'.blocked.isSome ∨ After (definesFunction c) s s' cs p := by
   replace h := runCommand_inl h
   obtain ⟨out, h⟩ := h
   -- An option that Eremos ignores.
-  have skip : ∀ (s1 : Script) (c : Bool), ReadsFrom naming real scope n k items cs p → s1.builder = s.builder →
+  have skip : ∀ (s1 : Script) (c : Bool), ReadsFrom [] naming real scope n k items cs p → s1.builder = s.builder →
       s1.asserts = s.asserts → s1.blocked = none → s1.done = .continue s' out →
       s'.blocked.isSome ∨ After c s s' cs p := by
     intro s1 c hp h1 h2 h3 h4
@@ -220,7 +220,7 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
     rcases hat with hat | hat <;> rw [hat] at h
     · cases arity with
       | zero =>
-        obtain ⟨name', hn', hp'⟩ := reads_sort hp rfl
+        obtain ⟨name', hn', hp'⟩ := reads_sort hp
         obtain rfl := Option.some.inj (hn.symm.trans hn')
         rcases read_done hb h with h | ⟨b', ha', rfl⟩
         · exact .inl h
@@ -609,7 +609,7 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
     {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)}
     {p : LogosTheories.Problem} {s : Script} {q : Eremos.Problem}, SmtLib.Syntax.problem xs = some cs →
     (∀ c ∈ cs, Covered c) → logicFirst cs = true → (cs.any setsLogic = true → s.builder.scopes.size = 0) →
-    (∀ x ∈ xs, ¬Noted x) → (∀ x ∈ xs, ProperNames x) → ReadsFrom naming real scope n k items cs p →
+    (∀ x ∈ xs, ¬Noted x) → (∀ x ∈ xs, ProperNames x) → ReadsFrom [] naming real scope n k items cs p →
     Agree real scope n items s.builder →
     s.blocked = none → (∀ a ∈ s.asserts, a < s.builder.nodes.size) →
     EremosTheories.problemOf s (xs.map ofSexp) = .ok q →
@@ -746,7 +746,7 @@ theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
   obtain ⟨xs, hxs, cs, hcs, cs', he, p', hp, h'⟩ := hp
   split at h'
   · obtain rfl := Option.some.inj h'
-    have hread : ReadsFrom naming false [] 0 0 [] cs p' := by
+    have hread : ReadsFrom [] naming false [] 0 0 [] cs p' := by
       refine ⟨cs', ?_, hp⟩
       unfold SmtLib.Syntax.resolve SmtLib.Syntax.expandSorts at he
       split at he

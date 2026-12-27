@@ -20,13 +20,14 @@ open Telos (Node Op Kind TypeNode DtDecl)
 open Telos.Frontend (unquote)
 open Telos.Frontend.Elab (M Entry canon sourceName)
 open TelosState TelosNames TelosDeclarations TelosBlocks TelosBinds TelosFields
+open TelosTables (Keeps)
 
 attribute [local instance] TelosTheories.style
 
-variable {E : Env} {scope : SortScope} {B : List RawDatatype}
+variable {W : Whole} {E : Env W} {scope : SortScope} {B : List RawDatatype}
 
 theorem yields_each {α β γ : Type} {f : α → M β} {R : β → γ → Prop} {xs : List α} {cs : List γ}
-    (h : List.Forall₂ (fun x c => Yields E (f x) (R · c)) xs cs) :
+    (h : List.Forall₂ (fun x c => Yields E (f x) (R · c)) xs cs) (hk : ∀ x, Keeps (f x) := by keeps) :
     Yields E (xs.mapM f) (fun ys => List.Forall₂ R ys cs) := by
   induction h with
   | nil => exact yields_pure .nil
@@ -65,7 +66,7 @@ theorem forall_map {α β : Type} {f : α → β} {P : α → Prop} {R : α → 
     · exact ih.2 x hx
 
 /-- **Telos reads the fields of a block as Noesis does.** -/
-theorem yields_fields (hs : SortsAgree (sortOf E) scope) (hB : ∀ d ∈ B, SortName d.1) (hd : (sortNames B).Nodup)
+theorem yields_fields (hs : SortsAgree W (sortOf E) scope) (hB : ∀ d ∈ B, SortName d.1) (hd : (sortNames B).Nodup)
     (hok : FieldsOk B) {Tsss : List (List (List SmtType))}
     (h : BlockReads (defines (sortNames B) .member ++ scope) B Tsss) :
     Yields E (readFields E.commands (telosNames B) (B.map toTelos)) (FieldsRead · Tsss) := by
@@ -110,7 +111,7 @@ theorem rows_same (hB : ∀ d ∈ B, SortName d.1) {Tsss : List (List (List SmtT
     exact Prod.ext ((congrArg datatypeName h6).trans hs.source) rfl
 
 /-- **The sorts are the same.** -/
-theorem sort_same (hs : SortsAgree (sortOf E) scope)
+theorem sort_same (hs : SortsAgree W (sortOf E) scope)
     (hc : ∀ x s, scope.lookup x = some (.defined [] s) → ∃ y block, s = .datatype y block)
     (hB : ∀ d ∈ B, SortName d.1) (hd : (sortNames B).Nodup) (hok : FieldsOk B)
     {sorts : List (String × List (List SortExpr))} {Tsss : List (List (List SmtType))}

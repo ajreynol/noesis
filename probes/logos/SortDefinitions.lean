@@ -1001,8 +1001,8 @@ theorem problem_same {ok : Defs → Sexp → Bool} : ∀ {xs xs' : List Sexp} {c
 /-- **Noesis has the same problem for the text without the defined sorts.** -/
 theorem reads_inline [LogosTheories.Dialect] {ok : Defs → Sexp → Bool} {naming : Nat → String → native_String} {real : Bool} {n k : Nat}
     {items : List (String × LogosTheories.Item)} {xs xs' : List Sexp} {cs : List Command} {p : LogosTheories.Problem}
-    (hi : inlineFile ok [] xs = some xs') (hx : problem xs = some cs) (hp : ReaderSyntax.ReadsFrom naming real [] n k items cs p) :
-    ∃ cs', problem xs' = some cs' ∧ ReaderSyntax.ReadsFrom naming real [] n k items cs' p := by
+    (hi : inlineFile ok [] xs = some xs') (hx : problem xs = some cs) (hp : ReaderSyntax.ReadsFrom [] naming real [] n k items cs p) :
+    ∃ cs', problem xs' = some cs' ∧ ReaderSyntax.ReadsFrom [] naming real [] n k items cs' p := by
   obtain ⟨es, h | ⟨h1, h2, rfl⟩, h3⟩ := hp
   · obtain ⟨cs', h4, h5⟩ := problem_inline hi hx (.refl []) h
     exact ⟨cs', h4, es, .inl h5, h3⟩

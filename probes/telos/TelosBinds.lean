@@ -18,34 +18,35 @@ open Telos (Node Op Kind TypeNode DtDecl)
 open Telos.Frontend (unquote sexpText)
 open Telos.Frontend.Elab (M Entry canon sourceName mkDt)
 open TelosState TelosNodes TelosNames TelosVariables TelosDeclarations TelosCommands TelosBlocks
+open TelosTables (Keeps)
 
-variable {α β : Type} {E : Env}
+variable {W : Whole} {α β : Type} {E : Env W}
 
 /-! ## Entries that are added one by one -/
 
 /-- `E` with the entries `es`, before the command ends. -/
-def adds (E : Env) (es : List (String × Entry)) : Env :=
+def adds (E : Env W) (es : List (String × Entry)) : Env W :=
   { E with globals := es.foldl (fun g d => g.insert d.1 [(E.now, [d.2])]) E.globals }
 
 /-- The entries have new names, all different. -/
-def Unused (E : Env) (es : List (String × Entry)) : Prop :=
+def Unused (E : Env W) (es : List (String × Entry)) : Prop :=
   (es.map (·.1)).Nodup ∧ ∀ d ∈ es, E.globals.find? d.1 = none
 
 /-- If `x` succeeds, then it has added the entries `es`, provided that their names are new. -/
-def Binds (E : Env) (x : M α) (es : List (String × Entry)) (P : α → Prop) : Prop :=
+def Binds (E : Env W) (x : M α) (es : List (String × Entry)) (P : α → Prop) : Prop :=
   ∀ es0, Unused E (es0 ++ es) → Moves (adds E es0) (adds E (es0 ++ es)) x P
 
 theorem Unused.left {es es' : List (String × Entry)} (h : Unused E (es ++ es')) : Unused E es :=
   ⟨by have := h.1; rw [List.map_append] at this; exact this.of_append_left, fun d hd => h.2 d (List.mem_append_left _ hd)⟩
 
 theorem Binds.bind {x : M α} {f : α → M β} {es es' : List (String × Entry)} {P : α → Prop} {Q : β → Prop}
-    (h : Binds E x es P) (hf : ∀ a, P a → Binds E (f a) es' Q) : Binds E (x >>= f) (es ++ es') Q := by
+    (h : Binds E x es P) (hf : ∀ a, P a → Binds E (f a) es' Q) (hk : ∀ a, Keeps (f a) := by keeps) : Binds E (x >>= f) (es ++ es') Q := by
   intro es0 hu
   rw [← List.append_assoc] at hu ⊢
   exact (h es0 hu.left).bind fun a ha => hf a ha _ hu
 
 theorem binds_yields {x : M α} {f : α → M β} {es : List (String × Entry)} {P : α → Prop} {Q : β → Prop}
-    (h : ∀ E, Yields E x P) (hf : ∀ a, P a → Binds E (f a) es Q) : Binds E (x >>= f) es Q :=
+    (h : ∀ E : Env W, Yields E x P) (hf : ∀ a, P a → Binds E (f a) es Q) (hk : ∀ a, Keeps (f a) := by keeps) : Binds E (x >>= f) es Q :=
   fun es0 hu => (h _).moves.bind fun a ha => hf a ha es0 hu
 
 theorem binds_pure {a : α} {P : α → Prop} (h : P a) : Binds E (pure a) [] P := by
@@ -76,17 +77,26 @@ theorem binds_bind (name : String) (e : Entry) :
   rw [this]
   exact key
 
-theorem binds_forIn {g : α → List (String × Entry)} : ∀ {xs : List α} {f : α → PUnit → M (ForInStep PUnit)},
-    (∀ a ∈ xs, Binds E (f a ⟨⟩) (g a) (· = .yield ⟨⟩)) →
-      Binds E (forIn xs PUnit.unit f) (xs.flatMap g) fun _ => True
-  | [], f, _ => by
+/-- The same for a loop. `C` is what is known of each element after its round. -/
+theorem binds_each {g : α → List (String × Entry)} {C : α → Prop} : ∀ {xs : List α} {f : α → PUnit → M (ForInStep PUnit)},
+    (∀ a ∈ xs, Binds E (f a ⟨⟩) (g a) fun r => r = .yield ⟨⟩ ∧ C a) → (hk : ∀ a b, Keeps (f a b) := by keeps) →
+      Binds E (forIn xs PUnit.unit f) (xs.flatMap g) fun _ => ∀ a ∈ xs, C a
+  | [], f, _, _ => by
     rw [List.forIn_nil]
-    exact binds_pure trivial
-  | x :: xs, f, h => by
+    exact binds_pure fun _ h => (List.not_mem_nil h).elim
+  | x :: xs, f, h, hk => by
     rw [List.forIn_cons, List.flatMap_cons]
-    refine (h x (.head _)).bind fun r hr => ?_
+    refine (h x (.head _)).bind fun r ⟨hr, hx⟩ => ?_
     subst hr
-    exact binds_forIn fun a ha => h a (.tail _ ha)
+    refine (binds_each (fun a ha => h a (.tail _ ha)) hk).mono fun _ hxs a ha => ?_
+    rcases List.mem_cons.mp ha with rfl | ha
+    · exact hx
+    · exact hxs a ha
+
+theorem binds_forIn {g : α → List (String × Entry)} {xs : List α} {f : α → PUnit → M (ForInStep PUnit)}
+    (h : ∀ a ∈ xs, Binds E (f a ⟨⟩) (g a) (· = .yield ⟨⟩)) (hk : ∀ a b, Keeps (f a b) := by keeps) :
+    Binds E (forIn xs PUnit.unit f) (xs.flatMap g) fun _ => True :=
+  (binds_each (C := fun _ => True) (fun a ha => (h a ha).mono fun _ hr => ⟨hr, trivial⟩) hk).mono fun _ _ => trivial
 
 /-! ## A block -/
 
@@ -110,8 +120,8 @@ def blockEntries (names : List String) (ctors : List Constructors) (fields : Lis
 def bodySexp (cs : Constructors) : Telos.Sexp :=
   .expr (cs.map fun c => .expr (.atom c.1 :: c.2.map fun f => .expr [.atom f.1, f.2]))
 
-theorem yields_all_same {γ : Type} {f : γ → M β} {g : γ → β} {xs : List γ} (h : ∀ x ∈ xs, Yields E (f x) (· = g x)) :
-    Yields E (xs.mapM f) (· = xs.map g) := by
+theorem yields_all_same {γ : Type} {f : γ → M β} {g : γ → β} {xs : List γ} (h : ∀ x ∈ xs, Yields E (f x) (· = g x))
+    (hk : ∀ x, Keeps (f x) := by keeps) : Yields E (xs.mapM f) (· = xs.map g) := by
   induction xs with
   | nil => exact yields_pure rfl
   | cons x xs ih =>
@@ -120,9 +130,8 @@ theorem yields_all_same {γ : Type} {f : γ → M β} {g : γ → β} {xs : List
     subst hy hys
     exact yields_pure rfl
 
-theorem yields_constructors (cs : Constructors) :
-    Yields E (Telos.Frontend.Elab.constructors (bodySexp cs)) (· = ([], cs)) := by
-  have key : Yields E ((cs.map fun c => Telos.Sexp.expr (.atom c.1 :: c.2.map fun f => .expr [.atom f.1, f.2])).mapM
+/-- The part of `constructors` after the parameters. -/
+theorem yields_list (cs : Constructors) : Yields E ((cs.map fun c => Telos.Sexp.expr (.atom c.1 :: c.2.map fun f => .expr [.atom f.1, f.2])).mapM
       (fun x => match x with
         | .atom c => pure (c, [])
         | .expr (.atom c :: sels) => do
@@ -131,13 +140,17 @@ theorem yields_constructors (cs : Constructors) :
             | s => throw s!"bad selector {sexpText s}"
           pure (c, sels)
         | c => throw s!"bad constructor {sexpText c}" : Telos.Sexp → M (String × List (String × Telos.Sexp)))) (· = cs) := by
-    rw [List.mapM_map]
-    refine (yields_all_same (g := id) fun c _ => ?_).mono fun a ha => by rw [ha, List.map_id]
-    change Yields E ((c.2.map fun f => Telos.Sexp.expr [.atom f.1, f.2]).mapM _ >>= _) _
-    rw [List.mapM_map]
-    refine (yields_all_same (g := id) fun f _ => yields_pure rfl).bind fun ss hs => ?_
-    rw [hs, List.map_id]
-    exact yields_pure rfl
+  rw [List.mapM_map]
+  refine (yields_all_same (g := id) (fun c _ => ?_) fun c => by dsimp only [Function.comp]; keeps).mono fun a ha =>
+    by rw [ha, List.map_id]
+  change Yields E ((c.2.map fun f => Telos.Sexp.expr [.atom f.1, f.2]).mapM _ >>= _) _
+  rw [List.mapM_map]
+  refine (yields_all_same (g := id) (fun f _ => yields_pure rfl) fun f => by keeps).bind fun ss hs => ?_
+  rw [hs, List.map_id]
+  exact yields_pure rfl
+
+theorem yields_constructors (cs : Constructors) :
+    Yields E (Telos.Frontend.Elab.constructors (bodySexp cs)) (· = ([], cs)) := by
   unfold Telos.Frontend.Elab.constructors bodySexp
   dsimp only
   split
@@ -149,7 +162,7 @@ theorem yields_constructors (cs : Constructors) :
     subst hx
     dsimp only
     refine yields_ite (fun h => absurd h (by simp)) fun _ => ?_
-    refine Yields.bind (P := (· = cs)) key fun a ha => ?_
+    refine Yields.bind (P := (· = cs)) (yields_list cs) fun a ha => ?_
     subst ha
     exact yields_pure rfl
 
@@ -214,7 +227,7 @@ theorem steps_block {names : List String} {ctors : List Constructors} {P : List 
   rw [hs]
   refine (Yields.moves (P := (· = ctors.map fun cs => (([] : List String), cs))) ?_).bindSteps fun bodies hb => ?_
   · rw [List.mapM_map]
-    exact yields_all_same fun cs _ => yields_constructors cs
+    exact yields_all_same (fun cs _ => yields_constructors cs) fun cs => TelosTables.keeps_constructors _
   subst hb
   refine (Yields.moves (P := fun _ => True) (Yields.mono (yields_forIn (I := fun (rest : List ((String × Nat) × List String × Constructors)) _ =>
     ∀ x ∈ rest, x.1.2 = 0 ∧ x.2.1 = []) ?_ ?_) fun _ _ => trivial)).bindSteps

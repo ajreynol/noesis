@@ -24,7 +24,7 @@ open TelosApplications TelosConstants TelosQuantifiers TelosScopes TelosVariable
 
 attribute [local instance] TelosTheories.style
 
-variable {E E' : Env} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen taken : List String}
+variable {W : Whole} {E E' : Env W} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen taken : List String}
 
 theorem moves_bind {name : String} {e : Entry} (hf : E.globals.find? (canon name) = none) :
     Moves E { E with globals := E.globals.insert (canon name) [(E.now, [e])] } (Telos.Frontend.Elab.bind name e)
@@ -40,7 +40,7 @@ theorem moves_bind {name : String} {e : Entry} (hf : E.globals.find? (canon name
   · simp at h
   refine moves_ite (fun h => ?_) fun _ => ?_
   · simp at h
-  exact moves_modify fun s hs => ⟨by rw [← hs.globals], hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩
+  exact moves_modify fun s hs => ⟨by rw [← hs.globals], hs.commands, hs.real, hs.input, hs.sorts, hs.named, hs.interned, hs.bvars, hs.expansions⟩
 
 /-- The name that is declared, if the theorem covers it: it is new, and Telos reads it so. -/
 def okNew (seen : List String) (a : String) : Option String :=
@@ -60,11 +60,11 @@ theorem okNew_ok {a x : String} (h : okNew seen a = some x) : okBind a = true �
 
 /-- The next command. -/
 theorem moves_next (h : Top E real scope n items seen taken) {o : Option Node} {scope' : SortScope}
-    {es : List (String × Entry)} {m : Nat} {X : Array Telos.Key → Node → Prop} (hl : Later scope scope') :
+    {es : List (String × Entry)} {m : Nat} {X : Array Telos.Key → Node → Prop} (hl : Later W scope scope') :
     Moves { E with globals := es.foldl (fun g d => g.insert d.1 [(E.now, [d.2])]) E.globals, sorts := m } (declared E es m scope' X)
       (do modify fun st => { st with commands := E.commands + 1 }; pure o) (· = o) := by
   refine (moves_modify (E' := declared E es m scope' X) fun s hs => ?_).bind fun _ _ => (yields_pure rfl).moves
-  refine ⟨hs.globals.trans (by unfold declared; dsimp only; rw [h.now]), rfl, hs.real, hs.input, hs.sorts, hs.interned, fun k n hk => ?_, fun q u ns n hk => ?_⟩
+  refine ⟨hs.globals.trans (by unfold declared; dsimp only; rw [h.now]), rfl, hs.real, hs.input, hs.sorts, hs.named, hs.interned, fun k n hk => ?_, fun q u ns n hk => ?_⟩
   · change if k.2.2 ≤ E.commands then _ else _
     split
     · exact hs.bvars k n hk
@@ -222,12 +222,12 @@ theorem moves_logic (h : Top E real scope n items [] taken) (l : String) :
   simp only [bind_assoc, pure_bind]
   refine Moves.steps (E' := { E with real := telosReal l, commands := E.commands + 1, now := E.commands + 1 }) ?_ ?_
   · refine (moves_modify (E := E) (E' := { E with real := telosReal l }) fun s hs =>
-      by exact ⟨hs.globals, hs.commands, rfl, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩).bind fun _ _ => ?_
+      by exact ⟨hs.globals, hs.commands, rfl, hs.input, hs.sorts, hs.named, hs.interned, hs.bvars, hs.expansions⟩).bind fun _ _ => ?_
     refine (moves_modify (E := { E with real := telosReal l }) (E' := { E with real := telosReal l, commands := E.commands + 1, now := E.commands + 1 }) fun s hs =>
-      by exact ⟨hs.globals, rfl, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩).bind fun _ _ => (yields_pure rfl).moves
+      by exact ⟨hs.globals, rfl, hs.real, hs.input, hs.sorts, hs.named, hs.interned, hs.bvars, hs.expansions⟩).bind fun _ _ => (yields_pure rfl).moves
   · exact h.logic _
 
-theorem moves_sort (h : Top E real scope n items seen taken) {a x : String} (hb : okBind a = true)
+theorem moves_sort (hl : W.listed = none) (h : Top E real scope n items seen taken) {a x : String} (hb : okBind a = true)
     (hx : symbolName a = some x) (hn : x ∉ seen) (ht : x ∉ theorySorts) :
     Steps E (fun E' => Top E' real ((x, .declared n) :: scope) (n + 1) items (x :: seen) taken)
       (Telos.Frontend.Elab.command (.expr [.atom "declare-sort", .atom (unquote a), .atom "0"])) (· = none) := by
@@ -241,11 +241,12 @@ theorem moves_sort (h : Top E real scope n items seen taken) {a x : String} (hb 
   rw [h4, declare_sort]
   unfold newSort
   simp only [bind_assoc, pure_bind]
-  refine (yields_get (P := fun s => s.sorts.size = n) fun s hs => hs.sorts.trans h.count).moves.bind fun s2 h5 => ?_
+  refine (yields_get (P := fun s => s.sorts.size = n) fun s hs => (hs.sorts hl).trans h.count).moves.bind fun s2 h5 => ?_
   rw [h5]
   refine (moves_modify (E := E) (E' := { E with sorts := n + 1 }) fun s hs =>
       by
-        exact ⟨hs.globals, hs.commands, hs.real, hs.input, by rw [Array.size_push, hs.sorts, h.count], hs.interned, hs.bvars, hs.expansions⟩).bind fun _ _ => ?_
+        exact ⟨hs.globals, hs.commands, hs.real, hs.input, fun _ => by rw [Array.size_push, hs.sorts hl, h.count], hs.named,
+          hs.interned, hs.bvars, hs.expansions⟩).bind fun _ _ => ?_
   have hf := h.fresh ha.name hn
   rw [← ha.canon] at hf
   refine (moves_bind (E := { E with sorts := n + 1 }) hf).bind fun _ _ => ?_
@@ -253,5 +254,83 @@ theorem moves_sort (h : Top E real scope n items seen taken) {a x : String} (hb 
     (X := fun _ _ => False) h2
   rw [ha.canon] at this ⊢
   exact this
+
+theorem newSort_eq (x : String) (k : Nat) : newSort x k = (do
+    let i ← (do
+      let i := (← get).sorts.size + 1
+      modify fun st => { st with
+        sorts := st.sorts.push (x, []),
+        declaredSorts := if k == 0 then st.declaredSorts.push (x, i) else st.declaredSorts }
+      pure i : M Nat)
+    let _ ← Telos.Frontend.Elab.bind x (if k == 0 then .sort (.sort i) else .sortCons i k)
+    pure none) := by
+  unfold newSort
+  simp only [bind_assoc, pure_bind]
+
+/-- With a list of instances, a declared sort has some number in Telos, and the list has it. -/
+theorem moves_family {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) (h : Top E real scope n items seen taken)
+    {a x k : String} {m : Nat} (hb : okBind a = true) (hx : symbolName a = some x) (hn : x ∉ seen) (ht : x ∉ theorySorts)
+    (hk : k.toNat? = some m) :
+    Steps E (fun E' => Top E' real ((x, .instances (is.filter (·.symbol = x))) :: scope) n items (x :: seen) taken)
+      (Telos.Frontend.Elab.command (.expr [.atom "declare-sort", .atom (unquote a), .atom k])) (· = none) := by
+  obtain ⟨x', hx', ha, -⟩ := okBind_ok hb
+  obtain rfl := Option.some.inj (hx'.symm.trans hx)
+  rw [command_eq]
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands.trans h.now).moves.bindSteps fun s1 h4 => ?_
+  dsimp only
+  rw [h4, declare_sort', hk]
+  dsimp only
+  rw [newSort_eq, bind_assoc]
+  have first : Moves E E (do
+      let i := (← get).sorts.size + 1
+      modify fun st => { st with
+        sorts := st.sorts.push (unquote a, []),
+        declaredSorts := if m == 0 then st.declaredSorts.push (unquote a, i) else st.declaredSorts }
+      pure i : M Nat) fun i => Makes W x' (if m == 0 then .sort (.sort i) else .sortCons i m) := by
+    intro s hs hw
+    refine ⟨⟨hs.globals, hs.commands, hs.real, hs.input, fun h => by rw [hl] at h; contradiction, hs.named, hs.interned,
+      hs.bvars, hs.expansions⟩, ?_⟩
+    have h5 := hw.sorts s.sorts.size (unquote a, []) (by simp)
+    split
+    · rename_i h6
+      have h7 := hw.declared s.declaredSorts.size (unquote a, s.sorts.size + 1) (by simp [h6])
+      exact .sort (.declared h7 ha.canon)
+    · exact .declared h5 ha.canon
+  refine first.bindSteps fun i hi => ?_
+  simp only [bind_assoc, pure_bind]
+  have hf := h.fresh ha.name hn
+  rw [← ha.canon] at hf
+  obtain rfl := h.count
+  obtain ⟨h6, h7⟩ := h.family hl hb hx hn ht hi
+  refine Moves.steps ((moves_bind hf).bind fun _ _ => ?_) h6
+  have := moves_next h (o := none) (es := [(canon (unquote a), if m == 0 then .sort (.sort i) else .sortCons i m)]) (m := E.sorts)
+    (X := fun _ _ => False) h7
+  rw [ha.canon] at this ⊢
+  exact this
+
+/-- Telos numbers its declared sorts itself. So if one is declared, then the list has a declared sort. -/
+theorem moves_uncounted {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) (hi : ∀ i ∈ is, i.block ≠ [])
+    (h : Top E real scope n items seen taken) {x k : String} (hk : k.toNat? = some 0) :
+    Steps E (fun _ => False) (Telos.Frontend.Elab.command (.expr [.atom "declare-sort", .atom x, .atom k])) (· = none) := by
+  rw [command_eq]
+  refine (yields_get (P := fun s => s.commands = E.commands) fun s hs => hs.commands.trans h.now).moves.bindSteps fun s1 h4 => ?_
+  dsimp only
+  rw [h4, declare_sort', hk]
+  dsimp only
+  rw [newSort_eq, bind_assoc]
+  have first : Moves E E (do
+      let i := (← get).sorts.size + 1
+      modify fun st => { st with
+        sorts := st.sorts.push (x, []),
+        declaredSorts := if 0 == 0 then st.declaredSorts.push (x, i) else st.declaredSorts }
+      pure i : M Nat) fun _ => False := by
+    intro s hs hw
+    have h5 := hw.declared s.declaredSorts.size (x, s.sorts.size + 1) (by simp)
+    obtain ⟨-, i, h6, -, -, -, h7⟩ := (W.fits is hl).listed _ _ _ (.declared h5 rfl)
+    unfold SmtLib.Syntax.Instance.sort at h7
+    rw [List.isEmpty_eq_false_iff.mpr (hi i h6)] at h7
+    obtain ⟨rows, -, h7⟩ := DatatypeSyntax.read_datatype h7
+    simp [TypeNode.asTy] at h7
+  exact first.bindSteps fun _ hf => hf.elim
 
 end Noesis.TelosCommands

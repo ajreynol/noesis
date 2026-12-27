@@ -94,8 +94,10 @@ logos_bridge="$root/probes/logos/LogosBridge.lean"
 logos_reader=("$root"/probes/logos/{Theories,ReaderTerms,ReaderOperators,Reader}.lean)
 # What the proofs about the readers of Telos and Eremos share.
 reader_syntax="$root/probes/logos/ReaderSyntax.lean"
-# How a text declares datatypes. So far only the proof about Telos's reader uses it.
+# How a text declares datatypes. The proofs about the readers of Telos and Eremos use it.
 datatype_syntax="$root/probes/logos/DatatypeSyntax.lean"
+# The same for datatypes with parameters. Only the proof about Telos's reader uses it.
+generic_syntax="$root/probes/logos/GenericSyntax.lean"
 # What a text means without the sorts that it defines. Only the proof about Telos's reader uses it.
 sort_definitions="$root/probes/logos/SortDefinitions.lean"
 # The search for the instances of sort symbols, in the terms of a checker of CPC proofs.

@@ -23,10 +23,11 @@ open Telos.Frontend.Elab (M Entry canon opTable resolveOp readArgs app)
 attribute [local irreducible] opTable
 
 open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosDatatypes TelosNames TelosAtoms
+open TelosTables (Keeps)
 
 attribute [local instance] TelosTheories.style
 
-variable {E : Env} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
+variable {W : Whole} {E : Env W} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
   {bound : List String}
 
 /-! ## Loops -/
@@ -35,29 +36,29 @@ variable {E : Env} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Fro
 theorem yields_loop {α β : Type} {I : List α → β → Prop} : ∀ {xs : List α} {init : β}
     {f : (a : α) → a ∈ xs → β → M (ForInStep β)}, I xs init →
     (∀ a rest b (ha : a ∈ xs), I (a :: rest) b → Yields E (f a ha b) (fun s => ∃ b', s = .yield b' ∧ I rest b')) →
-    Yields E (forIn' xs init f) (I [])
-  | [], init, f, h0, _ => by rw [List.forIn'_nil]; exact yields_pure h0
-  | x :: xs, init, f, h0, h => by
+    (hk : ∀ a ha b, Keeps (f a ha b) := by keeps) → Yields E (forIn' xs init f) (I [])
+  | [], init, f, h0, _, _ => by rw [List.forIn'_nil]; exact yields_pure h0
+  | x :: xs, init, f, h0, h, hk => by
     rw [List.forIn'_cons]
-    refine (h x xs init (by simp) h0).bind fun s hs => ?_
+    refine (h x xs init (by simp) h0).bind (fun s hs => ?_) fun _ => by keeps [hk _ _ _]
     obtain ⟨b', rfl, hb⟩ := hs
-    exact yields_loop hb fun a rest b ha hi => h a rest b (List.mem_cons_of_mem _ ha) hi
+    exact yields_loop hb (fun a rest b ha hi => h a rest b (List.mem_cons_of_mem _ ha) hi) fun _ _ _ => hk _ _ _
 
 /-- A change to the parts of the state that the theorem does not mention. -/
 theorem yields_before {f : Telos.Frontend.Elab.State → Array Node} :
     Yields E (modify fun s => { s with before := f s }) (fun _ => True) :=
-  yields_modify (fun _ hs => ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩)
+  yields_modify (fun _ hs => ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.named, hs.interned, hs.bvars, hs.expansions⟩)
     trivial
 
 theorem yields_readArgs {ts : List Telos.Sexp} {rs : List Read} {read : (t : Telos.Sexp) → t ∈ ts → M Node}
-    (h : List.Forall₂ (fun t r => ∀ ht, Yields E (read t ht) (Shows · r)) ts rs) :
+    (h : List.Forall₂ (fun t r => ∀ ht, Yields E (read t ht) (Shows · r)) ts rs) (hk : ∀ t ht, Keeps (read t ht) := by keeps) :
     Yields E (readArgs ts read) (fun cs => List.Forall₂ Shows cs.toList rs) := by
   unfold readArgs
   refine (yields_get (P := fun _ => True) fun _ _ => trivial).bind fun s _ => ?_
   dsimp only
-  refine Yields.bind (P := fun cs => List.Forall₂ Shows cs.toList rs) ?_ fun cs hcs => ?_
+  refine Yields.bind (P := fun cs => List.Forall₂ Shows cs.toList rs) ?_ (fun cs hcs => ?_)
   · refine (yields_loop (I := fun rest cs => ∃ rs1 rs2, List.Forall₂ Shows cs.toList rs1 ∧
-      List.Forall₂ (fun t r => ∀ ht, Yields E (read t ht) (Shows · r)) rest rs2 ∧ rs = rs1 ++ rs2) ?_ ?_).mono ?_
+      List.Forall₂ (fun t r => ∀ ht, Yields E (read t ht) (Shows · r)) rest rs2 ∧ rs = rs1 ++ rs2) ?_ ?_ fun _ _ _ => by keeps [hk _ _]).mono ?_
     · exact ⟨[], rs, by simp, h, rfl⟩
     · rintro a rest cs ha ⟨rs1, rs2, h1, h2, rfl⟩
       obtain _ | ⟨h3, h4⟩ := h2
@@ -107,8 +108,10 @@ theorem yields_macro (hs : InScope E scope sc l bound) {f x : String} {r : Read}
       M Node}
     {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
     (hexp : ∀ u h l b, expand u h l b = Telos.Frontend.Elab.readTerm u l b)
-    (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs) :
+    (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs)
+    (hk : ∀ l t ht, Keeps (read l t ht) := by keeps) :
     Yields E (app E.commands l (.atom (unquote f)) xs read expand) (Shows · r) := by
+  have hk' : ∀ u h l b, Keeps (expand u h l b) := fun u h l b => hexp u h l b ▸ TelosTables.keeps_readTerm u l b
   obtain ⟨k, g0, names, hl, hM, -, hA, hK⟩ := hs.macros x hf.name u ps re b hm
   obtain rfl := Option.some.inj (hl.symm.trans hi)
   simp only [LogosTheories.Item.applyTo] at hr
@@ -149,10 +152,10 @@ theorem yields_macro (hs : InScope E scope sc l bound) {f x : String} {r : Read}
         pure n) (Shows · r) := by
     intro n hn
     refine (yields_modifyGet (P := fun m => ∀ (q u : Nat) (ns : Array Telos.Key) (n : Node), m[(q, u, ns)]? = some n →
-      E.expansions u ns n) fun s hs => ⟨⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars,
+      E.expansions u ns n) fun s hs => ⟨⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.named, hs.interned, hs.bvars,
         by simp⟩, hs.expansions⟩).bind fun m hm => ?_
     refine Yields.bind (P := fun _ => True) (yields_modify (fun s hs => ⟨hs.globals, hs.commands, hs.real, hs.input,
-      hs.sorts, hs.interned, hs.bvars, fun q u' ns n' hq => ?_⟩) trivial) fun _ _ => yields_pure ?_
+      hs.sorts, hs.named, hs.interned, hs.bvars, fun q u' ns n' hq => ?_⟩) trivial) fun _ _ => yields_pure ?_
     · dsimp only at hq
       rw [Std.HashMap.getElem?_insert] at hq
       split at hq
@@ -181,8 +184,10 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
       M Node}
     {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
     (hexp : ∀ u h l b, expand u h l b = Telos.Frontend.Elab.readTerm u l b)
-    (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs) :
+    (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs)
+    (hk : ∀ l t ht, Keeps (read l t ht) := by keeps) :
     Yields E (app E.commands l (.atom (unquote f)) xs read expand) (Shows · r) := by
+  have hk' : ∀ u h l b, Keeps (expand u h l b) := fun u h l b => hexp u h l b ▸ TelosTables.keeps_readTerm u l b
   obtain ⟨ha, htuple, -, -⟩ := okSymbol_ok hok hx
   by_cases hmac : ∃ u ps re b, meanings E l (key x) = [.macro u ps re b]
   · obtain ⟨u, ps, re, b, hm⟩ := hmac
@@ -211,21 +216,21 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
     replace ho := ho (by rw [hl]; simp)
     -- Telos has one meaning for the name, and applies it.
     obtain ⟨e, h1, h2, h3⟩ : ∃ e, meanings E l (canon (unquote f)) = [e] ∧
-        ((∃ n, e = .term n) ∨ ∃ k c, Part e k c) ∧ ∀ {cs : Array Node}, List.Forall₂ Shows cs.toList rs →
-          ∃ m, Yields E (Telos.Frontend.Elab.applyEntry (unquote f) e cs) (· = m) ∧ Shows m r := by
+        ((∃ n, e = .term n) ∨ isPart e = true) ∧ ∀ {cs : Array Node}, List.Forall₂ Shows cs.toList rs →
+          Yields E (Telos.Frontend.Elab.applyEntry (unquote f) e cs) (Shows · r) := by
       cases i with
       | function n g =>
-        obtain ⟨e, k, c, h1, h2, h3⟩ := hi.resolve_right (ha.canon ▸ hmac)
+        obtain ⟨e, h1, h2, h3⟩ := hi.resolve_right (ha.canon ▸ hmac)
         simp only [LogosTheories.Item.applyTo] at hr
         split at hr <;> try contradiction
         rename_i hlen
-        exact ⟨e, h1, .inr ⟨k, c, h2⟩, fun hcs => ⟨_, yields_part h2 _ _ _, h3 hlen hcs hr⟩⟩
+        exact ⟨e, h1, .inr h2, fun hcs => h3 E _ hlen hcs hr⟩
       | constructor v n g =>
-        obtain ⟨e, k, c, h1, h2, h3, -⟩ := hi
+        obtain ⟨e, h1, h2, h3, -⟩ := hi
         simp only [LogosTheories.Item.applyTo] at hr
         split at hr <;> try contradiction
         rename_i hlen
-        exact ⟨e, h1, .inr ⟨k, c, h2⟩, fun hcs => ⟨_, yields_part h2 _ _ _, h3 hlen hcs hr⟩⟩
+        exact ⟨e, h1, .inr h2, fun hcs => h3 E _ hlen hcs hr⟩
       | term r0 =>
         cases rs with
         | nil => contradiction
@@ -245,31 +250,31 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
           | cons a rest =>
             simp only [LogosTheories.Item.applyTo, LogosTheories.applyAll] at hr
             contradiction
-        refine ⟨castNode (.node .APPLY_UF n) cs, ?_, by simpa using apply_shows h2 h3 hcs hne hr⟩
+        have h4 : Shows (castNode (.node .APPLY_UF n) cs) r := by simpa using apply_shows h2 h3 hcs hne hr
         unfold Telos.Frontend.Elab.applyEntry
         dsimp only
-        exact yields_ite (fun h => absurd (by simpa using h) hne) fun _ => yields_mkApp _ _
+        exact yields_ite (fun h => absurd (by simpa using h) hne) fun _ => (yields_mkApp _ _).mono fun _ hm => hm ▸ h4
     rw [hes, h1]
     dsimp only [List.head?_cons]
     split
     · rename_i hm
       obtain rfl := Option.some.inj hm
-      rcases h2 with ⟨n, h2⟩ | ⟨k, c, h2⟩
-      · contradiction
-      · cases h2
+      rcases h2 with ⟨n, h2⟩ | h2 <;> contradiction
     refine hall.bind fun cs hcs => ?_
-    obtain ⟨m, h4, h5⟩ := h3 hcs
-    have h6 : ∀ {P : List Node → Prop}, P [m] → Yields E ([e].filterMapM fun e => (match e with
+    have h4 := h3 hcs
+    have h6 : Yields E ([e].filterMapM fun e => (match e with
         | .sort _ | .macro .. | .ptype .. | .sortCons .. => pure none
         | e => tryCatch (some <$> Telos.Frontend.Elab.applyEntry (unquote f) e cs true)
-            fun err => if [e].length == 1 then throw err else pure none : M (Option Node))) P := by
-      intro P hP
-      refine (yields_filterOne (b := m) ?_).mono fun _ h => h ▸ hP
-      rcases h2 with ⟨n, rfl⟩ | ⟨k, c, h2⟩
-      · exact Yields.tryCatch (Yields.map (h4.mono fun _ h => by rw [h])) fun _ => yields_throw
-      · cases h2 <;> exact Yields.tryCatch (Yields.map (h4.mono fun _ h => by rw [h])) fun _ => yields_throw
-    refine Yields.bind (P := (· = [m])) (h6 rfl) fun bound hb => ?_
-    subst hb
+            fun err => if [e].length == 1 then throw err else pure none : M (Option Node)))
+          fun ms => ∃ m, ms = [m] ∧ Shows m r := by
+      refine yields_filterOne' ?_
+      rcases h2 with ⟨n, rfl⟩ | h2
+      · exact Yields.tryCatch (Yields.map (h4.mono fun m hm => ⟨m, rfl, hm⟩)) fun _ => yields_throw
+      · cases e <;> first
+          | contradiction
+          | exact Yields.tryCatch (Yields.map (h4.mono fun m hm => ⟨m, rfl, hm⟩)) fun _ => yields_throw
+    refine h6.bind fun bound hb => ?_
+    obtain ⟨m, rfl, h5⟩ := hb
     rw [opTable_look, ho]
     refine Yields.bind (P := (· = none)) (Yields.tryCatch (yields_pure rfl) fun e => yields_pure rfl) fun op hop => ?_
     subst hop
@@ -375,7 +380,8 @@ theorem yields_indexed {f x : String} {is : List String} {r : Read} (hx : symbol
     {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t < sizeOf (Telos.Sexp.expr
       (.expr (.atom "_" :: .atom (unquote f) :: is.map fun i => .atom (unquote i)) :: xs)) → M Node}
     {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
-    (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs) :
+    (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs)
+    (hk : ∀ l t ht, Keeps (read l t ht) := by keeps) :
     Yields E (app E.commands l (.expr (.atom "_" :: .atom (unquote f) :: is.map fun i => .atom (unquote i))) xs
       read expand) (Shows · r) := by
   obtain ⟨k, ns, h1, h2, h3⟩ := indexed_right hx hg hw
@@ -387,10 +393,11 @@ theorem yields_indexed {f x : String} {is : List String} {r : Read} (hx : symbol
   dsimp only
   split
   · contradiction
-  · rename_i heq _
+  · rename_i heq hread
     obtain ⟨-, h4⟩ := List.cons.inj (Telos.Sexp.expr.inj heq)
     obtain ⟨h5, rfl⟩ := List.cons.inj h4
     obtain rfl := Telos.Sexp.atom.inj h5
+    obtain rfl := eq_of_heq hread
     rw [hcanon, opTable_look, h1, ite_eq_right (by simp)]
     dsimp only
     refine yields_ite (fun h => absurd h (by simp)) fun _ => ?_

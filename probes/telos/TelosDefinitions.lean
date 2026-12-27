@@ -24,7 +24,7 @@ open TelosApplications TelosConstants TelosQuantifiers TelosScopes TelosVariable
 
 attribute [local instance] TelosTheories.style
 
-variable {E E' : Env} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen taken : List String}
+variable {W : Whole} {E E' : Env W} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen taken : List String}
 
 /-! ## The sort of the reals -/
 
@@ -102,7 +102,10 @@ theorem name_real (h : Top E real scope n items seen taken) {a x : String} {s' :
             · rw [hc] at h; contradiction
             · exact h.2
           | cons => exact hsort.elim
-        | instances => exact hsort.elim
+        | instances =>
+          rcases hsort.2 with ⟨_, h, -⟩ | h
+          · rw [hc] at h; contradiction
+          · exact h.2
       constructor
       · intro hr
         obtain ⟨b, rfl, -⟩ := real_name hr
@@ -114,7 +117,10 @@ theorem name_real (h : Top E real scope n items seen taken) {a x : String} {s' :
             obtain ⟨y, block, rfl⟩ := h.closed _ _ hl
             cases h2
           | cons => exact hsort.elim
-        | instances => exact hsort.elim
+        | instances =>
+          obtain ⟨⟨is, -, rfl⟩, -⟩ := hsort
+          obtain ⟨i, -, -, -, h4⟩ := find_instance h2
+          rcases instance_sort i with ⟨_, h5⟩ | ⟨_, _, h5⟩ <;> rw [h5] at h4 <;> cases h4
       · rintro ⟨rfl, hc⟩
         exact absurd (by decide) (key hc)
   · rw [hread (fun y hy => Option.some.inj (hy.symm.trans hx)) fun _ => hx]
@@ -142,9 +148,11 @@ theorem yields_isReal (h : Top E real scope n items seen taken) {y : Sexp} {s s'
         rintro rfl
         obtain ⟨a, h4, -⟩ := real_name h3
         cases h4
-      · obtain ⟨_, _, -, -, h4⟩ := h.parts
-        generalize unquote f = g at h4
-        cases h4 <;> exact ⟨by simp, by decide +kernel⟩
+      · refine ⟨?_, by have := h.unit; simp only [units, List.contains_cons, Bool.or_eq_false_iff] at this ⊢; exact this.2⟩
+        obtain ⟨_, _, -, -, ⟨h4, -⟩ | h4⟩ := h.parts
+        · generalize unquote f = g at h4
+          cases h4 <;> simp
+        · rcases h4.read with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> simp
     rw [conv_expr hu]
     simp [hT]
   | atom a =>
@@ -271,7 +279,7 @@ theorem moves_define (h : Top E real scope n items seen taken) {a x : String} {y
   refine (yields_term h.inside ht ⟨F, F', h4, h.real ▸ h5, h6⟩).moves.bindSteps fun m hm => ?_
   refine (yields_isReal h hok hr h1 h2 (sort_read h3)).moves.bindSteps fun b hb' => ?_
   subst hb'
-  refine Moves.steps (E' := declared E [(key x', .term (castFor T m))] n scope) ?_ (h.symbol (m := castFor T m) (i := .term r') hb hx hn (.inl ⟨_, rfl, cast_shows hm h7⟩))
+  refine Moves.steps (E' := declared E [(key x', .term (castFor T m))] n scope) ?_ (h.symbol (m := castFor T m) (i := .term r') hb hx hn ⟨_, rfl, cast_shows hm h7⟩)
   have hrest : Moves E (declared E [(canon (unquote a), .term (castFor T m))] E.sorts scope) (do
       Telos.Frontend.Elab.bindNew (unquote a) (.term (castFor T m))
       modify fun st => { st with commands := E.commands + 1 }
@@ -353,9 +361,10 @@ theorem not_function (h : Top E real scope n items seen taken) {y : Sexp} {s s' 
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h3
       obtain ⟨w, -, h3⟩ := h3
       split at h3 <;> simp at h3
-    · obtain ⟨_, _, -, -, h4⟩ := h.parts
-      generalize unquote f = g at h4
-      cases h4
+    · obtain ⟨_, _, -, -, ⟨h4, -⟩ | h4⟩ := h.parts
+      · generalize unquote f = g at h4
+        cases h4
+      · rcases h4.read with ⟨_, h4⟩ | ⟨_, _, h4⟩ <;> cases h4
   | atom a =>
     obtain ⟨a', ha, rfl⟩ := Option.map_eq_some_iff.mp (show SortExpr.name <$> SmtLib.Syntax.symbol a = some s from h1)
     obtain ⟨rfl, x, hx⟩ := symbol_ok ha
@@ -391,7 +400,9 @@ theorem not_function (h : Top E real scope n items seen taken) {y : Sexp} {s s' 
         | instances =>
           have := hs.sorts x (h.names x (h.sorts x (by rw [hl]; exact Option.some_ne_none _)))
           rw [hl] at this
-          exact this.elim
+          obtain ⟨⟨is, -, rfl⟩, -⟩ := this
+          obtain ⟨i, -, -, -, rfl⟩ := find_instance h2
+          rcases instance_read h3 with ⟨_, h4⟩ | ⟨_, _, h4⟩ <;> cases h4
     · exact name h3
 
 theorem yields_params (h : Top E real scope n items seen taken) : ∀ {ps : List Sexp} {vars vars' : List SortedVar}
@@ -530,7 +541,7 @@ theorem inside_use {names : List String} (h : Inside E scope { items } {} taken)
 theorem yields_body (h : Top E real scope n items seen taken) {names : List String} {Ts : List SmtType} {T : SmtType}
     {t : Sexp} {F F' : Expr} (hx : ∀ x ∈ names, Local x) (hl : names.length = Ts.length)
     (hf : ∀ T ∈ Ts, ∀ A B, T ≠ .FunType A B) (ht : okTerm taken t = true) (h4 : SmtLib.Syntax.term t = some F)
-    (h5 : ExpandsTerm real scope F F') {E' : Env} (hs : Same E.commands E E') {l : Telos.Frontend.Elab.Scope}
+    (h5 : ExpandsTerm real scope F F') {E' : Env W} (hs : Same E.commands E E') {l : Telos.Frontend.Elab.Scope}
     {ns : List Node} {vs : List LogosTheories.Variable} {rs : List Read} {r : Read}
     (hK : ApartKeys (quantified t ++ taken) l.binders) (hA : Apart (quantified t ++ taken) vs)
     (hn : List.Forall₂ Shows ns rs) (hsort : rs.map (·.sort) = Ts)
@@ -619,7 +630,7 @@ theorem moves_macro (h : Top E real scope n items seen taken) {a x : String} {q 
     rw [ha.canon] at this ⊢
     exact this
   · simp only [List.mem_singleton, forall_eq]
-    exact .inr ⟨rfl, hsc, _, lookup_same, .inr ⟨_, _, _, _, rfl⟩⟩
+    exact .inr (.inr ⟨rfl, hsc, _, lookup_same, .inr ⟨_, _, _, _, rfl⟩⟩)
   · rwa [lookup_other (testerName_ne hfr.name)] at hj
   · simp only [List.mem_singleton, forall_eq]
     intro u ps re b he

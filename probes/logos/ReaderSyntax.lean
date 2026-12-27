@@ -643,28 +643,28 @@ theorem stringCodes_nil (n : Nat) : stringCodes n [] = [] := by cases n <;> rfl
 variable {naming : Nat → String → native_String}
 
 /-- Noesis reads the problem `p` from the commands `cs` on, where `real` says whether numerals are
-reals. A file that has no names of sorts is
+reals, and `is` lists what sort symbols make of other sorts. A file that has no names of sorts is
 left as it is. -/
-def ReadsFrom (naming : Nat → String → native_String) (real : Bool) (scope : SortScope) (n k : Nat) (items : List (String × Item))
+def ReadsFrom (is : List SmtLib.Syntax.Instance) (naming : Nat → String → native_String) (real : Bool) (scope : SortScope) (n k : Nat) (items : List (String × Item))
     (cs : List Command) (p : Problem) : Prop :=
-  ∃ cs', (expandCommands [] scope n (readNumerals real cs) = some cs' ∨
+  ∃ cs', (expandCommands is scope n (readNumerals real cs) = some cs' ∨
       scope = [] ∧ (readNumerals real cs).any Command.bindsSort = false ∧
         cs' = readNumerals real cs) ∧
     readCommands naming k items cs' = some p
 
 section
 
-variable {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)} {cs : List Command}
+variable {is : List SmtLib.Syntax.Instance} {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)} {cs : List Command}
   {p : Problem}
 
 theorem reads_const {x : String} {s : SortExpr}
-    (h : ReadsFrom naming real scope n k items (.declareConst x s :: cs) p) :
+    (h : ReadsFrom is naming real scope n k items (.declareConst x s :: cs) p) :
     ∃ s' T name c item p', Expands scope s s' ∧ sort s' = some T ∧ symbolName x = some name ∧
       declare naming k name T = some (c, item) ∧
-      ReadsFrom naming real scope n (k + 1) ((name, item) :: items) cs p' ∧ p'.assertions = p.assertions := by
+      ReadsFrom is naming real scope n (k + 1) ((name, item) :: items) cs p' ∧ p'.assertions = p.assertions := by
   obtain ⟨cs', hcs, hp⟩ := h
   obtain ⟨s', rest, rfl, he, hrest⟩ : ∃ s' rest, cs' = .declareConst x s' :: rest ∧
-      Expands scope s s' ∧ (expandCommands [] scope n (readNumerals real cs) = some rest ∨
+      Expands scope s s' ∧ (expandCommands is scope n (readNumerals real cs) = some rest ∨
         scope = [] ∧ (readNumerals real cs).any Command.bindsSort = false ∧
         rest = readNumerals real cs) := by
     rcases hcs with h | ⟨h0, h1, rfl⟩
@@ -683,15 +683,15 @@ theorem reads_const {x : String} {s : SortExpr}
   exact ⟨s', T, name, c, item, p', he, hT, hname, hc, ⟨rest, hrest, hp'⟩, rfl⟩
 
 theorem reads_fun {x : String} {ss : List SortExpr} {s : SortExpr}
-    (h : ReadsFrom naming real scope n k items (.declareFun x ss s :: cs) p) :
+    (h : ReadsFrom is naming real scope n k items (.declareFun x ss s :: cs) p) :
     ∃ ss' s' Ts T name c item p', ExpandsAll scope ss ss' ∧ Expands scope s s' ∧
       ss'.mapM sort = some Ts ∧ sort s' = some T ∧ symbolName x = some name ∧
       declare naming k name (Ts.foldr .FunType T) = some (c, item) ∧
-      ReadsFrom naming real scope n (k + 1) ((name, item) :: items) cs p' ∧ p'.assertions = p.assertions := by
+      ReadsFrom is naming real scope n (k + 1) ((name, item) :: items) cs p' ∧ p'.assertions = p.assertions := by
   obtain ⟨cs', hcs, hp⟩ := h
   obtain ⟨ss', s', rest, rfl, hes, he, hrest⟩ : ∃ ss' s' rest, cs' = .declareFun x ss' s' :: rest ∧
       ExpandsAll scope ss ss' ∧ Expands scope s s' ∧
-      (expandCommands [] scope n (readNumerals real cs) = some rest ∨
+      (expandCommands is scope n (readNumerals real cs) = some rest ∨
         scope = [] ∧ (readNumerals real cs).any Command.bindsSort = false ∧
         rest = readNumerals real cs) := by
     rcases hcs with h | ⟨h0, h1, rfl⟩
@@ -711,15 +711,15 @@ theorem reads_fun {x : String} {ss : List SortExpr} {s : SortExpr}
 
 /-- What is read of a definition. -/
 theorem reads_defineFun {f : String} {params : List SortedVar} {s : SortExpr} {body : Expr}
-    (h : ReadsFrom naming real scope n k items (.defineFun f params s body :: cs) p) :
+    (h : ReadsFrom is naming real scope n k items (.defineFun f params s body :: cs) p) :
     ∃ params' s' body' name names Ts T item, ExpandsVars scope params params' ∧ Expands scope s s' ∧
       ExpandsTerm real scope body body' ∧ symbolName f = some name ∧ SmtLib.paramNames params' = some names ∧
       (params'.map (·.2)).mapM sort = some Ts ∧ sort s' = some T ∧ readFunction items names Ts T body' = some item ∧
-      ReadsFrom naming real scope n k ((name, item) :: items) cs p := by
+      ReadsFrom is naming real scope n k ((name, item) :: items) cs p := by
   obtain ⟨cs', hcs, hp⟩ := h
   obtain ⟨params', s', body', rest, rfl, hes, he, hb, hrest⟩ : ∃ params' s' body' rest,
       cs' = .defineFun f params' s' body' :: rest ∧ ExpandsVars scope params params' ∧ Expands scope s s' ∧
-      ExpandsTerm real scope body body' ∧ (expandCommands [] scope n (readNumerals real cs) = some rest ∨
+      ExpandsTerm real scope body body' ∧ (expandCommands is scope n (readNumerals real cs) = some rest ∨
         scope = [] ∧ (readNumerals real cs).any Command.bindsSort = false ∧
         rest = readNumerals real cs) := by
     rcases hcs with h | ⟨h0, h1, rfl⟩
@@ -740,10 +740,10 @@ theorem reads_defineFun {f : String} {params : List SortedVar} {s : SortExpr} {b
 /-- An option changes nothing, and a logic only what numerals are. -/
 theorem reads_skip {c : Command} {real' : Bool} (hs : c.bindsSort = false)
     (hn : readNumerals real (c :: cs) = c :: readNumerals real' cs)
-    (he : ∀ rest, expandCommands [] scope n (c :: rest) =
-      (expandCommands [] scope n rest).bind fun rest => some (c :: rest))
+    (he : ∀ rest, expandCommands is scope n (c :: rest) =
+      (expandCommands is scope n rest).bind fun rest => some (c :: rest))
     (hr : ∀ rest, readCommands naming k items (c :: rest) = readCommands naming k items rest)
-    (h : ReadsFrom naming real scope n k items (c :: cs) p) : ReadsFrom naming real' scope n k items cs p := by
+    (h : ReadsFrom is naming real scope n k items (c :: cs) p) : ReadsFrom is naming real' scope n k items cs p := by
   obtain ⟨cs', hcs, hp⟩ := h
   rw [hn] at hcs
   rcases hcs with h | ⟨h0, h1, rfl⟩
@@ -753,24 +753,44 @@ theorem reads_skip {c : Command} {real' : Bool} (hs : c.bindsSort = false)
     exact ⟨rest, .inl h, (hr _).symm.trans hp⟩
   · exact ⟨_, .inr ⟨h0, by simpa [hs] using h1, rfl⟩, (hr _).symm.trans hp⟩
 
-theorem reads_sort {x : String} {arity : Nat}
-    (h : ReadsFrom naming real scope n k items (.declareSort x arity :: cs) p) (ha : arity = 0) :
-    ∃ name, symbolName x = some name ∧
-      ReadsFrom naming real ((name, .declared n) :: scope) (n + 1) k items cs p := by
+/-- A sort symbol gets the next number, or what the list has for it. -/
+theorem reads_declareSort {x : String} {arity : Nat}
+    (h : ReadsFrom is naming real scope n k items (.declareSort x arity :: cs) p) : ∃ name, symbolName x = some name ∧
+      ((arity = 0 ∧ ∀ i ∈ is, i.block ≠ []) ∧
+          ReadsFrom is naming real ((name, .declared n) :: scope) (n + 1) k items cs p ∨
+        (∀ i ∈ is, i.symbol = name → i.block = [] ∧ i.args.length = arity) ∧
+          ReadsFrom is naming real ((name, .instances (is.filter (·.symbol = name))) :: scope) n k items cs p) := by
   obtain ⟨cs', hcs, hp⟩ := h
   rcases hcs with h | ⟨-, h1, -⟩
   · simp only [readNumerals, expandCommands, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨name, hname, h⟩ := h
     split at h
     · contradiction
-    simp only [ha, List.not_mem_nil, false_implies, implies_true, and_self, ite_true] at h
+    split at h
+    · exact ⟨name, hname, .inl ⟨‹_›, cs', .inl h, hp⟩⟩
+    · split at h
+      · rename_i h1
+        exact ⟨name, hname, .inr ⟨fun i hi hs => h1 i (List.mem_filter.mpr ⟨hi, decide_eq_true hs⟩), cs', .inl h, hp⟩⟩
+      · contradiction
+  · simp [readNumerals, Command.bindsSort] at h1
+
+theorem reads_sort {x : String} (h : ReadsFrom [] naming real scope n k items (.declareSort x 0 :: cs) p) :
+    ∃ name, symbolName x = some name ∧
+      ReadsFrom [] naming real ((name, .declared n) :: scope) (n + 1) k items cs p := by
+  obtain ⟨cs', hcs, hp⟩ := h
+  rcases hcs with h | ⟨-, h1, -⟩
+  · simp only [readNumerals, expandCommands, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨name, hname, h⟩ := h
+    split at h
+    · contradiction
+    simp only [List.not_mem_nil, false_implies, implies_true, and_self, ite_true] at h
     exact ⟨name, hname, cs', .inl h, hp⟩
   · simp [readNumerals, Command.bindsSort] at h1
 
 theorem reads_defineSort {x : String} {s : SortExpr}
-    (h : ReadsFrom naming real scope n k items (.defineSort x [] s :: cs) p) :
+    (h : ReadsFrom is naming real scope n k items (.defineSort x [] s :: cs) p) :
     ∃ name s', symbolName x = some name ∧ s.expand scope = some s' ∧
-      ReadsFrom naming real ((name, .defined [] s') :: scope) n k items cs p := by
+      ReadsFrom is naming real ((name, .defined [] s') :: scope) n k items cs p := by
   obtain ⟨cs', hcs, hp⟩ := h
   rcases hcs with h | ⟨-, h1, -⟩
   · simp only [readNumerals, expandCommands, Option.bind_eq_bind, Option.bind_eq_some_iff, List.mapM_nil,
@@ -787,14 +807,14 @@ end
 
 /-! ## Assertions, and the end of the query -/
 
-theorem reads_assertion {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)}
+theorem reads_assertion {is : List SmtLib.Syntax.Instance} {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)}
     {cs : List Command} {p : LogosTheories.Problem} {F : SmtLib.Syntax.Expr}
-    (h : ReadsFrom naming real scope n k items (.assertion F :: cs) p) : ∃ F' r p',
+    (h : ReadsFrom is naming real scope n k items (.assertion F :: cs) p) : ∃ F' r p',
       ExpandsTerm real scope F F' ∧ readAssertion { items } F' = some r ∧ r.sort = .Bool ∧
-      ReadsFrom naming real scope n k items cs p' ∧ p.assertions = r.term :: p'.assertions := by
+      ReadsFrom is naming real scope n k items cs p' ∧ p.assertions = r.term :: p'.assertions := by
   obtain ⟨cs', hcs, hp⟩ := h
   obtain ⟨F', rest, rfl, he, hrest⟩ : ∃ F' rest, cs' = .assertion F' :: rest ∧
-      ExpandsTerm real scope F F' ∧ (expandCommands [] scope n (readNumerals real cs) = some rest ∨
+      ExpandsTerm real scope F F' ∧ (expandCommands is scope n (readNumerals real cs) = some rest ∨
         scope = [] ∧ (readNumerals real cs).any Command.bindsSort = false ∧
         rest = readNumerals real cs) := by
     rcases hcs with h | ⟨h0, h1, rfl⟩

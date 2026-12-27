@@ -256,14 +256,14 @@ theorem names_same {rs : List RawDatatype} {block : List Datatype} (h : List.For
     | cons h2 h3 => exact .cons (h1.1 ▸ h2) (ih h3)
 
 /-- What a declaration of datatypes is. -/
-theorem reads_datatypes {naming : Nat → String → native_String} {real : Bool} {scope : SortScope} {n k : Nat}
+theorem reads_datatypes {is : List SmtLib.Syntax.Instance} {naming : Nat → String → native_String} {real : Bool} {scope : SortScope} {n k : Nat}
     {items : List (String × Item)} {cs : List Command} {p : Problem} {x : Sexp} {rs : List RawDatatype} {c : Command}
     (h1 : rawBlock x = some rs) (h2 : SmtLib.Syntax.command x = some c)
-    (h : ReadsFrom naming real scope n k items (c :: cs) p) :
+    (h : ReadsFrom is naming real scope n k items (c :: cs) p) :
     ∃ names block sorts new, rs.mapM (fun d => symbolName d.1) = some names ∧
       List.Forall₂ (IsDatatype (defines names .member ++ scope)) rs block ∧
       SmtLib.Syntax.blockSorts block = some sorts ∧ datatypeItems block = some new ∧ (new.map (·.1)).Nodup ∧
-      ReadsFrom naming real (defines names (.datatype · sorts) ++ scope) n k (new.reverse ++ items) cs p := by
+      ReadsFrom is naming real (defines names (.datatype · sorts) ++ scope) n k (new.reverse ++ items) cs p := by
   obtain ⟨block, rfl, hs⟩ := says_block h1 h2
   obtain ⟨cs', hcs, hp⟩ := h
   rcases hcs with h | ⟨-, h1, -⟩

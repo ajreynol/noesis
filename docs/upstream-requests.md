@@ -199,6 +199,31 @@ Telos builds a bound variable once for each name and text of a sort. In `70accb0
 variables of the old sort if the text later stood for another one. Telos now also tells them apart by
 how many commands come before. No file that cvc5 accepts was known to be affected.
 
+## Telos: an instance that is made twice
+
+**Not reported yet.** Found with Telos `7b30394`. This file is `unsat`, as `f2` of `e` gives a
+`(P (P Int))` and its field `x` a `(P Int)`:
+
+```smt2
+(set-logic ALL)
+(declare-datatypes ((P 1) (D 0))
+  ((par (X) ((p (x X)))) ((d (f1 (P Int)) (f2 (P (P Int)))))))
+(declare-const e D)
+(declare-const z (P Int))
+(assert (= z (f1 e)))
+(assert (= z (x (f2 e))))
+(assert (not (= (f1 e) (x (f2 e)))))
+(check-sat)
+```
+
+cvc5 1.5.0 answers `unsat`. Telos refuses the file, since `an assertion is not a well-typed formula`.
+If a field of a block applies a datatype of the same block inside another one, then `instanceOf` makes
+`(P Int)` twice, with two names, and the second replaces the first in the table. The two are different
+sorts, so the last two assertions are ill-typed. No wrong answer can come of it, as far as we know.
+The proof about Telos's parser needs that each instance is made once, which `solve` checks.
+
+**Request.** In `instanceOf`, look in the table again before an instance is added to it.
+
 ## cvc5: a declared sort with a built-in name
 
 **Reported** as [cvc5#13461](https://github.com/cvc5/cvc5/issues/13461).

@@ -205,4 +205,76 @@ theorem tester_shows {i : Nat} (hcs : List.Forall₂ Shows cs rs)
     Shows (part .APPLY_TESTER (.dtCons (.datatype s d) i) cs) r :=
   build_shows (datatype_builds _ _) (right_tester i) (part_typed (by decide)) hcs rfl hr
 
+/-! ## Datatypes with parameters
+
+Noesis finds the instance from the sorts of the arguments. If Telos's node has a type, then the instance in it
+is one that the arguments fit, so it is the one that Noesis finds. -/
+
+theorem instance_term {Ts Us : List SmtType} {ts : List SmtTerm} {T : SmtType} {op : SmtLib.DatatypeOp} {t : SmtTerm}
+    (hT : T ∈ Ts) (hu : LogosTheories.usable op Us T = true) (h : LogosTheories.instanceTerm Ts op Us ts = some t) :
+    datatypeTerm T op Us ts = some t := by
+  unfold LogosTheories.instanceTerm at h
+  split at h
+  · rename_i T' he
+    have : T ∈ [T'] := he ▸ List.mem_filter.mpr ⟨hT, hu⟩
+    obtain rfl := List.mem_singleton.mp this
+    exact h
+  · contradiction
+
+variable {Ts : List SmtType}
+
+theorem right_constructors (hT : (TypeNode.datatype s d).asTy ∈ Ts) (i : Nat) : Right (LogosTheories.instanceTerm Ts (.constructor i))
+    (fun cs => some (part .APPLY_CONSTRUCTOR (.dtCons (.datatype s d) i) cs)) := by
+  intro cs Us n T t ha hn hn' ht
+  refine right_constructor i ha hn hn' (instance_term hT ?_ ht)
+  obtain rfl := Option.some.inj hn
+  obtain ⟨ts, h1, h2⟩ := part_type (by decide) hn'
+  obtain rfl := types_eq ha h1
+  unfold Node.Checked.datatypeApp at h2
+  dsimp only at h2
+  split at h2 <;> try contradiction
+  rename_i hc
+  simp only [Bool.and_eq_true, beq_iff_eq] at hc
+  rw [datatype_asTy]
+  simp only [LogosTheories.usable, fields_ok hc.1 hc.2, Sorts, decide_true]
+
+theorem right_selectors (hT : (TypeNode.datatype s d).asTy ∈ Ts) (i j : Nat) : Right (LogosTheories.instanceTerm Ts (.selector i j))
+    (fun cs => some (part .APPLY_SELECTOR (.dtSel (.datatype s d) i j) cs)) := by
+  intro cs Us n T t ha hn hn' ht
+  refine right_selector i j ha hn hn' (instance_term hT ?_ ht)
+  obtain rfl := Option.some.inj hn
+  obtain ⟨ts, h1, h2⟩ := part_type (by decide) hn'
+  obtain rfl := types_eq ha h1
+  obtain ⟨rfl, -⟩ := one_type (.inl ⟨rfl, i, j, rfl⟩) h2
+  simp [LogosTheories.usable, Sorts]
+
+theorem right_testers (hT : (TypeNode.datatype s d).asTy ∈ Ts) (i : Nat) : Right (LogosTheories.instanceTerm Ts (.tester i))
+    (fun cs => some (part .APPLY_TESTER (.dtCons (.datatype s d) i) cs)) := by
+  intro cs Us n T t ha hn hn' ht
+  refine right_tester i ha hn hn' (instance_term hT ?_ ht)
+  obtain rfl := Option.some.inj hn
+  obtain ⟨ts, h1, h2⟩ := part_type (by decide) hn'
+  obtain rfl := types_eq ha h1
+  obtain ⟨rfl, -⟩ := one_type (.inr ⟨rfl, i, rfl⟩) h2
+  simp [LogosTheories.usable, Sorts]
+
+theorem instance_builds (Ts : List SmtType) (op : SmtLib.DatatypeOp) (M : SmtModel) :
+    ∃ m, LogosTheories.Builds M m (LogosTheories.instanceTerm Ts op) :=
+  ⟨_, LogosTheories.instance_agrees M Ts op⟩
+
+theorem constructors_show {i : Nat} (hT : (TypeNode.datatype s d).asTy ∈ Ts) (hcs : List.Forall₂ Shows cs rs)
+    (hr : build (LogosTheories.instanceTerm Ts (.constructor i)) rs k = some r) :
+    Shows (part .APPLY_CONSTRUCTOR (.dtCons (.datatype s d) i) cs) r :=
+  build_shows (instance_builds _ _) (right_constructors hT i) (part_typed (by decide)) hcs rfl hr
+
+theorem selectors_show {i j : Nat} (hT : (TypeNode.datatype s d).asTy ∈ Ts) (hcs : List.Forall₂ Shows cs rs)
+    (hr : build (LogosTheories.instanceTerm Ts (.selector i j)) rs k = some r) :
+    Shows (part .APPLY_SELECTOR (.dtSel (.datatype s d) i j) cs) r :=
+  build_shows (instance_builds _ _) (right_selectors hT i j) (part_typed (by decide)) hcs rfl hr
+
+theorem testers_show {i : Nat} (hT : (TypeNode.datatype s d).asTy ∈ Ts) (hcs : List.Forall₂ Shows cs rs)
+    (hr : build (LogosTheories.instanceTerm Ts (.tester i)) rs k = some r) :
+    Shows (part .APPLY_TESTER (.dtCons (.datatype s d) i) cs) r :=
+  build_shows (instance_builds _ _) (right_testers hT i) (part_typed (by decide)) hcs rfl hr
+
 end Noesis.TelosDatatypes

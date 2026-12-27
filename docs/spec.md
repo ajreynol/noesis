@@ -955,11 +955,10 @@ With Telos `7b30394`:
 
 | result | files |
 | --- | ---: |
-| Telos is proved to read the same terms as Noesis | 2,066 |
-| Noesis and Telos read the same terms | 146 |
+| Telos is proved to read the same terms as Noesis | 2,091 |
+| Noesis and Telos read the same terms | 122 |
 | neither reads the file | 18 |
 | only Noesis refuses the file | 32 |
-| too large once every `let` is written out, so Noesis refuses | 1 |
 
 In the second row Noesis compared the terms, because the proof does not cover the file. This measures
 reading. It does not say that Telos decides those problems.
@@ -1013,8 +1012,8 @@ probes/kairos/run.sh "$kairos" theories test
 ```
 
 The runners keep the modules that they compile in `.lake/build/probes`, and compile only what changed
-since the last run. The first `solve` compiles the proofs about Telos's parser, which took about two
-and a half minutes.
+since the last run. The first `solve` compiles the proofs about Telos's parser, which took about four
+minutes.
 
 These measure the coverage on directories of problems, with a cvc5 that says which of them safe
 mode accepts, and print the tables above with the causes of the failures.
@@ -1033,21 +1032,21 @@ The Kairos runs need the compiled Mathlib module `Mathlib.Analysis.Real.Cardinal
 Kairos itself does not use. Mathlib's cache has it.
 
 The [Telos tests](../probes/telos/TheoryTests.lean) cover 47 `unsat` answers,
-ten `sat` answers, 27 refusals, ten deliberate mismatches and the size limit. The
+11 `sat` answers, 27 refusals, ten deliberate mismatches and the size limit. The
 [Kairos tests](../probes/kairos/TheoryTests.lean) cover 19 cvc5 proofs, one proof with a numeral in a logic of reals, ten
 deliberate mismatches and three refusals. Both fail if a theorem depends on an
 axiom other than `propext`, `Classical.choice` and `Quot.sound`.
 
 #### Telos's parser
 
-**Telos's parser is proved correct for most texts, also with definitions and datatypes.** If Noesis
-and Telos both read such a text, then the terms that Telos solves are those that Noesis reads, and
-those [have the text's meaning](../probes/logos/Reader.lean). Lean checks this theorem in
-[`TelosScript.lean`](../probes/telos/TelosScript.lean).
+**Telos's parser is proved correct for most texts, also with definitions and datatypes, with or without
+parameters.** If Noesis and Telos both read such a text, then the terms that Telos solves are those that
+Noesis reads, and those [have the text's meaning](../probes/logos/Reader.lean). Lean checks this theorem
+in [`TelosScript.lean`](../probes/telos/TelosScript.lean).
 
 ```lean
 theorem readScript_terms {text p sc ns} (hp : LogosTheories.readProblem naming text = some p)
-    (hc : ∀ xs, Lexer.readText .problem text = some xs → okScript xs = true)
+    (hc : ∀ xs, Lexer.readText .problem text = some xs → okScript false xs = true)
     (h : Telos.Frontend.readScript text = .ok sc) (hn : inputAssertions sc = .ok ns) :
     ns.map termOf = p.assertions
 ```
@@ -1055,16 +1054,27 @@ theorem readScript_terms {text p sc ns} (hp : LogosTheories.readProblem naming t
 `readScript` and `inputAssertions` are Telos's own functions. `okScript` is a program that says whether
 the theorem covers a text. [`solve`](../probes/telos/TelosAnswers.lean) runs it first. If it accepts the
 text and Noesis can read it, then the answer holds without a comparison, however large the terms are.
-Otherwise `solve` compares. `okScript` leaves out:
+Otherwise `solve` compares.
 
-- **Tuples, datatypes and defined sorts with parameters**, and other sorts with arguments that the
-  text declares.
+**Sorts with parameters.** For a text with a sort such as `(List Int)`, Noesis needs a
+[list of the instances](#theories-through-logos) that the text uses. `readScript_terms_generic` is the
+same theorem about such texts, with `okScript true` and one more hypothesis, `fits is f = true`. Here
+`is` is the list, and `f` has the tables of Telos at the end of the text. The program `fits` checks that
+each instance that Telos made is in the list, with the same sort, and that Telos made none twice.
+`solve` searches for a list and runs `fits`, so the search is not trusted. If the list does not fit,
+then `solve` compares the terms.
+
+`okScript` leaves out:
+
+- **Tuples and defined sorts with parameters**, and a `define-sort` in a text that declares a sort with
+  parameters.
 - **Recursive definitions**, and a declaration of datatypes or a `set-logic` after a `define-sort`.
 - **Annotations other than a quantifier's patterns.** The body of a quantifier may have `:pattern`,
   `:no-pattern`, `:qid`, `:skolemid` and `:weight`. Noesis's grammar drops them, but Telos reads the
   terms in a pattern, so these must also occur in the body, outside a `let` or another quantifier.
 - **Some operators**: `(as c T)` other than `(as set.empty (Set T))` and `(as seq.empty (Seq T))`,
-  `divisible`, `update`, and `is-C` for a test. The standard's `(_ is C)` is covered.
+  `divisible`, `update`, and `is-C` for a test. The standard's `(_ is C)` is covered. As `(as c T)` is
+  left out, a text with the empty list `(as nil (List Int))` is compared.
 - **Names used twice**: by two declarations, by a quantifier inside another one, or by a
   declaration and a theory. Nor may a quantifier use a name that a quantifier in an earlier
   `define-fun` uses. Telos then renames a variable, so that its term is another one.
@@ -1094,6 +1104,15 @@ The proof follows Telos through the text:
   [`TelosBlockCommands.lean`](../probes/telos/TelosBlockCommands.lean): datatypes that are declared
   together get the same sorts, also where they use each other, and so do their constructors,
   selectors and tests.
+- [`TelosTables.lean`](../probes/telos/TelosTables.lean),
+  [`TelosReaderTables.lean`](../probes/telos/TelosReaderTables.lean),
+  [`TelosTermTables.lean`](../probes/telos/TelosTermTables.lean) and
+  [`TelosCommandTables.lean`](../probes/telos/TelosCommandTables.lean): an instance that Telos made
+  once stays in its tables, in any text.
+  [`TelosInstances.lean`](../probes/telos/TelosInstances.lean) has `fits`, and
+  [`TelosInference.lean`](../probes/telos/TelosInference.lean) and
+  [`TelosGenericBlocks.lean`](../probes/telos/TelosGenericBlocks.lean) prove that Telos then uses the
+  same instance as Noesis for each constructor, selector and test.
 - [`TelosDefinitions.lean`](../probes/telos/TelosDefinitions.lean): a call of a defined function
   gives the body with the arguments in it, on both sides.
 - [`SortDefinitions.lean`](../probes/logos/SortDefinitions.lean) and
@@ -1105,10 +1124,10 @@ The proof follows Telos through the text:
   the terms. In these texts this only writes out the defined sorts, and the assertions come out in
   their order. What it reads after the `check-sat` adds no assertion and changes none.
 
-**Coverage.** `okScript` accepts 2,066 of the 2,213 files above that both read. The first command that
-it does not accept is an assertion in 72 of the others. About half of these have a `:named`, or a
-pattern that does not occur in the body. In 35 it is a datatype, in 36 another declaration and in 4 a
-definition.
+**Coverage.** The proof covers 2,091 of the 2,213 files above that both read. In 25 of them the text
+declares a sort or datatype with parameters. For the other 122, this is the first command that the proof
+does not cover. In 81 files it is an assertion: 39 of these files have a `:named` or a `:pattern`, and ten
+use `(as c T)`. In 33 it is a declaration, often of a tuple, and in 8 a definition.
 
 #### Eremos
 

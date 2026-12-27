@@ -424,8 +424,9 @@ def findInstances (text : String) (ts : List Term) : List Instance :=
   let generic := commands.any fun
     | .declareDatatypes block => block.any fun d => !d.params.isEmpty
     | _ => false
-  let numbered := commands.any fun | .declareSort _ n => n != 0 | _ => false
-  if !generic && !numbered then [] else
+  -- With a list, it has every declared sort. So a theorem about a checker need not count them.
+  let numbered := generic || commands.any fun | .declareSort _ n => n != 0 | _ => false
+  if !numbered then [] else
   let open_ := if generic then
     ((instancesIn ts maxSize).toList.filter fun (_, d) => !(d matches .nil)).mergeSort
       fun a b => instanceNumber a.1 ≤ instanceNumber b.1

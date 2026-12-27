@@ -413,18 +413,18 @@ theorem clear_inj {s t : Sexp} (hs : clear s = true) (ht : clear t = true)
 
 /-! ## Variables -/
 
-variable {E : Env} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
+variable {W : Whole} {E : Env W} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
   {bound : List String}
 
 /-- Telos keeps the variables of quantifiers by their name and the text of their sort. The variable
 kept is right for that text now, and after more sorts are declared. -/
-def Cached (scope : SortScope) (k : String × String) (n : Node) : Prop :=
-  ∃ T, n = .boundVar k.1 T ∧ ∀ scope', Later scope scope' → ∀ x s s' T', clear x = true → okSort x = true →
+def Cached (W : Whole) (scope : SortScope) (k : String × String) (n : Node) : Prop :=
+  ∃ T, n = .boundVar k.1 T ∧ ∀ scope', Later W scope scope' → ∀ x s s' T', clear x = true → okSort x = true →
     k.2 = sexpText (conv x) → SmtLib.Syntax.sort x = some s → Expands scope' s s' →
       LogosTheories.readSort s' = some T' → T.asTy = T'
 
-theorem Cached.later {scope' : SortScope} {k : String × String} {n : Node} (h : Cached scope k n)
-    (hl : Later scope scope') : Cached scope' k n :=
+theorem Cached.later {scope' : SortScope} {k : String × String} {n : Node} (h : Cached W scope k n)
+    (hl : Later W scope scope') : Cached W scope' k n :=
   let ⟨T, h1, h2⟩ := h
   ⟨T, h1, fun s' hs => h2 s' (hl.trans hs)⟩
 
@@ -449,9 +449,9 @@ theorem word_reserved {w : String} (h : w ∈ ["forall", "exists", "seq.empty", 
   List.mem_append_left ["and", "or", "+", "*"] h
 
 /-- The scopes of a term, with what quantifiers need. -/
-structure Inside (E : Env) (scope : SortScope) (sc : LogosTheories.Scope) (l : Telos.Frontend.Elab.Scope)
+structure Inside (E : Env W) (scope : SortScope) (sc : LogosTheories.Scope) (l : Telos.Frontend.Elab.Scope)
     (bound : List String) : Prop extends InScope E scope sc l bound where
-  cached : ∀ x s n, E.bvars (x, s, E.commands) n ↔ Cached scope (x, s) n
+  cached : ∀ x s n, E.bvars (x, s, E.commands) n ↔ Cached W scope (x, s) n
   words : ∀ w ∈ ["forall", "exists", "seq.empty", "set.empty"], meanings E l w = []
 
 /-- What a scope means does not depend on what Telos keeps for `let` and definitions. -/
@@ -471,14 +471,14 @@ theorem Inside.congr {l' : Telos.Frontend.Elab.Scope} (h : Inside E scope sc l b
     cached := h.cached
     words := fun w hw => by rw [hm]; exact h.words w hw }
 
-theorem _root_.Noesis.TelosAtoms.Same.meanings {E E' : Env} (h : Same E.commands E E') (l : Telos.Frontend.Elab.Scope) (k : String) :
+theorem _root_.Noesis.TelosAtoms.Same.meanings {E E' : Env W} (h : Same E.commands E E') (l : Telos.Frontend.Elab.Scope) (k : String) :
     meanings (E'.view E.commands) l k = meanings E l k := by
   unfold TelosAtoms.meanings
   rw [show entries (E'.view E.commands).globals (E'.view E.commands).commands k = entries E.globals E.commands k from
     h.entries _ (Nat.le_refl _) k]
 
 /-- What a scope means for a text stays so after later commands. -/
-theorem Inside.view {E' : Env} (h : Inside E scope sc l bound) (hs : Same E.commands E E') :
+theorem Inside.view {E' : Env W} (h : Inside E scope sc l bound) (hs : Same E.commands E E') :
     Inside (E'.view E.commands) scope sc l bound := by
   have hm := hs.meanings l
   have hsort : sortOf (E'.view E.commands) = sortOf E := by
@@ -521,7 +521,7 @@ theorem lookup_new {γ : Type} {x y : String} {c : γ} {cs : List (String × γ)
 /-- Bring a name into scope for both. -/
 theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.Scope} (h : Inside E scope sc l bound)
     (ha : NameOk a x) (hl : Telos.Frontend.Elab.literal (key x) = none) (ho : look (key x) = [])
-    (hw : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) (hi : Stands [.term n] (some i))
+    (hw : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) (hi : Stands W [.term n] (some i))
     (hs : sc'.items = (x, i) :: sc.items) (hv : sc'.binders = sc.binders) :
     Inside E scope sc' (l.insert (key x) (.term n)) bound where
   sorts := h.sorts
@@ -624,7 +624,7 @@ theorem Inside.letE {a x : String} {n : Node} {r : Read} (h : Inside E scope sc 
     (hw : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) (hn : Shows n r) (fs : List LogosTheories.Variable) :
     Inside E scope { sc with items := (x, .term r) :: sc.items, replaced := fs } (l.insertLet (key x) n) bound := by
   refine (h.insert ha hl ho hw (i := .term r) (n := n) (sc' :=
-    { sc with items := (x, .term r) :: sc.items, replaced := fs }) (.inl ⟨n, rfl, hn⟩) rfl rfl).congr ?_ ?_ <;>
+    { sc with items := (x, .term r) :: sc.items, replaced := fs }) ⟨n, rfl, hn⟩ rfl rfl).congr ?_ ?_ <;>
   · unfold Telos.Frontend.Elab.Scope.insertLet
     dsimp only
     split <;> rfl
@@ -667,7 +667,7 @@ theorem Inside.bind {a x : String} {T : TypeNode} {v : native_String} {sc' : Log
   split at hb <;> try contradiction
   obtain ⟨rfl, hsc⟩ := Prod.mk.inj (Option.some.inj hb)
   refine ⟨rfl, ?_⟩
-  have hst : Stands [.term (.boundVar x T)] (some (.value ⟨.Var (native_string_lit x) T.asTy, T.asTy,
+  have hst : Stands W [.term (.boundVar x T)] (some (.value ⟨.Var (native_string_lit x) T.asTy, T.asTy,
       [(native_string_lit x, T.asTy)], 1⟩)) :=
     ⟨.boundVar x T, rfl, .inl ⟨x, T, .inr rfl⟩, var_shows _⟩
   have h2 := h.insert (sc' := { sc with items := sc'.items }) ha hl ho hw hst (by rw [← hsc]) rfl

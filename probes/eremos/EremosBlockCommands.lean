@@ -316,10 +316,10 @@ theorem block_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (St
     {b b' : Builder} {x : Sexp} {rs : List RawDatatype} {c : Command} {cs : List Command}
     {p : LogosTheories.Problem} {ds : List (String × Eremos.Sexp)} {declared found : List (String × List Declared)}
     (ha : Agree real scope n items b) (h1 : rawBlock x = some rs) (h2 : SmtLib.Syntax.command x = some c)
-    (h : ReadsFrom EremosTheories.naming real scope n k items (c :: cs) p) (hd : Declaration ds b b' declared found)
+    (h : ReadsFrom [] EremosTheories.naming real scope n k items (c :: cs) p) (hd : Declaration ds b b' declared found)
     (hs : List.Forall₂ (SameDatatype scope (ds.map (·.1))) rs declared) (hp : ∀ d ∈ declared, PlainName d.1)
     (hbars : ∀ y ∈ declared.flatMap fun d => d.2.flatMap fun c => c.name :: c.fields.map (·.1), Name y) :
-    ∃ scope' items', ReadsFrom EremosTheories.naming real scope' n k items' cs p ∧
+    ∃ scope' items', ReadsFrom [] EremosTheories.naming real scope' n k items' cs p ∧
       Agree real scope' n items' b' ∧ b'.nodes = b.nodes ∧ b'.scopes = b.scopes := by
   obtain ⟨names, block, sorts, new, hn, hI, hb, hi, hnd, hread⟩ := DatatypeSyntax.reads_datatypes h1 h2 h
   clear h2 h
@@ -575,10 +575,10 @@ theorem datatypes_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List
     {b b' : Builder} {x : Sexp} {c : Command} {cs : List Command} {p : LogosTheories.Problem}
     {raws : List (String × Sexp)} {ds : List (String × Eremos.Sexp)} {u : Unit}
     (ha : Agree real scope n items b) (hx : ∀ rs, List.Forall₂ IsRaw raws rs → rawBlock x = some rs)
-    (hc : SmtLib.Syntax.command x = some c) (h : ReadsFrom EremosTheories.naming real scope n k items (c :: cs) p)
+    (hc : SmtLib.Syntax.command x = some c) (h : ReadsFrom [] EremosTheories.naming real scope n k items (c :: cs) p)
     (hr : List.Forall₂ SameEntry raws ds) (hp : ∀ d ∈ ds, PlainName d.1) (hb : ∀ r ∈ raws, ProperNames r.2)
     (hd : Eremos.Reader.declareDatatypes ds b = .ok (u, b')) :
-    ∃ scope' items', ReadsFrom EremosTheories.naming real scope' n k items' cs p ∧
+    ∃ scope' items', ReadsFrom [] EremosTheories.naming real scope' n k items' cs p ∧
       Agree real scope' n items' b' ∧ b'.nodes = b.nodes ∧ b'.scopes = b.scopes := by
   obtain ⟨declared, found, hd⟩ := declareDatatypes_parts hd
   have hp' : ∀ y ∈ ds.map (·.1), PlainName y := by

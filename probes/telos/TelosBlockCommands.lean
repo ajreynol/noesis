@@ -24,7 +24,7 @@ open TelosFields TelosSorts
 
 attribute [local instance] TelosTheories.style
 
-variable {E : Env} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen taken : List String}
+variable {W : Whole} {E : Env W} {scope : SortScope} {items : List (String × Item)} {real : Bool} {n : Nat} {seen taken : List String}
   {B : List RawDatatype}
 
 /-! ## The names in a block -/
@@ -35,22 +35,28 @@ def atomsIn (d : RawDatatype) : List String := d.1 :: d.2.flatMap fun c => c.1 :
 /-- The names that a block declares. -/
 def blockNames (B : List RawDatatype) : List String := (B.flatMap atomsIn).map nameOf
 
-/-- What the theorem needs of a block. -/
-structure BlockOk (seen : List String) (B : List RawDatatype) : Prop where
+/-- The names of a block are new. -/
+structure NamesOk (seen : List String) (B : List RawDatatype) : Prop where
   sorts : ∀ d ∈ B, SortName d.1
-  fields : FieldsOk B
   nodup : (blockNames B).Nodup
   new : ∀ a ∈ B.flatMap atomsIn, okNew seen a = some (nameOf a)
+
+/-- What the theorem needs of a block without parameters. -/
+structure BlockOk (seen : List String) (B : List RawDatatype) : Prop extends NamesOk seen B where
+  fields : FieldsOk B
 
 /-- The name `a` is one for a datatype. -/
 def okSortName (a : String) : Bool :=
   !theorySorts.contains (nameOf a) && datatypeName (nameOf a) == native_string_lit (sourceName (unquote a)) &&
     !__eo_to_smt_reserved_datatype_name (native_string_lit (sourceName (unquote a)))
 
+/-- Whether the names of a block are new. -/
+def okNames (seen : List String) (B : List RawDatatype) : Bool :=
+  B.all (fun d => okSortName d.1) && decide (blockNames B).Nodup && (B.flatMap atomsIn).all fun a => (okNew seen a).isSome
+
 /-- Whether the theorem covers a block, and the names declared after it. -/
 def okBlock (seen : List String) (B : List RawDatatype) : Option (List String) :=
-  if B.all (fun d => okSortName d.1 && d.2.all fun c => c.2.all fun f => okSort f.2 && okRef f.2) &&
-      decide (blockNames B).Nodup && (B.flatMap atomsIn).all (fun a => (okNew seen a).isSome) then
+  if B.all (fun d => d.2.all fun c => c.2.all fun f => okSort f.2 && okRef f.2) && okNames seen B then
     some (blockNames B ++ seen)
   else none
 
@@ -61,24 +67,28 @@ theorem same_new {a x : String} (h : okNew seen a = some x) : x = nameOf a ∧ S
   have : nameOf a = x := by simp [nameOf, h2]
   exact ⟨this.symm, by rw [this]; exact h2, by rw [this]; exact h5.name, by rw [this]; exact h3⟩
 
+theorem okNames_ok (h : okNames seen B = true) : NamesOk seen B := by
+  simp only [okNames, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨h1, h2⟩, h3⟩ := h
+  have hnew : ∀ a ∈ B.flatMap atomsIn, okNew seen a = some (nameOf a) := by
+    intro a ha
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (h3 a ha)
+    rw [hx, (same_new hx).1]
+  refine ⟨fun d hd => ?_, h2, hnew⟩
+  have h4 := h1 d hd
+  simp only [okSortName, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h4
+  have h5 := same_new (hnew d.1 (List.mem_flatMap.mpr ⟨d, hd, .head _⟩))
+  exact ⟨h5.2, by simpa using h4.1.1, h4.1.2, h4.2⟩
+
 theorem okBlock_ok {seen' : List String} (h : okBlock seen B = some seen') :
     BlockOk seen B ∧ seen' = blockNames B ++ seen := by
   unfold okBlock at h
   split at h <;> try contradiction
   rename_i hok
-  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hok
-  obtain ⟨⟨h1, h2⟩, h3⟩ := hok
-  have hnew : ∀ a ∈ B.flatMap atomsIn, okNew seen a = some (nameOf a) := by
-    intro a ha
-    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (h3 a ha)
-    rw [hx, (same_new hx).1]
-  refine ⟨⟨fun d hd => ?_, fun d hd c hc f hf => (h1 d hd).2 c hc f hf, h2, hnew⟩, (Option.some.inj h).symm⟩
-  have h4 := (h1 d hd).1
-  simp only [okSortName, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h4
-  have h5 := same_new (hnew d.1 (List.mem_flatMap.mpr ⟨d, hd, .head _⟩))
-  exact ⟨h5.2, by simpa using h4.1.1, h4.1.2, h4.2⟩
+  simp only [Bool.and_eq_true, List.all_eq_true] at hok
+  exact ⟨⟨okNames_ok hok.2, fun d hd c hc f hf => hok.1 d hd c hc f hf⟩, (Option.some.inj h).symm⟩
 
-theorem BlockOk.same (h : BlockOk seen B) : ∀ d ∈ B, ∀ a ∈ atomsIn d, Same a := fun d hd a ha =>
+theorem NamesOk.same (h : NamesOk seen B) : ∀ d ∈ B, ∀ a ∈ atomsIn d, Same a := fun d hd a ha =>
   (same_new (h.new a (List.mem_flatMap.mpr ⟨d, hd, ha⟩))).2
 
 theorem atom_constructor {d : RawDatatype} {j : Nat} {c : RawConstructor} (h : d.2[j]? = some c) : c.1 ∈ atomsIn d :=
@@ -90,11 +100,22 @@ theorem atom_selector {d : RawDatatype} {j k : Nat} {c : RawConstructor} {f : St
 
 /-! ## What Telos adds -/
 
+/-- What Telos has for a datatype, its constructors and its selectors. -/
+structure Symbols where
+  sort : Entry
+  cons : Nat → Entry
+  sel : Nat → Nat → Entry
+
+/-- They are those of the sort `T`. -/
+def symbolsOf (T : TypeNode) : Symbols where
+  sort := .sort T
+  cons j := .cons T j (.const (.dtCons T j))
+  sel j k := .sel T j k (.const (.dtSel T j k))
+
 /-- The entries of the datatype `d`, by the names of its symbols. -/
-def newOf (d : RawDatatype) (T : TypeNode) : List (String × Entry) :=
-  (nameOf d.1, .sort T) :: d.2.zipIdx.flatMap fun c =>
-    (nameOf c.1.1, .cons T c.2 (.const (.dtCons T c.2))) ::
-      c.1.2.zipIdx.map fun s => (nameOf s.1.1, .sel T c.2 s.2 (.const (.dtSel T c.2 s.2)))
+def newOf (d : RawDatatype) (S : Symbols) : List (String × Entry) :=
+  (nameOf d.1, S.sort) :: d.2.zipIdx.flatMap fun c =>
+    (nameOf c.1.1, S.cons c.2) :: c.1.2.zipIdx.map fun s => (nameOf s.1.1, S.sel c.2 s.2)
 
 theorem flatMap_zipIdx {α β : Type} (g : α → List β) (xs : List α) : xs.zipIdx.flatMap (fun c => g c.1) = xs.flatMap g := by
   conv_rhs => rw [← List.zipIdx_map_fst 0 xs]
@@ -105,7 +126,7 @@ theorem map_zipIdx {α β : Type} (g : α → β) (xs : List α) : xs.zipIdx.map
   rw [List.map_map]
   rfl
 
-theorem newOf_names (d : RawDatatype) (T : TypeNode) : (newOf d T).map (·.1) = (atomsIn d).map nameOf := by
+theorem newOf_names (d : RawDatatype) (S : Symbols) : (newOf d S).map (·.1) = (atomsIn d).map nameOf := by
   unfold newOf atomsIn
   rw [List.map_cons, List.map_cons, List.map_flatMap, List.map_flatMap,
     ← flatMap_zipIdx (fun c : RawConstructor => (c.1 :: c.2.map (·.1)).map nameOf)]
@@ -113,9 +134,14 @@ theorem newOf_names (d : RawDatatype) (T : TypeNode) : (newOf d T).map (·.1) = 
   rw [List.map_cons, List.map_cons, List.map_map, List.map_map]
   exact congrArg (nameOf c.1.1 :: ·) (map_zipIdx (fun s : String × Sexp => nameOf s.1) c.1.2)
 
-theorem newOf_keyed {d : RawDatatype} (h : ∀ a ∈ atomsIn d, Same a) (T : TypeNode) :
-    keyed (newOf d T) = entriesOf (unquote d.1) (toTelos d) T := by
-  unfold keyed newOf entriesOf toTelos
+/-- The entries of the datatype `name`, as Telos makes them. -/
+def entriesWith (name : String) (cs : Constructors) (S : Symbols) : List (String × Entry) :=
+  (canon name, S.sort) :: cs.zipIdx.flatMap fun c =>
+    (canon c.1.1, S.cons c.2) :: c.1.2.zipIdx.map fun s => (canon s.1.1, S.sel c.2 s.2)
+
+theorem newOf_keyed {d : RawDatatype} (h : ∀ a ∈ atomsIn d, Same a) (S : Symbols) :
+    keyed (newOf d S) = entriesWith (unquote d.1) (toTelos d) S := by
+  unfold keyed newOf entriesWith toTelos
   rw [List.map_cons, (h d.1 (.head _)).canon, List.map_flatMap, List.zipIdx_map, List.flatMap_map]
   refine congrArg (_ :: ·) (List.flatMap_congr fun c hc => ?_)
   obtain ⟨c, j⟩ := c
@@ -129,10 +155,9 @@ theorem newOf_keyed {d : RawDatatype} (h : ∀ a ∈ atomsIn d, Same a) (T : Typ
   rw [(h s.1 (atom_selector hc hs)).canon]
   rfl
 
-theorem mem_newOf {d : RawDatatype} {T : TypeNode} {x : String} {e : Entry} : (x, e) ∈ newOf d T ↔
-    (x = nameOf d.1 ∧ e = .sort T) ∨ ∃ j c, d.2[j]? = some c ∧
-      ((x = nameOf c.1 ∧ e = .cons T j (.const (.dtCons T j))) ∨
-        ∃ k s, c.2[k]? = some s ∧ x = nameOf s.1 ∧ e = .sel T j k (.const (.dtSel T j k))) := by
+theorem mem_newOf {d : RawDatatype} {S : Symbols} {x : String} {e : Entry} : (x, e) ∈ newOf d S ↔
+    (x = nameOf d.1 ∧ e = S.sort) ∨ ∃ j c, d.2[j]? = some c ∧
+      ((x = nameOf c.1 ∧ e = S.cons j) ∨ ∃ k s, c.2[k]? = some s ∧ x = nameOf s.1 ∧ e = S.sel j k) := by
   unfold newOf
   rw [List.mem_cons, List.mem_flatMap, Prod.mk.injEq]
   refine or_congr .rfl ⟨?_, ?_⟩
@@ -155,50 +180,61 @@ abbrev orderIn (B : List RawDatatype) : List Nat := orderOf (telosNames B) (B.ma
 abbrev telosSort (B : List RawDatatype) (fields : List (List (List TypeNode))) (i : Nat) : TypeNode :=
   sortAt (telosNames B) fields (orderIn B) i
 
-/-- What Telos adds for a block, by the names of its symbols. -/
-def newIn (B : List RawDatatype) (fields : List (List (List TypeNode))) : List (String × Entry) :=
-  (orderIn B).flatMap fun i => newOf (B.getD i ("", [])) (telosSort B fields i)
+/-- What Telos adds for a block, by the names of its symbols. `S` has the symbols of each datatype. -/
+def newIn (B : List RawDatatype) (order : List Nat) (S : Nat → Symbols) : List (String × Entry) :=
+  order.flatMap fun i => newOf (B.getD i ("", [])) (S i)
 
-theorem order_mem {i : Nat} : i ∈ orderIn B ↔ i < B.length := by
-  rw [(order_perm (by simp)).mem_iff, List.mem_range, List.length_map]
+/-- What it adds for a block without parameters. -/
+abbrev plainIn (B : List RawDatatype) (fields : List (List (List TypeNode))) : List (String × Entry) :=
+  newIn B (orderIn B) fun i => symbolsOf (telosSort B fields i)
 
-theorem mem_newIn {fields : List (List (List TypeNode))} {x : String} {e : Entry} : (x, e) ∈ newIn B fields ↔
-    ∃ i d, B[i]? = some d ∧ (x, e) ∈ newOf d (telosSort B fields i) := by
+theorem order_mem {order : List Nat} (ho : order.Perm (List.range B.length)) {i : Nat} : i ∈ order ↔ i < B.length := by
+  rw [ho.mem_iff, List.mem_range]
+
+theorem order_all : (orderIn B).Perm (List.range B.length) := by
+  have := order_perm (names := telosNames B) (ctors := B.map toTelos) (by simp)
+  rwa [List.length_map] at this
+
+variable {order : List Nat} {S : Nat → Symbols}
+
+theorem mem_newIn (ho : order.Perm (List.range B.length)) {x : String} {e : Entry} : (x, e) ∈ newIn B order S ↔
+    ∃ i d, B[i]? = some d ∧ (x, e) ∈ newOf d (S i) := by
   unfold newIn
   rw [List.mem_flatMap]
   constructor
   · rintro ⟨i, hi, h⟩
-    have hi := order_mem.mp hi
+    have hi := (order_mem ho).mp hi
     rw [getD_get hi] at h
     exact ⟨i, B[i], List.getElem?_eq_getElem hi, h⟩
   · rintro ⟨i, d, hi, h⟩
     obtain ⟨hi', rfl⟩ := List.getElem?_eq_some_iff.mp hi
-    exact ⟨i, order_mem.mpr hi', by rw [getD_get hi']; exact h⟩
+    exact ⟨i, (order_mem ho).mpr hi', by rw [getD_get hi']; exact h⟩
 
-theorem newIn_names (fields : List (List (List TypeNode))) : ((newIn B fields).map (·.1)).Perm (blockNames B) := by
+theorem newIn_names (ho : order.Perm (List.range B.length)) (S : Nat → Symbols) :
+    ((newIn B order S).map (·.1)).Perm (blockNames B) := by
   unfold newIn blockNames
   rw [List.map_flatMap, List.map_flatMap]
-  have h1 : (orderIn B).flatMap (fun i => (newOf (B.getD i ("", [])) (telosSort B fields i)).map (·.1)) =
-      (orderIn B).flatMap fun i => (atomsIn (B.getD i ("", []))).map nameOf :=
-    List.flatMap_congr fun i _ => newOf_names _ _
+  have h1 : order.flatMap (fun i => (newOf (B.getD i ("", [])) (S i)).map (·.1)) =
+      order.flatMap fun i => (atomsIn (B.getD i ("", []))).map nameOf := List.flatMap_congr fun i _ => newOf_names _ _
   rw [h1]
-  refine ((order_perm (by simp)).flatMap_right _).trans (List.Perm.of_eq ?_)
-  rw [List.length_map]
+  refine (ho.flatMap_right _).trans (List.Perm.of_eq ?_)
   have h2 : (List.range B.length).map (fun i => B.getD i ("", [])) = B := by
     refine List.ext_getElem (by simp) fun i h h' => ?_
     rw [List.getElem_map, List.getElem_range, getD_get h']
   conv_rhs => rw [← h2, List.flatMap_map]
 
-theorem newIn_keyed (h : BlockOk seen B) (fields : List (List (List TypeNode))) :
-    keyed (newIn B fields) = blockEntries (telosNames B) (B.map toTelos) fields := by
-  unfold newIn blockEntries
-  have : keyed ((orderIn B).flatMap fun i => newOf (B.getD i ("", [])) (telosSort B fields i)) =
-      (orderIn B).flatMap fun i => keyed (newOf (B.getD i ("", [])) (telosSort B fields i)) := List.map_flatMap ..
-  rw [this]
+theorem keyed_newIn : keyed (newIn B order S) = order.flatMap fun i => keyed (newOf (B.getD i ("", [])) (S i)) :=
+  List.map_flatMap ..
+
+theorem newIn_keyed (h : NamesOk seen B) (fields : List (List (List TypeNode))) :
+    keyed (plainIn B fields) = blockEntries (telosNames B) (B.map toTelos) fields := by
+  rw [keyed_newIn]
+  unfold blockEntries
   refine List.flatMap_congr fun i hi => ?_
-  have hi := order_mem.mp hi
+  have hi := (order_mem order_all).mp hi
   rw [getD_get hi, newOf_keyed (h.same _ (List.getElem_mem hi)), getD_get (by simpa using hi), getD_get (by simpa using hi),
     List.getElem_map, List.getElem_map]
+  rfl
 
 /-! ## What Noesis brings into scope -/
 
@@ -286,49 +322,69 @@ theorem items_block {ms : SortScope} {block : List Datatype} {sorts : List (Stri
 
 /-! ## Both together -/
 
+/-- Telos and Noesis have the same for the symbols of a block. `mean` says what its datatypes are as sorts, for Noesis. -/
+structure Agrees (W : Whole) (B : List RawDatatype) (S : Nat → Symbols) (mean : String → SmtLib.Syntax.SortDef)
+    (new : List (String × Item)) : Prop where
+  sort : ∀ i d, B[i]? = some d →
+    (∃ T s, (S i).sort = .sort T ∧ mean (nameOf d.1) = .defined [] s ∧ IsSort T s ∧ ∃ y block, s = .datatype y block) ∨
+      ∃ is, W.listed = some is ∧ mean (nameOf d.1) = .instances (is.filter (·.symbol = nameOf d.1)) ∧
+        Makes W (nameOf d.1) (S i).sort
+  constructor : ∀ i d, B[i]? = some d → ∀ j c, d.2[j]? = some c → isPart ((S i).cons j) = true ∧
+    ∃ item, (nameOf c.1, item) ∈ new ∧ Stands W [(S i).cons j] (some item)
+  selector : ∀ i d, B[i]? = some d → ∀ j c k s, d.2[j]? = some c → c.2[k]? = some s → isPart ((S i).sel j k) = true ∧
+    ∃ item, (nameOf s.1, item) ∈ new ∧ Stands W [(S i).sel j k] (some item)
+  others : ∀ y item, (y, item) ∈ new → ∃ i d j c, B[i]? = some d ∧ d.2[j]? = some c ∧
+    (y = nameOf c.1 ∨ (∃ (k : Nat) (s : String × Sexp), c.2[k]? = some s ∧ y = nameOf s.1) ∨ (∃ s, y = updaterName s) ∨
+      (∃ w z, y = ascribedName w z) ∨ y = testerName (nameOf c.1) ∧ Tests W [(S i).cons j] item)
+
+theorem part_other {e : Entry} (h : isPart e = true) : e.isSort = false ∧ ∀ u ps re b, e ≠ .macro u ps re b := by
+  cases e <;> first | contradiction | exact ⟨rfl, fun _ _ _ _ h => by cases h⟩
+
 /-- An entry of the block is one of its names. -/
-theorem newIn_unique {fields : List (List (List TypeNode))} (h : BlockOk seen B) {x : String} {e e' : Entry}
-    (h1 : (x, e) ∈ newIn B fields) (h2 : (x, e') ∈ newIn B fields) : e = e' := by
-  have hd := (newIn_names (B := B) fields).nodup_iff.mpr h.nodup
+theorem newIn_unique (ho : order.Perm (List.range B.length)) (h : NamesOk seen B) {x : String} {e e' : Entry}
+    (h1 : (x, e) ∈ newIn B order S) (h2 : (x, e') ∈ newIn B order S) : e = e' := by
+  have hd := (newIn_names ho S).nodup_iff.mpr h.nodup
   exact Option.some.inj ((lookup_mem hd h1).symm.trans (lookup_mem hd h2))
 
-/-- The scope after a block. -/
-abbrev scopeAfter (B : List RawDatatype) (sorts : List (String × List (List SortExpr))) (scope : SortScope) : SortScope :=
-  defines (sortNames B) (.datatype · sorts) ++ scope
+/-- `scope'` is the scope after a block. -/
+def After (B : List RawDatatype) (mean : String → SmtLib.Syntax.SortDef) (scope scope' : SortScope) : Prop :=
+  ∀ y, scope'.lookup y = if y ∈ sortNames B then some (mean y) else scope.lookup y
+
+variable {mean : String → SmtLib.Syntax.SortDef} {scope' : SortScope}
 
 /-- **What a block declares, Telos and Noesis have the same for.** -/
-theorem Top.block (h : Top E real scope n items seen taken) (hB : BlockOk seen B)
-    {sorts : List (String × List (List SortExpr))} {new : List (String × Item)} (hi : ItemsOf B sorts new)
-    (hd : (new.map (·.1)).Nodup) {fields : List (List (List TypeNode))}
-    (hT : ∀ i d, B[i]? = some d → IsSort (telosSort B fields i) (.datatype (nameOf d.1) sorts)) :
-    Top (declared E (keyed (newIn B fields)) n (scopeAfter B sorts scope)) real (scopeAfter B sorts scope) n
-      (new.reverse ++ items) (blockNames B ++ seen) taken := by
-  have hperm := newIn_names (B := B) fields
-  have hmem : ∀ y, y ∈ (newIn B fields).map (·.1) ↔ y ∈ blockNames B := fun y => hperm.mem_iff
-  -- The sort of a datatype for Telos is the one for Noesis.
-  have hsort : ∀ {i d T}, B[i]? = some d → LogosTheories.sort (.datatype (nameOf d.1) sorts) = some T →
-      (telosSort B fields i).asTy = T := fun hi h => (hT _ _ hi _ (sort_read h)).1
+theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk seen B) (ho : order.Perm (List.range B.length))
+    {new : List (String × Item)} (ha : Agrees W B S mean new) (hd : (new.map (·.1)).Nodup) (hs : After B mean scope scope') :
+    Top (declared E (keyed (newIn B order S)) n scope') real scope' n (new.reverse ++ items) (blockNames B ++ seen) taken := by
+  have hperm := newIn_names ho S
+  have hmem : ∀ y, y ∈ (newIn B order S).map (·.1) ↔ y ∈ blockNames B := fun y => hperm.mem_iff
   have hfresh : ∀ y ∈ blockNames B, Fresh seen y := by
     intro y hy
     obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hy
     obtain ⟨h1, h2, -, h3⟩ := okNew_ok (hB.new a ha)
     exact okBind_fresh h1 h2 h3
   -- A name that Noesis has an item for is a constructor or a selector.
-  have hitem : ∀ {y i}, Name y → (y, i) ∈ new → ∃ e, (y, e) ∈ newIn B fields ∧ e.isSort = false := by
+  have hitem : ∀ {y i}, Name y → (y, i) ∈ new → ∃ e, (y, e) ∈ newIn B order S ∧ e.isSort = false := by
     intro y i hy hm
-    obtain ⟨m, d, j, c, T, hd, hc, -, h1⟩ := hi.others y i hm
+    obtain ⟨m, d, j, c, hd, hc, h1⟩ := ha.others y i hm
     rcases h1 with rfl | ⟨k, s, hs, rfl⟩ | ⟨s, rfl⟩ | ⟨w, z, rfl⟩ | ⟨rfl, -⟩
-    · exact ⟨_, mem_newIn.mpr ⟨m, d, hd, mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩, rfl⟩
-    · exact ⟨_, mem_newIn.mpr ⟨m, d, hd, mem_newOf.mpr (.inr ⟨j, c, hc, .inr ⟨k, s, hs, rfl, rfl⟩⟩)⟩, rfl⟩
+    · exact ⟨_, (mem_newIn ho).mpr ⟨m, d, hd, mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩,
+        (part_other (ha.constructor m d hd j c hc).1).1⟩
+    · exact ⟨_, (mem_newIn ho).mpr ⟨m, d, hd, mem_newOf.mpr (.inr ⟨j, c, hc, .inr ⟨k, s, hs, rfl, rfl⟩⟩)⟩,
+        (part_other (ha.selector m d hd j c k s hc hs).1).1⟩
     · exact absurd rfl (name_updater hy)
     · exact absurd rfl (name_ascribed hy)
     · exact absurd rfl (testerName_ne hy)
-  have hsortName : ∀ {y}, y ∈ sortNames B → ∃ i d, B[i]? = some d ∧ y = nameOf d.1 ∧
-      (y, .sort (telosSort B fields i)) ∈ newIn B fields := by
+  have hsortEntry : ∀ {i d}, B[i]? = some d → (S i).sort.isSort = true := by
+    intro i d hi
+    rcases ha.sort i d hi with ⟨T, s, h1, -⟩ | ⟨is, -, -, h1⟩
+    · rw [h1]; rfl
+    · exact h1.isSort
+  have hsortName : ∀ {y}, y ∈ sortNames B → ∃ i d, B[i]? = some d ∧ y = nameOf d.1 ∧ (y, (S i).sort) ∈ newIn B order S := by
     intro y hy
     obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hy
     obtain ⟨i, hi⟩ := List.getElem?_of_mem hd
-    exact ⟨i, d, hi, rfl, mem_newIn.mpr ⟨i, d, hi, mem_newOf.mpr (.inl ⟨rfl, rfl⟩)⟩⟩
+    exact ⟨i, d, hi, rfl, (mem_newIn ho).mpr ⟨i, d, hi, mem_newOf.mpr (.inl ⟨rfl, rfl⟩)⟩⟩
   have hold : ∀ {y}, y ∈ blockNames B → scope.lookup y = none := by
     intro y hy
     by_contra hc
@@ -337,19 +393,19 @@ theorem Top.block (h : Top E real scope n items seen taken) (hB : BlockOk seen B
     intro y hy
     by_contra hc
     exact (hfresh y hy).unseen (h.symbols y (hfresh y hy).name hc)
-  have hin : ∀ {y e}, (y, e) ∈ newIn B fields → y ∈ blockNames B := fun he => (hmem _).mp (List.mem_map.mpr ⟨_, he, rfl⟩)
+  have hin : ∀ {y e}, (y, e) ∈ newIn B order S → y ∈ blockNames B := fun he => (hmem _).mp (List.mem_map.mpr ⟨_, he, rfl⟩)
   -- What is not a sort has an item, and no sort.
-  have hother : ∀ {y e}, (y, e) ∈ newIn B fields → e.isSort = false → (scopeAfter B sorts scope).lookup y = none := by
-    intro y e he hs
-    rw [lookup_defines, ite_eq_right, hold (hin he)]
+  have hother : ∀ {y e}, (y, e) ∈ newIn B order S → e.isSort = false → scope'.lookup y = none := by
+    intro y e he hf
+    rw [hs, ite_eq_right, hold (hin he)]
     intro hy
-    obtain ⟨i, d, -, -, h1⟩ := hsortName hy
-    rw [newIn_unique hB he h1] at hs
+    obtain ⟨i, d, hi, -, h1⟩ := hsortName hy
+    rw [newIn_unique ho hB he h1, hsortEntry hi] at hf
     contradiction
   refine h.extend n (fun d hd => hfresh _ (hin hd)) (hperm.nodup_iff.mpr hB.nodup) (fun y hy => ?_) (fun y hn hy => ?_)
-    (fun ⟨y, e⟩ he => ?_) (fun y hy i hl => ?_) (fun y s hs => ?_) (fun y => ?_)
+    (fun ⟨y, e⟩ he => ?_) (fun y hy i hl => ?_) (fun y s hs' => ?_) (fun y => ?_)
     fun ⟨y, e⟩ hd u ps re b he => ?_
-  · rw [lookup_defines, ite_eq_right]
+  · rw [hs, ite_eq_right]
     intro h1
     obtain ⟨i, d, -, -, h2⟩ := hsortName h1
     exact hy (List.mem_map.mpr ⟨_, h2, rfl⟩)
@@ -359,33 +415,33 @@ theorem Top.block (h : Top E real scope n items seen taken) (hB : BlockOk seen B
       obtain ⟨⟨z, i⟩, h2, rfl⟩ := List.mem_map.mp h1
       obtain ⟨e, h3, -⟩ := hitem hn (List.mem_reverse.mp h2)
       exact hy (List.mem_map.mpr ⟨_, h3, rfl⟩)
-  · obtain ⟨m, d, hm, h1⟩ := mem_newIn.mp he
+  · obtain ⟨m, d, hm, h1⟩ := (mem_newIn ho).mp he
     have hdB : d ∈ B := List.mem_of_getElem? hm
     rcases mem_newOf.mp h1 with ⟨rfl, rfl⟩ | ⟨j, c, hj, ⟨rfl, rfl⟩ | ⟨k, s, hk, rfl, rfl⟩⟩
     · -- The datatype itself.
-      refine .inl ⟨_, rfl, ?_, (hB.sorts d hdB).sort, .inr ⟨_, ?_, hT m d hm⟩⟩
-      · rw [lookup_append, lookup_none, hold' (hin he)]
+      have hno : (new.reverse ++ items).lookup (nameOf d.1) = none := by
+        rw [lookup_append, lookup_none, hold' (hin he)]
         · rfl
         · intro h1
           obtain ⟨⟨z, i⟩, h2, h3⟩ := List.mem_map.mp h1
           dsimp only at h3
           subst h3
           obtain ⟨e, h4, h5⟩ := hitem (hfresh _ (hin he)).name (List.mem_reverse.mp h2)
-          rw [← newIn_unique hB he h4] at h5
+          rw [← newIn_unique ho hB he h4, hsortEntry hm] at h5
           contradiction
-      · rw [lookup_defines, ite_eq_left (List.mem_map.mpr ⟨d, hdB, rfl⟩)]
+      have hmean : scope'.lookup (nameOf d.1) = some (mean (nameOf d.1)) := by
+        rw [hs, ite_eq_left (List.mem_map.mpr ⟨d, hdB, rfl⟩)]
+      rcases ha.sort m d hm with ⟨T, s, h2, h3, h4, -⟩ | ⟨is, h2, h3, h4⟩
+      · exact .inl ⟨T, h2, hno, (hB.sorts d hdB).sort, .inr ⟨s, h3 ▸ hmean, h4⟩⟩
+      · exact .inr (.inl ⟨is, h2, h3 ▸ hmean, h4, hno, (hB.sorts d hdB).sort⟩)
     · -- A constructor.
-      obtain ⟨T, h2, h3⟩ := hi.constructor d hdB j c hj
-      refine .inr ⟨rfl, hother he rfl, _, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, ?_⟩
-      rw [← hsort hm h2]
-      refine ⟨_, _, _, rfl, .constructor _ _, fun _ hcs hr => constructor_shows hcs hr, fun q hq => ?_⟩
-      split at hq <;> try contradiction
-      exact constructor_shows .nil hq
+      obtain ⟨h2, i, h3, h4⟩ := ha.constructor m d hm j c hj
+      have h2 := (part_other h2).1
+      exact .inr (.inr ⟨h2, hother he h2, i, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, h4⟩)
     · -- A selector.
-      obtain ⟨T, h2, h3⟩ := hi.selector d hdB j c k s hj hk
-      refine .inr ⟨rfl, hother he rfl, _, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, ?_⟩
-      rw [← hsort hm h2]
-      exact .inl ⟨_, _, _, rfl, .selector _ _ _, fun _ hcs hr => selector_shows hcs hr⟩
+      obtain ⟨h2, i, h3, h4⟩ := ha.selector m d hm j c k s hj hk
+      have h2 := (part_other h2).1
+      exact .inr (.inr ⟨h2, hother he h2, i, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, h4⟩)
   · -- A tester.
     rw [lookup_append] at hl
     cases h1 : new.reverse.lookup (testerName y) with
@@ -395,31 +451,39 @@ theorem Top.block (h : Top E real scope n items seen taken) (hB : BlockOk seen B
     | some i' =>
       rw [h1] at hl
       obtain rfl := Option.some.inj hl
-      obtain ⟨m, d, j, c, T, hd', hc, hs, h2⟩ := hi.others _ _ (List.mem_reverse.mp (mem_lookup h1))
+      obtain ⟨m, d, j, c, hd', hc, h2⟩ := ha.others _ _ (List.mem_reverse.mp (mem_lookup h1))
       have hsame := hB.same d (List.mem_of_getElem? hd')
-      rcases h2 with h2 | ⟨k, s, hs', h2⟩ | ⟨s, h2⟩ | ⟨w, z, h2⟩ | ⟨h2, rfl⟩
+      rcases h2 with h2 | ⟨k, s, hs', h2⟩ | ⟨s, h2⟩ | ⟨w, z, h2⟩ | ⟨h2, h3⟩
       · exact absurd h2 (testerName_ne (hsame _ (atom_constructor hc)).name)
       · exact absurd h2 (testerName_ne (hsame _ (atom_selector hc hs')).name)
       · exact (tester_other h2).elim
       · exact (tester_ascribed h2).elim
       · obtain rfl := tester_inj h2
-        refine .inr ⟨_, mem_newIn.mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩, ?_⟩
-        rw [← hsort hd' hs]
-        exact ⟨_, _, _, rfl, rfl, fun _ hcs hr => tester_shows hcs hr⟩
-  · rw [lookup_defines] at hs
-    split at hs
-    · obtain ⟨-, rfl⟩ := SmtLib.Syntax.SortDef.defined.inj (Option.some.inj hs)
-      exact ⟨_, _, rfl⟩
-    · exact h.closed y s hs
+        exact .inr ⟨_, (mem_newIn ho).mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩, h3⟩
+  · rw [hs] at hs'
+    split at hs'
+    · rename_i hy
+      obtain ⟨i, d, hi, rfl, -⟩ := hsortName hy
+      rcases ha.sort i d hi with ⟨T, s', -, h3, -, h4⟩ | ⟨is, -, h3, -⟩
+      · obtain ⟨-, rfl⟩ := SmtLib.Syntax.SortDef.defined.inj (h3.symm.trans (Option.some.inj hs'))
+        exact h4
+      · cases h3.symm.trans (Option.some.inj hs')
+    · exact h.closed y s hs'
   · rw [List.mem_append, hmem]
   · -- A block defines no functions.
-    obtain ⟨m, d, -, h1⟩ := mem_newIn.mp hd
+    obtain ⟨m, d, hm, h1⟩ := (mem_newIn ho).mp hd
     dsimp only at he
     subst he
-    rcases mem_newOf.mp h1 with ⟨-, h2⟩ | ⟨j, c, -, ⟨-, h2⟩ | ⟨k, s, -, -, h2⟩⟩ <;> cases h2
+    rcases mem_newOf.mp h1 with ⟨-, h2⟩ | ⟨j, c, hc, ⟨-, h2⟩ | ⟨k, s, hs', -, h2⟩⟩
+    · have := hsortEntry hm
+      rw [← h2] at this
+      contradiction
+    · exact absurd h2.symm ((part_other (ha.constructor m d hm j c hc).1).2 _ _ _ _)
+    · exact absurd h2.symm ((part_other (ha.selector m d hm j c k s hc hs').1).2 _ _ _ _)
 
-theorem later_block (h : Top E real scope n items seen taken) (hB : BlockOk seen B) (sorts : List (String × List (List SortExpr))) :
-    Later scope (scopeAfter B sorts scope) := by
+theorem later_symbols (h : Top E real scope n items seen taken) (hB : NamesOk seen B) (hs : After B mean scope scope')
+    (hm : ∀ y ∈ sortNames B, (∃ s, mean y = .defined [] s) ∨ ∃ is, W.listed = some is ∧ mean y = .instances (is.filter (·.symbol = y))) :
+    Later W scope scope' := by
   have hnew : ∀ y ∈ sortNames B, scope.lookup y = none ∧ y ∉ theorySorts := by
     intro y hy
     obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hy
@@ -428,47 +492,87 @@ theorem later_block (h : Top E real scope n items seen taken) (hB : BlockOk seen
     obtain ⟨-, -, -, h3⟩ := okNew_ok (hB.new d.1 (List.mem_flatMap.mpr ⟨d, hd, .head _⟩))
     exact h3 (h.sorts _ hc)
   refine ⟨fun y s hy => ?_, fun y hy => ?_⟩
-  · rw [lookup_defines, ite_eq_right]
+  · rw [hs, ite_eq_right]
     · exact hy
     · intro h1
       rw [(hnew y h1).1] at hy
       contradiction
-  · rw [lookup_defines]
+  · rw [hs]
     by_cases h1 : y ∈ sortNames B
     · rw [ite_eq_left h1]
-      exact .inr ⟨.inr ⟨_, rfl⟩, (hnew y h1).2⟩
+      rcases hm y h1 with ⟨s, h2⟩ | ⟨is, h2, h3⟩
+      · exact .inr ⟨.inr (.inl ⟨s, congrArg some h2⟩), (hnew y h1).2⟩
+      · exact .inr ⟨.inr (.inr ⟨is, h2, congrArg some h3⟩), (hnew y h1).2⟩
     · rw [ite_eq_right h1]
       exact .inl hy
 
-/-! ## The commands -/
-
-theorem _root_.Noesis.TelosDeclarations.Steps.bind {α β : Type} {T T' : Env → Prop} {x : M α} {f : α → M β}
-    {P : α → Prop} {Q : β → Prop} (h : Steps E T x P) (hf : ∀ E' a, T E' → P a → Steps E' T' (f a) Q) :
-    Steps E T' (x >>= f) Q := by
-  intro s hs
-  have h1 := h s hs
-  change match EStateM.bind x f s with | .ok a s' => _ | .error .. => _
-  unfold EStateM.bind
-  split <;> rename_i he
-  · split at he <;> rename_i hx <;> rw [hx] at h1
-    · obtain ⟨E', h2, h3, h4⟩ := h1
-      have := hf _ _ h2 h4 _ h3
-      rwa [he] at this
-    · cases he
-  · trivial
-
-theorem unused_block (h : Top E real scope n items seen taken) (hB : BlockOk seen B) (fields : List (List (List TypeNode))) :
-    Unused E (blockEntries (telosNames B) (B.map toTelos) fields) := by
-  have hperm := newIn_names (B := B) fields
-  have hfresh : ∀ d ∈ newIn B fields, Fresh seen d.1 := by
+theorem unused_symbols (h : Top E real scope n items seen taken) (hB : NamesOk seen B) (ho : order.Perm (List.range B.length)) :
+    Unused E (keyed (newIn B order S)) := by
+  have hperm := newIn_names ho S
+  have hfresh : ∀ d ∈ newIn B order S, Fresh seen d.1 := by
     intro d hd
     obtain ⟨a, ha, he⟩ := List.mem_map.mp (hperm.mem_iff.mp (List.mem_map.mpr ⟨d, hd, rfl⟩))
     obtain ⟨h1, h2, -, h3⟩ := okNew_ok (hB.new a ha)
     exact he ▸ okBind_fresh h1 h2 h3
-  rw [← newIn_keyed hB]
   refine ⟨keyed_nodup (fun d hd => (hfresh d hd).name) (hperm.nodup_iff.mpr hB.nodup), fun d hd => ?_⟩
   obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hd
   exact h.fresh (hfresh c hc).name (hfresh c hc).unseen
+
+/-! ## Blocks without parameters -/
+
+/-- The scope after a block. -/
+abbrev scopeAfter (B : List RawDatatype) (sorts : List (String × List (List SortExpr))) (scope : SortScope) : SortScope :=
+  defines (sortNames B) (.datatype · sorts) ++ scope
+
+theorem plain_agrees {sorts : List (String × List (List SortExpr))} {new : List (String × Item)} (hi : ItemsOf B sorts new)
+    {fields : List (List (List TypeNode))}
+    (hT : ∀ i d, B[i]? = some d → IsSort (telosSort B fields i) (.datatype (nameOf d.1) sorts)) :
+    Agrees W B (fun i => symbolsOf (telosSort B fields i)) (fun x => .defined [] (.datatype x sorts)) new := by
+  -- The sort of a datatype for Telos is the one for Noesis.
+  have hsort : ∀ {i d T}, B[i]? = some d → LogosTheories.sort (.datatype (nameOf d.1) sorts) = some T →
+      (telosSort B fields i).asTy = T := fun hi h => (hT _ _ hi _ (sort_read h)).1
+  refine ⟨fun i d hd => .inl ⟨_, _, rfl, rfl, hT i d hd, _, _, rfl⟩, fun i d hd j c hc => ⟨rfl, ?_⟩,
+    fun i d hd j c k s hc hs => ⟨rfl, ?_⟩, fun y item hy => ?_⟩
+  · obtain ⟨T, h2, h3⟩ := hi.constructor d (List.mem_of_getElem? hd) j c hc
+    refine ⟨_, h3, ?_⟩
+    rw [← hsort hd h2]
+    refine ⟨_, rfl, rfl, Part.acts (.constructor _ _) fun _ hcs hr => constructor_shows hcs hr, fun q hq E name =>
+      (yields_part (.constructor _ _) name [] true).mono fun _ hm => hm ▸ ?_⟩
+    split at hq <;> try contradiction
+    exact constructor_shows .nil hq
+  · obtain ⟨T, h2, h3⟩ := hi.selector d (List.mem_of_getElem? hd) j c k s hc hs
+    refine ⟨_, h3, ?_⟩
+    rw [← hsort hd h2]
+    exact .inl ⟨_, rfl, rfl, Part.acts (.selector _ _ _) fun _ hcs hr => selector_shows hcs hr⟩
+  · obtain ⟨m, d, j, c, T, hd, hc, hs, h2⟩ := hi.others y item hy
+    refine ⟨m, d, j, c, hd, hc, ?_⟩
+    rcases h2 with h2 | h2 | h2 | h2 | ⟨h2, rfl⟩
+    · exact .inl h2
+    · exact .inr (.inl h2)
+    · exact .inr (.inr (.inl h2))
+    · exact .inr (.inr (.inr (.inl h2)))
+    · refine .inr (.inr (.inr (.inr ⟨h2, ?_⟩)))
+      rw [← hsort hd hs]
+      exact ⟨_, _, rfl, rfl, fun E _ _ _ _ _ hcs hr => Yields.map ((yields_mkApp _ _).mono fun m hm =>
+        ⟨m, rfl, hm ▸ (tester_shows hcs hr :)⟩)⟩
+
+/-! ## The commands -/
+
+theorem _root_.Noesis.TelosDeclarations.Steps.bind {α β : Type} {T T' : Env W → Prop} {x : M α} {f : α → M β}
+    {P : α → Prop} {Q : β → Prop} (h : Steps E T x P) (hf : ∀ E' a, T E' → P a → Steps E' T' (f a) Q)
+    (hk : ∀ a, TelosTables.Keeps (f a) := by keeps) : Steps E T' (x >>= f) Q := by
+  intro s hs
+  change match EStateM.bind x f s with | .ok a s' => _ | .error .. => _
+  split <;> rename_i he
+  · intro hb
+    obtain ⟨a, s1, h1, h2, hb1⟩ := ran hk he hb
+    have := h s hs
+    rw [h1] at this
+    obtain ⟨E', h3, h4, h5⟩ := this hb1
+    have := hf _ _ h3 h5 _ h4
+    rw [h2] at this
+    exact this hb
+  · trivial
 
 /-- What Noesis reads of a block. -/
 structure BlockRead (scope : SortScope) (B : List RawDatatype) (sorts : List (String × List (List SortExpr)))
@@ -498,15 +602,18 @@ theorem steps_datatypes (h : Top E real scope n items seen taken) (hB : BlockOk 
         rw [List.map_cons, List.flatMap_cons]
         exact .cons_cons _ (ih.trans (List.sublist_append_right _ _))
     exact hB.nodup.sublist this
-  refine Steps.bind (steps_block h.now (yields_fields h.inside.sorts hB.sorts hnd hB.fields h1) (unused_block h hB)) ?_
+  refine Steps.bind (steps_block h.now (yields_fields h.inside.sorts hB.sorts hnd hB.fields h1)
+    fun fields => newIn_keyed hB.toNamesOk fields ▸ unused_symbols h hB.toNamesOk order_all) ?_
   rintro E' - ⟨fields, hf, rfl⟩ -
   have hT : ∀ i d, B[i]? = some d → IsSort (telosSort B fields i) (.datatype (nameOf d.1) sorts) := fun i d hi =>
     sort_same h.inside.sorts h.closed hB.sorts hnd hB.fields h1 hr.names h2 hr.items.sort hf hi
-  have key := Top.block h hB hr.items hr.nodup hT
+  have hs : After B (fun x => .defined [] (.datatype x sorts)) scope (scopeAfter B sorts scope) := lookup_defines _ _ _
+  have key := Top.symbolsIn h hB.toNamesOk order_all (plain_agrees hr.items hT) hr.nodup hs
   refine Moves.steps ?_ key
-  have := moves_next h (o := none) (es := keyed (newIn B fields)) (m := n) (X := fun _ _ => False) (later_block h hB sorts)
+  have := moves_next h (o := none) (es := keyed (plainIn B fields)) (m := n) (X := fun _ _ => False)
+    (later_symbols h hB.toNamesOk hs fun _ _ => .inl ⟨_, rfl⟩)
   obtain rfl := h.count
-  rw [newIn_keyed hB] at this ⊢
+  rw [newIn_keyed hB.toNamesOk] at this ⊢
   exact this
 
 theorem declare_datatype (upto : Nat) (x : String) (cs : Constructors) :
@@ -522,7 +629,7 @@ theorem yields_heads (names : List String) : Yields E ((names.map fun x => Telos
         | none => throw s!"bad datatype arity {k}"
       | d => throw s!"bad datatype {sexpText d}" : Telos.Sexp → M (String × Nat))) (· = names.map (·, 0)) := by
   rw [List.mapM_map]
-  refine yields_all_same (g := fun x => (x, 0)) fun x _ => ?_
+  refine yields_all_same (g := fun x => (x, 0)) (fun x _ => ?_) fun x => by dsimp only [Function.comp]; keeps
   change Yields E (match "0".toNat? with | some k => pure (x, k) | none => _) _
   rw [show "0".toNat? = some 0 from ReaderSyntax.toNat_digits (ds := ['0']) (by simp) (by simp)]
   exact yields_pure rfl
@@ -560,23 +667,24 @@ theorem moves_datatypes (h : Top E real scope n items seen taken) (hB : BlockOk 
   simp only [bind_assoc, pure_bind]
   exact steps_datatypes h hB hr
 
+theorem names_sorts {names : List String} (hs : ∀ d ∈ B, SortName d.1) (h : B.mapM (fun d => symbolName d.1) = some names) :
+    names = sortNames B := by
+  have : List.Forall₂ (fun (d : RawDatatype) x => symbolName d.1 = some x) B names := forall_mapM h
+  clear h
+  induction this with
+  | nil => rfl
+  | cons h1 _ ih =>
+    rw [sortNames, List.map_cons, ih fun d hd => hs d (.tail _ hd)]
+    exact congrArg (· :: _) (Option.some.inj (h1.symm.trans (hs _ (.head _)).symbol))
+
 /-- What Noesis reads of a block, from what it reads of the file. -/
-theorem block_read {naming : Nat → String → native_String} {k : Nat} {cs : List SmtLib.Syntax.Command}
+theorem block_read {is : List SmtLib.Syntax.Instance} {naming : Nat → String → native_String} {k : Nat} {cs : List SmtLib.Syntax.Command}
     {p : LogosTheories.Problem} {x : Sexp} {c : SmtLib.Syntax.Command} (hB : BlockOk seen B)
     (h1 : rawBlock x = some B) (h2 : SmtLib.Syntax.command x = some c)
-    (h : ReadsFrom naming real scope n k items (c :: cs) p) : ∃ sorts new, BlockRead scope B sorts new ∧
-      ReadsFrom naming real (scopeAfter B sorts scope) n k (new.reverse ++ items) cs p := by
+    (h : ReadsFrom is naming real scope n k items (c :: cs) p) : ∃ sorts new, BlockRead scope B sorts new ∧
+      ReadsFrom is naming real (scopeAfter B sorts scope) n k (new.reverse ++ items) cs p := by
   obtain ⟨names, block, sorts, new, h3, h4, h5, h6, h7, h8⟩ := reads_datatypes h1 h2 h
-  obtain rfl : names = sortNames B := by
-    have : List.Forall₂ (fun (d : RawDatatype) x => symbolName d.1 = some x) B names := forall_mapM h3
-    clear h1 h3 h4 h8
-    have hs := hB.sorts
-    clear hB
-    induction this with
-    | nil => rfl
-    | cons h9 _ ih =>
-      rw [sortNames, List.map_cons, ih fun d hd => hs d (.tail _ hd)]
-      exact congrArg (· :: _) (Option.some.inj (h9.symm.trans (hs _ (.head _)).symbol))
+  obtain rfl := names_sorts hB.sorts h3
   have hi := items_block hB.same h4 h5 h6
   obtain ⟨rows, hrows⟩ : ∃ rows, LogosTheories.readSort.readBlock sorts = some rows := by
     cases B with

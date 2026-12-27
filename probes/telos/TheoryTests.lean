@@ -205,6 +205,9 @@ def main : IO Unit := do
   -- The theorem about Telos's parser covers this text, so `solve` does not compare its terms.
   let shared := script s!"(declare-const y0 Int) (assert {nested 40})"
   check "nested lets" s!"(declare-const y0 Int) (assert {nested 40})" .sat
+  -- The same with an instance of a datatype, which `solve` finds.
+  check "nested lets and an instance" (lists ++ s!"(declare-const x (List Int)) (declare-const y0 Int)
+    (assert ((_ is cons) x)) (assert (= (head x) y0)) (assert {nested 40})") .sat
   let .ok sc := Telos.Frontend.readScript shared | throw (IO.userError "bad fixture")
   match certify shared sc with
   | .error "this problem is too large to compare without sharing" =>

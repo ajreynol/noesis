@@ -12,12 +12,13 @@ def reading (text : String) : String :=
     | none, .ok nodes =>
       readProblem naming text (Search.findInstances text (nodes.map fun (n : Telos.Node) => n.toEo))
     | p, _ => p
+  let sure := ((proved text).bind (readProblem naming text ·)).isSome
   match ours, theirs with
   | none, .error e => s!"neither\t{e}"
   | none, .ok _ => "only Noesis"
   | some _, .error e => s!"only checker\t{e}"
   | some p, .ok nodes =>
-    if alone.isSome && covers text then "proved"
+    if sure then "proved"
     else if p.size > maxSize then "too large"
     else if nodes.map termOf = p.assertions then "same" else "differ"
 

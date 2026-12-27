@@ -19,11 +19,12 @@ open Telos (Node Op Kind TypeNode)
 open Telos.Frontend (unquote sexpText)
 open Telos.Frontend.Elab (M Entry canon varName readTerm)
 open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosNames TelosAtoms
+open TelosTables (Keeps)
 open TelosApplications TelosConstants TelosQuantifiers TelosScopes
 
 attribute [local instance] TelosTheories.style
 
-variable {E : Env} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
+variable {W : Whole} {E : Env W} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
   {bound : List String}
 
 /-! ## The variables of a quantifier -/
@@ -31,13 +32,13 @@ variable {E : Env} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Fro
 theorem yields_forIn {α β : Type} {I : List α → β → Prop} : ∀ {xs : List α} {init : β}
     {f : α → β → M (ForInStep β)}, I xs init →
     (∀ a rest b, I (a :: rest) b → Yields E (f a b) (fun s => ∃ b', s = .yield b' ∧ I rest b')) →
-    Yields E (forIn xs init f) (I [])
-  | [], init, f, h0, _ => by rw [List.forIn_nil]; exact yields_pure h0
-  | x :: xs, init, f, h0, h => by
+    (hk : ∀ a b, Keeps (f a b) := by keeps) → Yields E (forIn xs init f) (I [])
+  | [], init, f, h0, _, _ => by rw [List.forIn_nil]; exact yields_pure h0
+  | x :: xs, init, f, h0, h, hk => by
     rw [List.forIn_cons]
     refine (h x xs init h0).bind fun s hs => ?_
     obtain ⟨b', rfl, hb⟩ := hs
-    exact yields_forIn hb h
+    exact yields_forIn hb h hk
 
 theorem close_append (vs ws : List (String × SmtType)) (t : SmtTerm) :
     close (vs ++ ws) t = close vs (close ws t) := by
@@ -49,13 +50,13 @@ theorem yields_name (a : String) : Yields E (Telos.Frontend.Elab.symbol a) (· =
   exact yields_ite (fun _ => yields_fail) fun _ => yields_pure rfl
 
 /-- Telos reads a sort for a variable that it keeps. -/
-theorem yields_varSort (hs : SortsAgree (sortOf E) scope) (hl : Terms l) {y : Sexp} {s s' : SortExpr} {T' : SmtType}
+theorem yields_varSort (hs : SortsAgree W (sortOf E) scope) (hl : Terms l) {y : Sexp} {s s' : SortExpr} {T' : SmtType}
     {name : String} (hc : clear y = true) (hok : okSort y = true) (h1 : SmtLib.Syntax.sort y = some s)
     (h2 : Expands scope s s') (h3 : LogosTheories.readSort s' = some T') :
     Yields E (Telos.Frontend.Elab.readSort E.commands l (conv y)) (fun T =>
-      Cached scope (name, sexpText (conv y)) (.boundVar name T)) := by
+      Cached W scope (name, sexpText (conv y)) (.boundVar name T)) := by
   unfold Telos.Frontend.Elab.readSort
-  let ι := { p : SortScope × Sexp × SortExpr × SortExpr × SmtType // Later scope p.1 ∧ clear p.2.1 = true ∧
+  let ι := { p : SortScope × Sexp × SortExpr × SortExpr × SmtType // Later W scope p.1 ∧ clear p.2.1 = true ∧
     okSort p.2.1 = true ∧ sexpText (conv y) = sexpText (conv p.2.1) ∧ SmtLib.Syntax.sort p.2.1 = some p.2.2.1 ∧
       Expands p.1 p.2.2.1 p.2.2.2.1 ∧ LogosTheories.readSort p.2.2.2.1 = some p.2.2.2.2 }
   refine (yields_all (ι := ι) (P := fun i T => T.asTy = i.1.2.2.2.2)
@@ -65,7 +66,7 @@ theorem yields_varSort (hs : SortsAgree (sortOf E) scope) (hl : Terms l) {y : Se
   rwa [← clear_inj hc h5 h7] at this
 
 /-- What is known in the loop over the variables: `rest` are those that remain. -/
-structure Loop (E : Env) (scope : SortScope) (body : LogosTheories.Scope → Option Read) (bound' : List String)
+structure Loop (E : Env W) (scope : SortScope) (body : LogosTheories.Scope → Option Read) (bound' : List String)
     (r : Read) (rest : List Telos.Sexp) (st : Telos.Frontend.Elab.Scope × Array Node) : Prop where
   parts : ∃ (vs : List Sexp) (vars vars' : List SortedVar) (sc : LogosTheories.Scope) (bound : List String)
     (done : List (String × TypeNode)) (r' : Read), rest = vs.map conv ∧ Inside E scope sc st.1 bound ∧
@@ -86,7 +87,7 @@ def asked : List Telos.Sexp → List Telos.Sexp
   | _ => []
 
 theorem yields_annotation (as : List Telos.Sexp) (read : (u : Telos.Sexp) → sizeOf u < sizeOf as → M Node)
-    (h : ∀ u ∈ asked as, ∀ hz, Yields E (read u hz) fun _ => True) :
+    (h : ∀ u ∈ asked as, ∀ hz, Yields E (read u hz) fun _ => True) (hk : ∀ u hz, Keeps (read u hz) := by keeps) :
     Yields E (Telos.Frontend.Elab.annotation as read) fun _ => True := by
   unfold Telos.Frontend.Elab.annotation
   split
@@ -152,12 +153,13 @@ theorem asked_occurs {t : Sexp} : ∀ {as : List Sexp}, okNotes t as = true → 
 theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
     {body : LogosTheories.Scope → Option Read} {bound' : List String} {r : Read}
     {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t ≤ sizeOf b → M Node}
-    (hs : SortsAgree (sortOf E) scope) (hl : Terms l) (h : Loop E scope body bound' r vs (l, #[]))
+    (hs : SortsAgree W (sortOf E) scope) (hl : Terms l) (h : Loop E scope body bound' r vs (l, #[]))
     (hbody : (∀ t ts, b ≠ .expr (.atom "!" :: t :: ts)) → ∀ sc' l' r1, Inside E scope sc' l' bound' → body sc' = some r1 →
       ∀ hz, Yields E (read l' b hz) (Bodied univ r1))
     (hnotes : ∀ t ts, b = .expr (.atom "!" :: t :: ts) → ∀ sc' l' r1, Inside E scope sc' l' bound' → body sc' = some r1 →
       (∀ hz, Yields E (read l' t hz) (Bodied univ r1)) ∧ ∀ hz : ∀ u, sizeOf u < sizeOf ts → sizeOf u ≤ sizeOf b,
-        Yields E (Telos.Frontend.Elab.annotation ts fun u hu => read l' u (hz u hu)) fun _ => True) :
+        Yields E (Telos.Frontend.Elab.annotation ts fun u hu => read l' u (hz u hu)) fun _ => True)
+    (hk : ∀ l t ht, Keeps (read l t ht) := by keeps) :
     Yields E (Telos.Frontend.Elab.quant E.commands l (if univ then .FORALL else .EXISTS) vs b read)
       (Shows · (r.notIf univ)) := by
   unfold Telos.Frontend.Elab.quant
@@ -202,7 +204,7 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
         simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_cons, List.not_mem_nil, or_false] at hc ⊢
         rcases hc with hc | hc | hc | hc <;> rw [hc, canon_plain (by decide) (by decide)] <;> simp
       have hread := yields_varSort (name := x) hs hl hb4 hb3 h11 h14 (sort_read h16)
-      have hthis : ∀ {n : Node}, Cached scope (x, sexpText (conv s)) n → ∃ T, n = .boundVar x T ∧ T.asTy = T' := by
+      have hthis : ∀ {n : Node}, Cached W scope (x, sexpText (conv s)) n → ∃ T, n = .boundVar x T ∧ T.asTy = T' := by
         rintro n ⟨T, h21, h22⟩
         exact ⟨T, h21, h22 scope (.refl _) s s1 s' T' hb4 hb3 rfl h11 h14 (sort_read h16)⟩
       rw [conv_expr hu, List.map_cons, List.map_nil]
@@ -248,10 +250,10 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
         refine (yields_intern _).bind fun bv hbv => ?_
         subst hbv
         refine (yields_modifyGet (P := fun m => ∀ (k : String × String × Nat) (n : Node), m[k]? = some n → E.bvars k n)
-          fun s1 h21 => ⟨⟨h21.globals, h21.commands, h21.real, h21.input, h21.sorts, h21.interned, by simp, h21.expansions⟩, h21.bvars⟩).bind
+          fun s1 h21 => ⟨⟨h21.globals, h21.commands, h21.real, h21.input, h21.sorts, h21.named, h21.interned, by simp, h21.expansions⟩, h21.bvars⟩).bind
             fun m hm => ?_
         refine Yields.bind (P := fun _ => True) (yields_modify (fun s1 h21 => ⟨h21.globals, h21.commands, h21.real,
-          h21.input, h21.sorts, h21.interned, fun k n hk => ?_, h21.expansions⟩) trivial) fun _ _ => ?_
+          h21.input, h21.sorts, h21.named, h21.interned, fun k n hk => ?_, h21.expansions⟩) trivial) fun _ _ => ?_
         · dsimp only at hk
           rw [Std.HashMap.getElem?_insert] at hk
           split at hk
@@ -274,7 +276,7 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
     cases h5
     obtain rfl := Option.some.inj h6
     refine Yields.bind (P := fun _ => True) (yields_modifyGet (fun s hs => ⟨⟨hs.globals, hs.commands, hs.real, hs.input,
-      hs.sorts, hs.interned, hs.bvars, hs.expansions⟩, trivial⟩)) fun q _ => ?_
+      hs.sorts, hs.named, hs.interned, hs.bvars, hs.expansions⟩, trivial⟩)) fun q _ => ?_
     refine (yields_mkApp _ _).bind fun bvl hbvl => ?_
     replace hbvl : bvl = binder done := by rw [hbvl, h3]; rfl
     subst hbvl

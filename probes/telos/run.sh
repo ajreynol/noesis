@@ -32,10 +32,11 @@ modules=("$logos_bridge" "$src/TelosSolver.lean")
 if [[ $theories ]]; then
   shift
   # `solve` uses the proof that Telos reads the right terms, so every mode needs its modules.
-  modules+=("${logos_reader[@]}" "$logos_instances" "$reader_syntax" "$datatype_syntax" "$sort_definitions"
-    "$src"/Telos{Theories,Sexp,Lexer,State,Nodes,Operators,Table,Literals,Apply,Functions}.lean
+  modules+=("${logos_reader[@]}" "$logos_instances" "$reader_syntax" "$datatype_syntax" "$generic_syntax" "$sort_definitions"
+    "$src"/Telos{Theories,Tables,ReaderTables,TermTables,CommandTables,Instances}.lean
+    "$src"/Telos{Sexp,Lexer,State,Nodes,Operators,Table,Literals,Apply,Functions}.lean
     "$src"/Telos{Names,Typing,Atoms,Applications,Constants,Quantifiers,Scopes,Variables,Terms}.lean
-    "$src"/Telos{Datatypes,Testers,Blocks,Binds,Fields,Sorts,BlockCommands}.lean
+    "$src"/Telos{Datatypes,Testers,Blocks,Binds,Fields,Sorts,BlockCommands,Inference,GenericBlocks}.lean
     "$src"/Telos{Declarations,Commands,Definitions,Inputs,SortDefinitions,Script,Answers}.lean)
 fi
 build_modules "${modules[@]}"

@@ -24,7 +24,7 @@ open TelosState TelosNodes TelosNames TelosDeclarations TelosBlocks TelosBinds
 
 attribute [local instance] TelosTheories.style
 
-variable {E : Env} {scope : SortScope}
+variable {W : Whole} {E : Env W} {scope : SortScope}
 
 /-- The name of a symbol. -/
 def nameOf (a : String) : String := (symbolName a).getD ""
@@ -87,7 +87,7 @@ theorem refs_bindings (hB : ∀ d ∈ B, SortName d.1) :
   exact this B {} hB
 
 /-- What a name of a sort is for Telos in a block. -/
-def inBlock (E : Env) (B : List RawDatatype) (k : String) : Option Entry :=
+def inBlock (E : Env W) (B : List RawDatatype) (k : String) : Option Entry :=
   ((refsIn (telosNames B)).bindings.find? k).filter Entry.isSort <|> sortOf E k
 
 theorem finds_block : Finds E (refsIn (telosNames B)) (inBlock E B) := by
@@ -137,8 +137,8 @@ theorem lookup_defines (names : List String) (sort : String → SortExpr) (scope
       simp [h]
 
 /-- In a block, the names of sorts mean the same for both. -/
-theorem agree_block (hs : SortsAgree (sortOf E) scope) (hB : ∀ d ∈ B, SortName d.1) (hd : (sortNames B).Nodup) :
-    SortsAgree (inBlock E B) (defines (sortNames B) .member ++ scope) := by
+theorem agree_block (hs : SortsAgree W (sortOf E) scope) (hB : ∀ d ∈ B, SortName d.1) (hd : (sortNames B).Nodup) :
+    SortsAgree W (inBlock E B) (defines (sortNames B) .member ++ scope) := by
   obtain ⟨h1, h2⟩ := find_ref (E := E) hB hd
   have hbool : "Bool" ∉ sortNames B := by
     intro h
@@ -185,7 +185,7 @@ theorem nm_inj {x y : String} (h : nm x = nm y) : x = y := by
   · exact h1
 
 /-- What Telos and Noesis see of a field. -/
-theorem refers (hs : SortsAgree (sortOf E) scope) (hc : ∀ x s, scope.lookup x = some (.defined [] s) → ∃ y block, s = .datatype y block)
+theorem refers (hs : SortsAgree W (sortOf E) scope) (hc : ∀ x s, scope.lookup x = some (.defined [] s) → ∃ y block, s = .datatype y block)
     (hB : ∀ d ∈ B, SortName d.1) (hd : (sortNames B).Nodup) {f : String × Sexp} {T : SmtType}
     (h : FieldReads (defines (sortNames B) .member ++ scope) f T) (hok : okSort f.2 = true) (hr : okRef f.2 = true) :
     Refers (telosNames B) nm (refOf (telosNames B) (conv f.2)) T := by
@@ -258,7 +258,10 @@ theorem refers (hs : SortsAgree (sortOf E) scope) (hc : ∀ x s, scope.lookup x 
             obtain ⟨rows, -, h3⟩ := read_datatype h3
             contradiction
           | cons => exact h4.elim
-        | instances => exact h4.elim
+        | instances =>
+          obtain ⟨⟨is, -, rfl⟩, -⟩ := h4
+          obtain ⟨i, -, -, -, rfl⟩ := find_instance h2
+          rcases instance_read h3 with ⟨_, h5⟩ | ⟨_, _, h5⟩ <;> cases h5
   | expr ys =>
     cases ys with
     | nil => contradiction
@@ -278,8 +281,9 @@ theorem refers (hs : SortsAgree (sortOf E) scope) (hc : ∀ x s, scope.lookup x 
         · rw [h5.head]
           refine .other fun x hT => ?_
           subst hT
-          obtain ⟨ss, ss', -, -, h6⟩ := h5.parts
-          generalize unquote g = k at h6
-          cases h6
+          obtain ⟨ss, ss', -, -, ⟨h6, -⟩ | h6⟩ := h5.parts
+          · generalize unquote g = k at h6
+            cases h6
+          · rcases h6.read with ⟨_, h6⟩ | ⟨_, _, h6⟩ <;> cases h6
 
 end Noesis.TelosFields

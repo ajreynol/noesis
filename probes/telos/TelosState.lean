@@ -1,12 +1,12 @@
-import TelosTheories
-import TelosProofs.Core.Node.CheckedTypeSound
+import TelosInstances
 
 /-!
 # The state of Telos's reader
 
 Telos reads terms in a monad whose state has the declarations so far, and tables of what it has
 built. Here we say what a computation gives if the tables are right, and that they stay so
-(`Yields`). Then sharing nodes changes nothing (`yields_intern`), and an application is a function
+(`Yields`). This is for the tables of instances that Telos has at the end of the text (`Whole`), which have
+all of the earlier ones. Then sharing nodes changes nothing (`yields_intern`), and an application is a function
 of its arguments (`yields_mkApp`).
 -/
 
@@ -17,6 +17,7 @@ set_option autoImplicit false
 open Telos (Node Op Kind Key TypeNode)
 open Telos.Frontend (NameMap NameKey)
 open Telos.Frontend.Elab (M State Entry Globals)
+open TelosTables
 
 /-! ## Names -/
 
@@ -77,8 +78,36 @@ def entries (g : Globals) (upto : Nat) (k : String) : List Entry :=
     | some (_, es) => es
     | none => []
 
+/-- What is known of the whole text: Telos's tables at its end, and the list of instances that Noesis was
+given, if the text has sorts with parameters. -/
+structure Whole where
+  final : State
+  listed : Option (List SmtLib.Syntax.Instance)
+  fits : ∀ is, listed = some is → TelosInstances.Fit is final
+
+variable {W : Whole}
+
+/-- What is in the tables stays there until the end of the text. -/
+def Below (W : Whole) (s : State) : Prop := Grows 0 0 s W.final
+
+theorem _root_.Noesis.TelosTables.Holds.below {x : M α} (h : Keeps x) {s : State} : match x s with
+    | .ok _ s' | .error _ s' => Below W s' → Below W s := by
+  have := h.run s
+  split <;> rename_i he <;> rw [he] at this <;> exact fun hb => this.trans hb
+
+/-- The run of `x` in a run of `x` and then `f`. -/
+theorem ran {β : Type} {x : M α} {f : α → M β} (hk : ∀ a, Keeps (f a)) {s s' : State} {b : β}
+    (h : EStateM.bind x f s = .ok b s') (hb : Below W s') : ∃ a s1, x s = .ok a s1 ∧ f a s1 = .ok b s' ∧ Below W s1 := by
+  unfold EStateM.bind at h
+  split at h
+  · rename_i a s1 hx
+    have := (hk a).below (W := W) (s := s1)
+    rw [h] at this
+    exact ⟨a, s1, hx, h, this hb⟩
+  · cases h
+
 /-- What does not change while Telos reads a term. -/
-structure Env where
+structure Env (W : Whole) where
   globals : Globals
   /-- How many commands there are before the text that is read. The body of a definition is read
   where it is used, but as after the commands before the definition. -/
@@ -86,7 +115,7 @@ structure Env where
   /-- How many commands Telos has read. -/
   now : Nat
   real : Bool
-  /-- How many sorts there are. -/
+  /-- How many sorts there are, in a text without parameters. -/
   sorts : Nat
   /-- The variables that a name and the text of a sort may stand for, after so many commands. -/
   bvars : String × String × Nat → Node → Prop
@@ -94,66 +123,69 @@ structure Env where
   expansions : Nat → Array Key → Node → Prop
 
 /-- The tables are right. -/
-structure Good (E : Env) (s : State) : Prop where
+structure Good (E : Env W) (s : State) : Prop where
   globals : s.globals = E.globals
   commands : s.commands = E.now
   real : s.realNumerals = E.real
   input : s.cvc5Output = false
-  sorts : s.sorts.size = E.sorts
+  /-- With parameters, the numbers of the sorts are those in the list. -/
+  sorts : W.listed = none → s.sorts.size = E.sorts
+  named : s.instances.size ≤ s.instCount
   interned : ∀ (n m : Node), s.interned[(⟨n⟩ : Key)]? = some m → m = n
   bvars : ∀ (k : String × String × Nat) (n : Node), s.bvars[k]? = some n → E.bvars k n
   expansions : ∀ (q u : Nat) (ns : Array Key) (n : Node), s.expansions[(q, u, ns)]? = some n → E.expansions u ns n
 
 /-- What a computation gives, if the tables are right. They stay so. -/
-def Yields (E : Env) (x : M α) (P : α → Prop) : Prop :=
+def Yields (E : Env W) (x : M α) (P : α → Prop) : Prop :=
   ∀ s, Good E s → match x s with
-    | .ok a s' => Good E s' ∧ P a
-    | .error _ s' => Good E s'
+    | .ok a s' => Below W s' → Good E s' ∧ P a
+    | .error _ s' => Below W s' → Good E s'
 
-variable {E : Env} {β : Type}
+variable {E : Env W} {β : Type}
 
 theorem Yields.ok {x : M α} {P : α → Prop} {s s' : State} {a : α} (h : Yields E x P)
-    (hs : Good E s) (he : x s = .ok a s') : Good E s' ∧ P a := by
+    (hs : Good E s) (he : x s = .ok a s') (hb : Below W s') : Good E s' ∧ P a := by
   have := h s hs
-  rwa [he] at this
+  rw [he] at this
+  exact this hb
 
 theorem Yields.mono {x : M α} {P Q : α → Prop} (h : Yields E x P) (hpq : ∀ a, P a → Q a) :
     Yields E x Q := by
   intro s hs
   have := h s hs
   split <;> rename_i he <;> rw [he] at this
-  · exact ⟨this.1, hpq _ this.2⟩
+  · exact fun hb => ⟨(this hb).1, hpq _ (this hb).2⟩
   · exact this
 
-theorem yields_pure {a : α} {P : α → Prop} (h : P a) : Yields E (pure a) P := fun _ hs => ⟨hs, h⟩
+theorem yields_pure {a : α} {P : α → Prop} (h : P a) : Yields E (pure a) P := fun _ hs _ => ⟨hs, h⟩
 
-theorem yields_throw {e : String} {P : α → Prop} : Yields E (throw e) P := fun _ hs => hs
+theorem yields_throw {e : String} {P : α → Prop} : Yields E (throw e) P := fun _ hs _ => hs
 
 theorem yields_get {P : State → Prop} (h : ∀ s, Good E s → P s) : Yields E get P :=
-  fun s hs => ⟨hs, h s hs⟩
+  fun s hs _ => ⟨hs, h s hs⟩
 
 theorem yields_modify {f : State → State} {P : PUnit → Prop} (h : ∀ s, Good E s → Good E (f s))
-    (hp : P ⟨⟩) : Yields E (modify f) P := fun s hs => ⟨h s hs, hp⟩
+    (hp : P ⟨⟩) : Yields E (modify f) P := fun s hs _ => ⟨h s hs, hp⟩
 
 theorem yields_modifyGet {f : State → α × State} {P : α → Prop}
     (h : ∀ s, Good E s → Good E (f s).2 ∧ P (f s).1) : Yields E (modifyGet f) P :=
-  fun s hs => h s hs
+  fun s hs _ => h s hs
 
+/-- What `x` gives is right if the tables after it stay until the end. They do, as `f` keeps them. -/
 theorem Yields.bind {x : M α} {f : α → M β} {P : α → Prop} {Q : β → Prop} (h : Yields E x P)
-    (hf : ∀ a, P a → Yields E (f a) Q) : Yields E (x >>= f) Q := by
+    (hf : ∀ a, P a → Yields E (f a) Q) (hk : ∀ a, Keeps (f a) := by keeps) : Yields E (x >>= f) Q := by
   intro s hs
   have h1 := h s hs
   change match EStateM.bind x f s with | .ok a s' => _ | .error _ s' => _
   unfold EStateM.bind
-  split <;> rename_i he
-  · split at he <;> rename_i hx <;> rw [hx] at h1
-    · have := hf _ h1.2 _ h1.1
-      rwa [he] at this
-    · cases he
-  · split at he <;> rename_i hx <;> rw [hx] at h1
-    · have := hf _ h1.2 _ h1.1
-      rwa [he] at this
-    · cases he; exact h1
+  cases hx : x s with
+  | error e s1 => rw [hx] at h1; exact h1
+  | ok a s1 =>
+    rw [hx] at h1
+    have h2 := (hk a).below (W := W) (s := s1)
+    dsimp only at h1 ⊢
+    split <;> rename_i he <;> rw [he] at h2 <;> intro hb <;>
+      (have h3 := h1 (h2 hb); have := hf _ h3.2 _ h3.1; rw [he] at this; exact this hb)
 
 theorem Yields.map {x : M α} {f : α → β} {Q : β → Prop} (h : Yields E x fun a => Q (f a)) :
     Yields E (f <$> x) Q := by
@@ -161,14 +193,20 @@ theorem Yields.map {x : M α} {f : α → β} {Q : β → Prop} (h : Yields E x 
   exact h.bind fun a ha => yields_pure ha
 
 theorem Yields.tryCatch {x : M α} {f : String → M α} {P : α → Prop} (h : Yields E x P)
-    (hf : ∀ e, Yields E (f e) P) : Yields E (tryCatch x f) P := by
+    (hf : ∀ e, Yields E (f e) P) (hk : ∀ e, Keeps (f e) := by keeps) : Yields E (tryCatch x f) P := by
   intro s hs
   have h1 := h s hs
   change match EStateM.tryCatch x f s with | .ok a s' => _ | .error _ s' => _
   unfold EStateM.tryCatch
   cases hx : x s with
   | ok a s1 => rw [hx] at h1; exact h1
-  | error e s1 => rw [hx] at h1; exact hf e _ h1
+  | error e s1 =>
+    rw [hx] at h1
+    have h2 := (hk e).below (W := W) (s := s1)
+    have h3 := hf e s1
+    dsimp only at h1 ⊢
+    change match f e s1 with | .ok a s' => _ | .error _ s' => _
+    split <;> rename_i he <;> rw [he] at h2 h3 <;> exact fun hb => h3 (h1 (h2 hb)) hb
 
 theorem yields_ite {c : Prop} [Decidable c] {x y : M α} {P : α → Prop} (hx : c → Yields E x P)
     (hy : ¬c → Yields E y P) : Yields E (if c then x else y) P := by
@@ -181,29 +219,32 @@ theorem yields_all {ι : Type} {x : M α} {P : ι → α → Prop} (h0 : Yields 
   intro s hs
   have h1 := h0 s hs
   split <;> rename_i he <;> rw [he] at h1
-  · refine ⟨h1.1, fun i => ?_⟩
-    exact ((h i).ok hs he).2
+  · exact fun hb => ⟨(h1 hb).1, fun i => ((h i).ok hs he hb).2⟩
   · exact h1
 
 /-- The tables, for a text with only the first `u` commands before it. -/
-def Env.view (E : Env) (u : Nat) : Env := { E with commands := u }
+def Env.view (E : Env W) (u : Nat) : Env W := { E with commands := u }
+
+theorem good_view {u : Nat} {s : State} : Good (E.view u) s ↔ Good E s := by
+  constructor <;> intro h <;>
+    exact ⟨h.globals, h.commands, h.real, h.input, h.sorts, h.named, h.interned, h.bvars, h.expansions⟩
 
 theorem Yields.view {u : Nat} {x : M α} {P : α → Prop} (h : Yields (E.view u) x P) : Yields E x P := by
   intro s hs
-  have := h s ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩
+  have := h s (good_view.mpr hs)
   split <;> rename_i he <;> rw [he] at this
-  · obtain ⟨h1, h2⟩ := this
-    exact ⟨⟨h1.globals, h1.commands, h1.real, h1.input, h1.sorts, h1.interned, h1.bvars, h1.expansions⟩, h2⟩
-  · exact ⟨this.globals, this.commands, this.real, this.input, this.sorts, this.interned, this.bvars, this.expansions⟩
+  · exact fun hb => (this hb).imp_left good_view.mp
+  · exact fun hb => good_view.mp (this hb)
 
 /-- A loop that reads one thing after another. -/
 theorem yields_mapM {γ : Type} {f : γ → M β} {R : γ → β → Prop} : ∀ {xs : List γ},
-    (∀ x ∈ xs, Yields E (f x) (R x)) → Yields E (xs.mapM f) (List.Forall₂ R xs)
-  | [], _ => by rw [List.mapM_nil]; exact yields_pure .nil
-  | x :: xs, h => by
+    (∀ x ∈ xs, Yields E (f x) (R x)) → (hk : ∀ x, Keeps (f x) := by keeps) → Yields E (xs.mapM f) (List.Forall₂ R xs)
+  | [], _, _ => by rw [List.mapM_nil]; exact yields_pure .nil
+  | x :: xs, h, hk => by
     rw [List.mapM_cons]
-    exact (h x (by simp)).bind fun y hy =>
-      (yields_mapM fun z hz => h z (by simp [hz])).bind fun ys hys => yields_pure (.cons hy hys)
+    exact (h x (by simp)).bind (fun y hy =>
+      (yields_mapM (fun z hz => h z (by simp [hz])) hk).bind fun ys hys => yields_pure (.cons hy hys))
+      fun _ => (holds_mapM fun x _ => hk x).bind fun _ => holds_pure _
 
 /-! ## Applications -/
 
@@ -253,9 +294,9 @@ theorem forall₂_map {γ : Type} {f : γ → β} {xs : List γ} {ys : List β}
   | cons h _ ih => rw [List.map_cons, ← h, ← ih]
 
 theorem yields_mapArray {γ : Type} {f : γ → M β} {g : γ → β} {xs : Array γ}
-    (h : ∀ x, Yields E (f x) (· = g x)) : Yields E (xs.mapM f) (· = xs.map g) := by
+    (h : ∀ x, Yields E (f x) (· = g x)) (hk : ∀ x, Keeps (f x) := by keeps) : Yields E (xs.mapM f) (· = xs.map g) := by
   rw [Array.mapM_eq_mapM_toList]
-  refine ((yields_mapM (R := fun x y => y = g x) fun x _ => h x).mono fun ys hys => ?_).map
+  refine ((yields_mapM (R := fun x y => y = g x) (fun x _ => h x) hk).mono fun ys hys => ?_).map
   rw [forall₂_map hys, ← Array.toList_map, Array.toArray_toList]
 
 /-- The arguments `cs`, cast where the sort in `Ts` is `Real`. -/

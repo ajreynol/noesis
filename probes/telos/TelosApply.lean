@@ -15,9 +15,10 @@ open Telos (Node Op Kind TypeNode)
 open Telos.Frontend SmtOps
 open Telos.Frontend.Elab (M assemble opApp opTable resolveOp mkApp)
 open TelosState TelosNodes TelosOperators TelosTable
+open TelosTables (Keeps)
 open LogosTheories (Builder)
 
-variable {E : Env}
+variable {W : Whole} {E : Env W}
 
 /-! ## The table -/
 
@@ -54,20 +55,20 @@ theorem opTable_look (x : String) : opTable[x]? = if look x = [] then none else 
 /-! ## Combining arguments -/
 
 theorem yields_foldlM {α : Type} {f : Node → α → M Node} {g : Node → α → Node}
-    (h : ∀ a b, Yields E (f a b) (· = g a b)) : ∀ (l : List α) (a : Node),
+    (h : ∀ a b, Yields E (f a b) (· = g a b)) : ∀ (l : List α) (a : Node), (hk : ∀ a b, Keeps (f a b) := by keeps) →
     Yields E (l.foldlM f a) (· = l.foldl g a)
-  | [], a => by rw [List.foldlM_nil]; exact yields_pure rfl
-  | b :: l, a => by
+  | [], a, _ => by rw [List.foldlM_nil]; exact yields_pure rfl
+  | b :: l, a, hk => by
     rw [List.foldlM_cons, List.foldl_cons]
-    exact (h a b).bind fun _ h' => h' ▸ yields_foldlM h l _
+    exact (h a b).bind (fun _ h' => h' ▸ yields_foldlM h l _ hk) fun _ => TelosTables.holds_foldlM hk
 
 theorem yields_foldrM {α : Type} {f : α → Node → M Node} {g : α → Node → Node}
-    (h : ∀ a b, Yields E (f a b) (· = g a b)) : ∀ (l : List α) (a : Node),
+    (h : ∀ a b, Yields E (f a b) (· = g a b)) : ∀ (l : List α) (a : Node), (hk : ∀ a b, Keeps (f a b) := by keeps) →
     Yields E (l.foldrM f a) (· = l.foldr g a)
-  | [], a => by rw [List.foldrM_nil]; exact yields_pure rfl
-  | b :: l, a => by
+  | [], a, _ => by rw [List.foldrM_nil]; exact yields_pure rfl
+  | b :: l, a, hk => by
     rw [List.foldrM_cons, List.foldr_cons]
-    exact (yields_foldrM h l a).bind fun _ h' => h' ▸ h b _
+    exact (yields_foldrM h l a hk).bind (fun _ h' => h' ▸ h b _) fun _ => hk _ _
 
 theorem rightAssoc_foldr {f : Node → Node → Node} : ∀ (cs : List Node) (a z : Node),
     LogosTheories.rightAssoc f (a :: cs ++ [z]) = some ((a :: cs).foldr f z)
@@ -82,7 +83,7 @@ theorem rightAssoc_foldr {f : Node → Node → Node} : ∀ (cs : List Node) (a 
 
 theorem yields_guard {α : Type} {c : Prop} [Decidable c] {e : String} {f : PUnit → M α} {x : M α}
     {P : α → Prop} (h : ¬c → Yields E x P) : Yields E (if c then throw e >>= f else x) P :=
-  yields_ite (fun _ => (yields_throw (P := fun _ => False)).bind fun _ h => h.elim) h
+  yields_ite (fun _ _ hs _ => hs) h
 
 theorem yields_assemble (name : String) (ar : Arity) (k : Kind) (cs : Array Node) :
     Yields E (assemble name ar k cs) (fun n => combine ar k cs.toList = some n) := by

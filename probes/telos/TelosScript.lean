@@ -636,16 +636,16 @@ def heads : List String :=
     "set-logic", "set-option", "set-info", "assert", "check-sat"]
 
 /-- A command before the `check-sat` of a covered script. -/
-def Tame (x : Sexp) : Prop := ∃ seen taken seen' taken', Covered seen taken x seen' taken'
+def Tame (x : Sexp) : Prop := ∃ generic seen taken seen' taken', Covered generic seen taken x seen' taken'
 
 theorem check_not_tame (h : Tame (.expr [.atom "check-sat"])) : False := by
-  obtain ⟨_, _, _, _, h⟩ := h
+  obtain ⟨_, _, _, _, _, h⟩ := h
   generalize hx : Sexp.expr [.atom "check-sat"] = x at h
   cases h with
   | option h => rcases h with rfl | rfl <;> simp at hx
   | _ => simp at hx
 
-theorem okFile_before : ∀ {xs : List Sexp} {seen taken : List String}, okFile seen taken xs = true →
+theorem okFile_before {generic : Bool} : ∀ {xs : List Sexp} {seen taken : List String}, okFile generic seen taken xs = true →
     (∃ after, xs = before xs ++ .expr [.atom "check-sat"] :: after) ∧ ∀ x ∈ before xs, Tame x
   | [], _, _, h => by contradiction
   | y :: ys, seen, taken, h => by
@@ -664,14 +664,14 @@ theorem okFile_before : ∀ {xs : List Sexp} {seen taken : List String}, okFile 
       rw [before.eq_3 _ _ hne]
       refine ⟨⟨after, congrArg (_ :: ·) h1⟩, fun x hx => ?_⟩
       rcases List.mem_cons.mp hx with rfl | hx
-      · exact ⟨_, _, _, _, okCommand_ok hc⟩
+      · exact ⟨_, _, _, _, _, okCommand_ok hc⟩
       · exact h2 x hx
 
 theorem tame_shape {x : Sexp} (h : Tame x) : ∃ c args, x = .expr (.atom c :: args) ∧ c ∈ heads ∧
     (c = "assert" → ∃ y, args = [y] ∧ clean y = true) ∧
     (c = "define-const" → ∃ a y t, args = [a, y, t] ∧ clean t = true) ∧
     (c = "define-fun" → ∃ a ps y t, args = [a, ps, y, t] ∧ clean t = true) := by
-  obtain ⟨seen, taken, seen', taken', h⟩ := h
+  obtain ⟨generic, seen, taken, seen', taken', h⟩ := h
   cases h with
   | option h => exact ⟨_, _, rfl, by rcases h with rfl | rfl <;> decide, by rcases h with rfl | rfl <;> simp⟩
   | assertion h1 h2 => exact ⟨_, _, rfl, by decide, fun _ => ⟨_, rfl, h2⟩, by simp, by simp⟩
@@ -1150,7 +1150,7 @@ theorem prepare_ok {text : String} {xs b after : List Sexp} (hr : Telos.readSexp
     refine Gives'.mono (P := fun r => ∃ st' : Collecting, r = .yield st' ∧
       st'.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.toList = st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.toList ++ inputOf x ∧
       st'.2.2.2.1.toList.map (·.1) = st.2.2.2.1.toList.map (·.1) ++ kindOf x) ?_ ?_
-    · obtain ⟨seen, taken, seen', taken', hx⟩ := hx
+    · obtain ⟨generic, seen, taken, seen', taken', hx⟩ := hx
       · cases hx with
         | const h1 h2 h3 =>
           rename_i a x y
@@ -1212,8 +1212,8 @@ theorem prepare_ok {text : String} {xs b after : List Sexp} (hr : Telos.readSexp
           refine Gives'.bind gives_any fun symbols _ => ?_
           refine gives_cases (c := !List.contains _ (unquote a)) rfl ?_ ?_ <;> exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
         | sort h1 h2 =>
-          rename_i a x
-          have hu := unary_command (c := "declare-sort") (by decide) (args := [.atom a, .atom "0"])
+          rename_i a _ k _ _ _
+          have hu := unary_command (c := "declare-sort") (by decide) (args := [.atom a, .atom k])
             (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, clean, clean]; rfl) cons hd
           rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
           rw [List.map_cons, List.map_cons, List.map_nil, conv, conv] at hu ⊢
@@ -1240,6 +1240,27 @@ theorem prepare_ok {text : String} {xs b after : List Sexp} (hr : Telos.readSexp
           refine Gives'.bind gives_any fun symbols _ => ?_
           refine gives_else (((telosNames B).map fun x => Telos.Sexp.expr [.atom x, .atom "0"]).length !=
             ((B.map toTelos).map bodySexp).length) (by simp) rfl ?_
+          refine Gives'.bind gives_any fun names _ => ?_
+          exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
+        | family hg hB h0 h1 h2 h3 =>
+          rename_i a cs d
+          have hu := unary_command (c := "declare-datatype") (by decide) (args := [.atom a, .expr cs])
+            (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, h3, clean]; rfl) cons hd
+          rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
+          rw [List.map_cons, List.map_cons, List.map_nil, conv] at hu ⊢
+          rw [hu]
+          refine Gives'.bind gives_any fun symbols _ => ?_
+          refine Gives'.bind gives_any fun names _ => ?_
+          exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
+        | families hg hB h0 h1 h2 h3 h4 h5 =>
+          rename_i ds bodies B
+          have hu := unary_command (c := "declare-datatypes") (by decide) (args := [.expr ds, .expr bodies])
+            (by rw [clean.cleanAll, clean.cleanAll, clean.cleanAll, h4, h5]; rfl) cons hd
+          rw [tame_command (by decide) (by decide), conv_command _ (by simp [declaring])]
+          rw [List.map_cons, List.map_cons, List.map_nil, h2, h3] at hu ⊢
+          rw [hu]
+          refine Gives'.bind gives_any fun symbols _ => ?_
+          refine gives_else ((B.map TelosGenericBlocks.headSexp).length != (B.map TelosGenericBlocks.genericSexp).length) (by simp) rfl ?_
           refine Gives'.bind gives_any fun names _ => ?_
           exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
         | logic h1 h2 =>
@@ -1426,24 +1447,27 @@ theorem input_nodes {sc : Script} {ns : List Node} (h : inputAssertions sc = .ok
 
 /-! ## The theorem -/
 
-/-- What there is before the first command. -/
-def nothing : Env := ⟨{}, 0, 0, false, 0, fun k => Cached [] (k.1, k.2.1), fun _ _ _ => False⟩
+variable {W : Whole}
 
-theorem good_nothing : Good nothing { cvc5Output := false } where
+/-- What there is before the first command. -/
+def nothing : Env W := ⟨{}, 0, 0, false, 0, fun k => Cached W [] (k.1, k.2.1), fun _ _ _ => False⟩
+
+theorem good_nothing : Good (W := W) nothing { cvc5Output := false } where
   globals := rfl
   commands := rfl
   real := rfl
   input := rfl
-  sorts := rfl
+  sorts _ := rfl
+  named := Nat.le_refl _
   interned n m h := by simp at h
   bvars k n h := by simp at h
   expansions q u ns n h := by simp at h
 
-theorem no_entries (n : Nat) (k : String) : entries nothing.globals n k = [] := rfl
+theorem no_entries (n : Nat) (k : String) : entries (nothing (W := W)).globals n k = [] := rfl
 
-theorem no_meanings (k : String) : meanings nothing {} k = [] := rfl
+theorem no_meanings (k : String) : meanings (W := W) nothing {} k = [] := rfl
 
-theorem top_nothing : Top nothing false [] 0 [] [] [] where
+theorem top_nothing : Top (W := W) nothing false [] 0 [] [] [] where
   inside := {
     sorts := {
       sorts := fun x _ => rfl
@@ -1484,24 +1508,32 @@ theorem shown_terms : ∀ {ns : List Node} {ts : List SmtTerm},
       congr 1
       exact (hq T hT).1.term
 
-/-- The scripts that the theorem covers. It does not matter what comes after the first `check-sat`. -/
-def okScript (xs : List Sexp) : Bool :=
+/-- The scripts that the theorem covers. It does not matter what comes after the first `check-sat`. If `generic` is
+true, then the text can have sorts that take sorts, but not defined sorts too. -/
+def okScript (generic : Bool) (xs : List Sexp) : Bool :=
   (before xs).all unused && match inlineFile okText [] xs with
-    | some xs => okFile [] [] xs
+    | some xs' => (!generic || decide (xs' = xs)) && okFile generic [] [] xs'
     | none => false
 
-/-- **Telos reads the right problem.** If Noesis reads a text, the text is of the kind that `okScript` accepts,
-and Telos reads it too, then the terms that Telos solves are the assertions of the problem. -/
-theorem readScript_terms {text : String} {p : LogosTheories.Problem} {sc : Script} {ns : List Node}
-    (hp : readProblem TelosTheories.naming text = some p)
-    (hc : ∀ xs, Lexer.readText .problem text = some xs → okScript xs = true)
+/-- The tables that Telos has at the end of a text. -/
+def tablesOf (text : String) : Option Telos.Frontend.Elab.State :=
+  match Telos.Frontend.prepareScript text with
+  | .ok q => match Telos.Frontend.Elab.readInputs q.inputs { cvc5Output := false } with
+    | .ok _ st => some st
+    | .error .. => none
+  | .error _ => none
+
+theorem reads_terms {generic : Bool} {is : List SmtLib.Syntax.Instance} {text : String} {p : LogosTheories.Problem}
+    {sc : Script} {ns : List Node} (hp : readProblem TelosTheories.naming text is = some p)
+    (hl : if generic then ∃ f, tablesOf text = some f ∧ TelosInstances.fits is f = true else is = [])
+    (hc : ∀ xs, Lexer.readText .problem text = some xs → okScript generic xs = true)
     (h : Telos.Frontend.readScript text = .ok sc) (hn : inputAssertions sc = .ok ns) :
     ns.map TelosTheories.termOf = p.assertions := by
   simp only [readProblem, Option.bind_eq_bind, Option.bind_eq_some_iff] at hp
   obtain ⟨xs, hxs, cs, hcs, cs', he, p', hp, h'⟩ := hp
   split at h'
   · obtain rfl := Option.some.inj h'
-    have hread : ReadsFrom TelosTheories.naming false [] 0 0 [] cs p' := by
+    have hread : ReadsFrom is TelosTheories.naming false [] 0 0 [] cs p' := by
       refine ⟨cs', ?_, hp⟩
       unfold SmtLib.Syntax.resolve SmtLib.Syntax.expandSorts at he
       split at he
@@ -1515,13 +1547,22 @@ theorem readScript_terms {text : String} {p : LogosTheories.Problem} {sc : Scrip
     obtain ⟨hu, hok⟩ := hok
     split at hok <;> try contradiction
     rename_i xs' hi
-    obtain ⟨cs1, hcs1, hread1⟩ := reads_inline hi hcs hread
+    rw [Bool.and_eq_true] at hok
+    obtain ⟨hsame, hok⟩ := hok
+    obtain ⟨cs1, hcs1, hread1⟩ : ∃ cs', SmtLib.Syntax.problem xs' = some cs' ∧
+        ReadsFrom is TelosTheories.naming false [] 0 0 [] cs' p' := by
+      cases generic with
+      | false =>
+        obtain rfl : is = [] := hl
+        exact reads_inline hi hcs hread
+      | true =>
+        obtain rfl : xs' = xs := by simpa using hsame
+        exact ⟨cs, hcs, hread⟩
     unfold Telos.Frontend.readScript at h
     obtain ⟨q, hq, h⟩ := bind_ok h
     obtain ⟨⟨after, ha⟩, ht⟩ := okFile_before hok
-    obtain ⟨⟨is, hin⟩, ks, hk, hks⟩ := prepare_ok (TelosLexer.readSexps_ok (Lexer.readText_iff.mp hxs)) (hi.trans (congrArg some ha)) ht
+    obtain ⟨⟨later, hin⟩, ks, hk, hks⟩ := prepare_ok (TelosLexer.readSexps_ok (Lexer.readText_iff.mp hxs)) (hi.trans (congrArg some ha)) ht
       (List.all_eq_true.mp hu) q hq
-    have hr := reads_inputs hok hcs1 hread1 top_nothing #[] _ good_nothing
     split at h
     · rename_i reads st hrun
       -- (the terms are as many as the items, or Telos refuses the script)
@@ -1532,10 +1573,23 @@ theorem readScript_terms {text : String} {p : LogosTheories.Problem} {sc : Scrip
       · cases h
       rename_i hsize
       change Telos.Frontend.Elab.readInputs q.inputs { cvc5Output := false } = _ at hrun
+      -- The list fits the tables at the end of the text.
+      obtain ⟨W, hW, hlists⟩ : ∃ W : Whole, W.final = st ∧ Lists W is generic := by
+        cases generic with
+        | false => exact ⟨⟨st, none, fun _ h => by contradiction⟩, rfl, rfl, hl⟩
+        | true =>
+          obtain ⟨f, hf, hfits⟩ := hl
+          unfold tablesOf at hf
+          rw [hq] at hf
+          dsimp only at hf
+          rw [hrun] at hf
+          obtain rfl := Option.some.inj hf
+          exact ⟨⟨st, some is, fun _ h => Option.some.inj h ▸ TelosInstances.fits_ok hfits⟩, rfl, rfl⟩
       rw [readInputs_eq, hin] at hrun
-      obtain ⟨out, s1, l, h1, h2⟩ := loop_split hrun
+      obtain ⟨out, s1, l, h1, h2, h3⟩ := loop_split hrun
+      have hr := reads_inputs (W := W) hlists hok hcs1 hread1 top_nothing #[] _ good_nothing
       rw [h1] at hr
-      obtain ⟨E', -, rs, h3, h4⟩ := hr
+      obtain ⟨E', -, rs, h3, h4⟩ := hr (by unfold TelosState.Below; rw [hW]; exact h3)
       obtain rfl : rs = out.toList := h3.symm
       cases h
       obtain ⟨hlen, hall⟩ := right_asserted h4
@@ -1545,5 +1599,25 @@ theorem readScript_terms {text : String} {p : LogosTheories.Problem} {sc : Scrip
       exact shown_terms hall h6
     · cases h
   · contradiction
+
+/-- **Telos reads the right problem.** If Noesis reads a text, the text is of the kind that `okScript` accepts,
+and Telos reads it too, then the terms that Telos solves are the assertions of the problem. -/
+theorem readScript_terms {text : String} {p : LogosTheories.Problem} {sc : Script} {ns : List Node}
+    (hp : readProblem TelosTheories.naming text = some p)
+    (hc : ∀ xs, Lexer.readText .problem text = some xs → okScript false xs = true)
+    (h : Telos.Frontend.readScript text = .ok sc) (hn : inputAssertions sc = .ok ns) :
+    ns.map TelosTheories.termOf = p.assertions :=
+  reads_terms (generic := false) hp (by simp) hc h hn
+
+/-- The same for texts with sorts that take sorts. Noesis reads them with the list `is` of what these make of others.
+The list has to fit the tables that Telos has at the end, which the program `fits` checks. -/
+theorem readScript_terms_generic {is : List SmtLib.Syntax.Instance} {f : Telos.Frontend.Elab.State} {text : String}
+    {p : LogosTheories.Problem} {sc : Script} {ns : List Node}
+    (hp : readProblem TelosTheories.naming text is = some p)
+    (ht : tablesOf text = some f) (hf : TelosInstances.fits is f = true)
+    (hc : ∀ xs, Lexer.readText .problem text = some xs → okScript true xs = true)
+    (h : Telos.Frontend.readScript text = .ok sc) (hn : inputAssertions sc = .ok ns) :
+    ns.map TelosTheories.termOf = p.assertions :=
+  reads_terms (generic := true) hp (by simpa using ⟨f, ht, hf⟩) hc h hn
 
 end Noesis.TelosScript

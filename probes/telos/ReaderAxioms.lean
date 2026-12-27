@@ -6,8 +6,8 @@ open Noesis
 
 run_cmd Lean.Elab.Command.liftCoreM do
   for thm in #[``TelosLexer.readSexps_ok, ``TelosTerms.yields_term, ``TelosDefinitions.moves_macro,
-      ``TelosInputs.reads_inputs, ``SortDefinitions.reads_inline,
-      ``TelosScript.prepare_ok, ``TelosScript.readScript_terms] do
+      ``TelosGenericBlocks.moves_generics, ``TelosInputs.reads_inputs, ``SortDefinitions.reads_inline,
+      ``TelosScript.prepare_ok, ``TelosScript.readScript_terms, ``TelosScript.readScript_terms_generic] do
     let axioms ← Lean.collectAxioms thm
     for ax in axioms do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -16,6 +16,8 @@ run_cmd Lean.Elab.Command.liftCoreM do
 
 def tree := "(declare-datatypes ((Tree 0) (Forest 0))
   (((leaf) (node (val Int) (red Bool) (kids Forest))) ((nil) (cons (head Tree) (tail Forest)))))"
+
+def list := "(declare-datatypes ((List 1)) ((par (X) ((nil) (cons (hd X) (tl (List X))))))) "
 
 def f := "(declare-fun f (Int) Int) "
 
@@ -58,4 +60,23 @@ run_cmd do
       ("(declare-const x Int) (get-value (x)) (assert (> x 0)) (check-sat)", false),
       ("(declare-const x Int) (assert (> x 0))", false)] do
     unless TelosTheories.covers text = expected do throwError "covered: {!expected}, expected {expected}: {text}"
+  -- Sorts with parameters. Noesis reads these texts with the instances that Telos has made.
+  for (text, expected) in [
+      ("(declare-sort P 1) (declare-const x (P Int)) (assert (= x x)) (check-sat)", some 1),
+      ("(declare-sort U 0) (declare-sort P 2) (declare-const x (P U (P Int U))) (assert (= x x)) (check-sat)", some 3),
+      (list ++ "(declare-const x (List Int)) (assert (= (hd (cons 1 x)) 1)) (check-sat)", some 1),
+      (list ++ "(declare-sort U 0) (declare-fun f ((List U)) (List Int)) (declare-const x (List U)) (assert ((_ is cons) (f (tl x)))) (check-sat)", some 3),
+      (list ++ "(assert (forall ((x (List (List Int)))) (= x (cons (hd x) (tl x))))) (check-sat)", some 2),
+      ("(declare-datatypes ((A 1) (B 0)) ((par (X) ((a (x X) (b B)))) ((c) (d (y (A Bool)))))) (declare-const z B) (assert (= z (d (a true c)))) (check-sat)", some 2),
+      -- A constructor does not use the parameter.
+      ("(declare-datatype E (par (X Y) ((l (x X)) (r (y Y))))) (declare-const e (E Int Bool)) (assert (= (x e) 1)) (check-sat)", some 1),
+      -- What does not depend on parameters needs no list.
+      ("(declare-const x Int) (assert (> x 0)) (check-sat)", some 0),
+      -- These are not covered.
+      (list ++ "(assert (= (cons 1 (as nil (List Int))) (as nil (List Int)))) (check-sat)", none),
+      (list ++ "(define-sort L () (List Int)) (declare-const x L) (assert (= x x)) (check-sat)", none),
+      ("(declare-datatype P (par (X X) ((p (q X))))) (assert true) (check-sat)", none),
+      (list ++ "(declare-const x (List Int)) (declare-const cons Int) (assert (= x x)) (check-sat)", none)] do
+    unless (TelosTheories.proved text).map (·.length) = expected do
+      throwError "covered with {(TelosTheories.proved text).map (·.length)} instances, expected {expected}: {text}"
   Lean.logInfo "the texts that the theorem covers are as expected"
