@@ -364,7 +364,7 @@ theorem Top.extendIn (h : Top E real scope n items seen taken) {g : Globals} {ne
     intro k
     unfold meanings
     rw [show ({} : Telos.Frontend.Elab.Scope).bindings.find? k = none from find_empty k]
-  refine ⟨{ sorts := ⟨fun y hy => ?_, ?_⟩, items := fun y hy => ?_, names := fun k hk => ?_, operators := fun y hy hy' => ?_, testers := fun y hy i hy' => ?_, ascribed := fun y hy z i hy' => ?_, readable := hr, terms := h.inside.terms, binders := fun v hv => by simp at hv, vars := fun v hv => by simp at hv, macros := fun y hy u ps re b he => ?_, cached := fun x s k => ?_, words := fun w hw => ?_ },
+  refine ⟨{ sorts := ⟨fun y hy => ?_, ?_⟩, items := fun y hy => ?_, names := fun k hk => ?_, operators := fun y hy hy' => ?_, testers := fun y hy i hy' => ?_, ascribed := fun y hy z i hy' => ?_, readable := hr, terms := h.inside.terms, binders := fun v hv => by simp at hv, vars := fun v hv => by simp at hv, again := (nomatch ·), macros := fun y hy u ps re b he => ?_, cached := fun x s k => ?_, words := fun w hw => ?_ },
     rfl, h.real, rfl, fun k ds hk => ?_, fun y hy => ?_, fun y hy hy' => ?_, fun y hy => ?_, hc, fun u hu x s k => ?_, fun u hu ks k => ?_⟩
   · by_cases hn : y ∈ new.map (·.1)
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hn
@@ -679,7 +679,7 @@ theorem Top.logic (h : Top E real scope n items [] taken) (r : Bool) :
     unfold sortOf
     dsimp only
     rw [he]
-  refine ⟨{ sorts := ⟨fun x hx => ?_, h.inside.sorts.bool.1, ?_⟩, items := fun x hx => ?_, names := fun k hk => ?_, operators := h.inside.operators, testers := fun x hx i hi => ?_, ascribed := fun x hx y i hi => ?_, readable := h.inside.readable, terms := h.inside.terms, binders := h.inside.binders, vars := h.inside.vars, macros := fun x hx u ps re b he => ?_, cached := fun x s k => h.later _ (Nat.le_succ _) x s k, words := fun w hw => ?_ },
+  refine ⟨{ sorts := ⟨fun x hx => ?_, h.inside.sorts.bool.1, ?_⟩, items := fun x hx => ?_, names := fun k hk => ?_, operators := h.inside.operators, testers := fun x hx i hi => ?_, ascribed := fun x hx y i hi => ?_, readable := h.inside.readable, terms := h.inside.terms, binders := h.inside.binders, vars := h.inside.vars, again := (nomatch ·), macros := fun x hx u ps re b he => ?_, cached := fun x s k => h.later _ (Nat.le_succ _) x s k, words := fun w hw => ?_ },
     rfl, rfl, h.count, fun k ds hk => ?_, h.sorts, h.symbols, h.names, h.closed,
     fun u hu => h.later u (Nat.le_of_succ_le hu), fun u hu => h.unused u (Nat.le_of_succ_le hu)⟩
   · rw [hs]; exact h.inside.sorts.sorts x hx

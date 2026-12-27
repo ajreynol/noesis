@@ -249,10 +249,35 @@ def Ascribes (W : Whole) (y : String) (es : List Entry) (i : Item) : Prop :=
     | .pcons _ _ j => Yields E (Telos.Frontend.Elab.instOp T j none) (Constructs · i)
     | _ => True
 
+/-- The names that a quantifier may not bind. -/
+structure Bound where
+  /-- Those that the definitions of the text bind. -/
+  fixed : List String
+  /-- Those of the enclosing quantifiers. -/
+  vars : List String := []
+  /-- Whether a quantifier may bind the name of an enclosing one. That is so where no name stands for
+  a term, which could have that variable. -/
+  again : Bool := false
+
+instance : Coe (List String) Bound := ⟨fun names => { fixed := names }⟩
+
+/-- Those outside of any quantifier, where the definitions of the text bind the names `taken`. -/
+def outer (taken : List String) : Bound := { fixed := taken, again := true }
+
+def Bound.all (b : Bound) : List String := b.vars ++ b.fixed
+
+def Bound.allows (b : Bound) (x : String) : Bool := !b.fixed.contains x && (b.again || !b.vars.contains x)
+
+/-- The names inside a quantifier of `x`. -/
+def Bound.bind (b : Bound) (x : String) : Bound := { b with vars := x :: b.vars }
+
+/-- The names inside a `let`. -/
+def Bound.close (b : Bound) : Bound := { b with again := false }
+
 /-- The scopes that the two read a term in. `bound` has the names that the enclosing quantifiers
 bind. -/
 structure InScope (E : Env W) (scope : SortScope) (sc : LogosTheories.Scope) (l : Telos.Frontend.Elab.Scope)
-    (bound : List String) : Prop where
+    (bound : Bound) : Prop where
   sorts : SortsAgree W (sortOf E) scope
   items : ∀ x, Name x → Stands W (meanings E l (key x)) (sc.items.lookup x)
   names : ∀ k, meanings E l k ≠ [] → (Telos.Frontend.Elab.literal k).isNone
@@ -264,14 +289,15 @@ structure InScope (E : Env W) (scope : SortScope) (sc : LogosTheories.Scope) (l 
   /-- The sorts of the declared datatypes have a meaning. -/
   readable : ∀ x s, scope.lookup x = some (.defined [] s) → ∃ T, LogosTheories.readSort s = some T
   terms : Terms l
-  binders : ∀ v, l.binders.contains v = true → ∃ x ∈ bound, ∃ T, v = ⟨.boundVar x T⟩
-  vars : ∀ v ∈ sc.binders, ∃ x ∈ bound, v.1 = native_string_lit x
+  binders : ∀ v, l.binders.contains v = true → ∃ x ∈ bound.all, ∃ T, v = ⟨.boundVar x T⟩
+  vars : ∀ v ∈ sc.binders, ∃ x ∈ bound.all, v.1 = native_string_lit x
+  again : bound.again = true → l.args = [] ∧ l.lets = [] ∧ sc.replaced = []
   macros : ∀ x, Name x → ∀ u ps re b, meanings E l (key x) = [.macro u ps re b] → ∃ k f names,
-    sc.items.lookup x = some (.function k f) ∧ Macro E u ps re b k f names ∧ (∀ y ∈ names, y ∈ bound) ∧
+    sc.items.lookup x = some (.function k f) ∧ Macro E u ps re b k f names ∧ (∀ y ∈ names, y ∈ bound.fixed) ∧
       Apart names sc.binders ∧ ApartKeys names l.binders
 
 variable {E : Env W} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
-  {bound : List String}
+  {bound : Bound}
 
 theorem yields_lookup (a : String) :
     Yields E (Telos.Frontend.Elab.lookup E.commands l a) (· = meanings E l (canon a)) := by
@@ -396,21 +422,20 @@ theorem yields_atom_none {a x : String} (h : ∀ e ∈ meanings E l (canon a), e
 
 /-! ## Atoms -/
 
-/-- A symbol of a term that the theorem covers: one that the text declares or binds, or an operator
-other than `tuple`. -/
+/-- A symbol of a term that the theorem covers: one that the text declares or binds, or an operator. -/
 def okSymbol (a : String) : Bool :=
   match symbolName a with
   | none => false
-  | some x => okName a && x != "tuple" && (Telos.Frontend.Elab.literal (unquote a)).isNone &&
+  | some x => okName a && (Telos.Frontend.Elab.literal (unquote a)).isNone &&
       (key x == x || (look x).isEmpty)
 
 theorem okSymbol_ok {a x : String} (h : okSymbol a = true) (hx : symbolName a = some x) :
-    NameOk a x ∧ x ≠ "tuple" ∧ (key x = x ∨ look x = []) ∧ Telos.Frontend.Elab.literal (unquote a) = none := by
+    NameOk a x ∧ (key x = x ∨ look x = []) ∧ Telos.Frontend.Elab.literal (unquote a) = none := by
   unfold okSymbol at h
   rw [hx] at h
-  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, beq_iff_eq, List.isEmpty_iff,
+  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.isEmpty_iff,
     Option.isNone_iff_eq_none] at h
-  exact ⟨okName_ok h.1.1.1 hx, h.1.1.2, h.2, h.1.2⟩
+  exact ⟨okName_ok h.1.1 hx, h.2, h.1.2⟩
 
 theorem builders_look : ∀ x ∈ LogosTheories.builders.map (·.1), look x ≠ [] := by
   decide +kernel
@@ -419,10 +444,10 @@ theorem builders_look : ∀ x ∈ LogosTheories.builders.map (·.1), look x ≠ 
 theorem builder_key {a x : String} {g : LogosTheories.Builder} (h : okSymbol a = true)
     (hx : symbolName a = some x) (hg : TelosTheories.builder x = some g) :
     canon (unquote a) = x ∧ ∀ d ∈ look x, isPlain d = true := by
-  obtain ⟨h1, h2, h3, -⟩ := okSymbol_ok h hx
+  obtain ⟨h1, h3, -⟩ := okSymbol_ok h hx
   obtain ⟨g', h4, -⟩ := Option.map_eq_some_iff.mp hg
   have := h3.resolve_right (builders_look x (List.mem_map.mpr ⟨_, mem_of_lookup h4, rfl⟩))
-  exact ⟨h1.canon.trans this, builder_plain hg h2⟩
+  exact ⟨h1.canon.trans this, builder_plain hg⟩
 
 theorem builder_builds {x : String} {g : LogosTheories.Builder} (h : TelosTheories.builder x = some g)
     (M : SmtModel) : ∃ m, LogosTheories.Builds M m g :=
@@ -488,7 +513,7 @@ theorem meanings_constant (hs : InScope E scope sc l bound) {a : String} {n : No
 theorem yields_symbol (hs : InScope E scope sc l bound) {a x : String} {r : Read} (hx : symbolName a = some x)
     (hok : okSymbol a = true) (h : LogosTheories.readAtom sc a = some r) (hn : numeralValue a = none) :
     Yields E (Telos.Frontend.Elab.atom E.commands l (unquote a)) (Shows · r) := by
-  obtain ⟨ha, -, -, hlit⟩ := okSymbol_ok hok hx
+  obtain ⟨ha, -, hlit⟩ := okSymbol_ok hok hx
   simp only [LogosTheories.readAtom, hn, hx] at h
   have hi := hs.items x ha.name
   have ho := hs.operators x ha.name
@@ -517,7 +542,7 @@ theorem yields_symbol (hs : InScope E scope sc l bound) {a x : String} {r : Read
     obtain ⟨h1, h2⟩ := builder_key hok hx hg
     refine (yields_atom_none hi h1 h2).mono fun n hn => ?_
     rcases hn with hn | ⟨m, hm, -⟩
-    · exact build_shows (builder_builds hg) (operators_right hg (okSymbol_ok hok hx).2.1)
+    · exact build_shows (builder_builds hg) (operators_right hg)
         (fun h1 h2 => typed_op hg h1 h2) .nil hn h
     · rw [hlit] at hm
       contradiction

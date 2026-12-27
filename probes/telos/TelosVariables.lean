@@ -25,7 +25,7 @@ open TelosApplications TelosConstants TelosQuantifiers TelosScopes
 attribute [local instance] TelosTheories.style
 
 variable {W : Whole} {E : Env W} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
-  {bound : List String}
+  {bound : Bound}
 
 /-! ## The variables of a quantifier -/
 
@@ -66,9 +66,9 @@ theorem yields_varSort (hs : SortsAgree W (sortOf E) scope) (hl : Terms l) {y : 
   rwa [← clear_inj hc h5 h7] at this
 
 /-- What is known in the loop over the variables: `rest` are those that remain. -/
-structure Loop (E : Env W) (scope : SortScope) (body : LogosTheories.Scope → Option Read) (bound' : List String)
+structure Loop (E : Env W) (scope : SortScope) (body : LogosTheories.Scope → Option Read) (bound' : Bound)
     (r : Read) (rest : List Telos.Sexp) (st : Telos.Frontend.Elab.Scope × Array Node) : Prop where
-  parts : ∃ (vs : List Sexp) (vars vars' : List SortedVar) (sc : LogosTheories.Scope) (bound : List String)
+  parts : ∃ (vs : List Sexp) (vars vars' : List SortedVar) (sc : LogosTheories.Scope) (bound : Bound)
     (done : List (String × TypeNode)) (r' : Read), rest = vs.map conv ∧ Inside E scope sc st.1 bound ∧
       st.2 = (done.map fun v => Node.boundVar v.1 v.2).toArray ∧ vs.mapM SmtLib.Syntax.sortedVar = some vars ∧
       ExpandsVars scope vars vars' ∧ okVars bound vs = some bound' ∧
@@ -151,7 +151,7 @@ theorem asked_occurs {t : Sexp} : ∀ {as : List Sexp}, okNotes t as = true → 
 
 /-- **Telos reads a quantifier as Noesis does**, if it reads the body so. -/
 theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
-    {body : LogosTheories.Scope → Option Read} {bound' : List String} {r : Read}
+    {body : LogosTheories.Scope → Option Read} {bound' : Bound} {r : Read}
     {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t ≤ sizeOf b → M Node}
     (hs : SortsAgree W (sortOf E) scope) (hl : Terms l) (h : Loop E scope body bound' r vs (l, #[]))
     (hbody : (∀ t ts, b ≠ .expr (.atom "!" :: t :: ts)) → ∀ sc' l' r1, Inside E scope sc' l' bound' → body sc' = some r1 →
@@ -182,7 +182,7 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
       rename_i x hx
       split at h6 <;> try contradiction
       rename_i hok
-      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hok
+      simp only [Bool.and_eq_true] at hok
       obtain ⟨⟨⟨hb1, hb2⟩, hb3⟩, hb4⟩ := hok
       obtain ⟨x', hx', ha, hlit, hlook, hwords⟩ := okBind_ok hb1
       obtain rfl := Option.some.inj (hx.symm.trans hx')
@@ -215,21 +215,27 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
       refine Yields.bind (P := fun s0 => ∀ (k : String × String × Nat) (n : Node), s0.bvars[k]? = some n → E.bvars k n)
         (yields_get fun s0 h0 => h0.bvars) fun s0 h0 => ?_
       -- The rest of the step, for the variable found or made.
-      have hrep : ∀ T, l'.binders.contains ⟨.boundVar x T⟩ = false := by
-        intro T
-        rw [Bool.eq_false_iff]
-        intro hc
-        obtain ⟨y, hy, U, he⟩ := h2.binders _ hc
-        obtain ⟨rfl, -⟩ := Node.boundVar.inj (Telos.Key.mk.inj he)
-        rw [Bool.eq_false_iff] at hb2
-        exact hb2 (by simpa using hy)
+      have hrep : ∀ T, ∀ ns ∈ [l'.args, l'.lets], (l'.binders.contains ⟨.boundVar x T⟩ &&
+          Telos.Frontend.Elab.occursFree (.boundVar x T) ns) = false := by
+        intro T ns hns
+        cases hg : bound.again with
+        | true =>
+          obtain ⟨h21, h22, -⟩ : l'.args = [] ∧ l'.lets = [] ∧ sc.replaced = [] := h2.again hg
+          obtain rfl : ns = [] := by simpa [h21, h22] using hns
+          exact Bool.and_false _
+        | false =>
+          rw [Bool.and_eq_false_iff]
+          refine .inl (Bool.eq_false_iff.mpr fun hc => ?_)
+          obtain ⟨y, hy, U, he⟩ := h2.binders _ hc
+          obtain ⟨rfl, -⟩ := Node.boundVar.inj (Telos.Key.mk.inj he)
+          exact (allows_closed hg _).mp hb2 hy
       have hnext : ∀ T, T.asTy = T' → Loop E scope body bound' r (ws.map conv)
           ({ l'.insert (key x) (.term (.boundVar x T)) with binders := l'.binders.insert ⟨.boundVar x T⟩ },
             bvs.push (.boundVar x T)) := by
         rintro T rfl
-        obtain ⟨rfl, h21⟩ := h2.bind ha hlit hlook hwords (by simpa using hb2) h18
+        obtain ⟨rfl, h21⟩ := h2.bind ha hlit hlook hwords hb2 h18
         obtain rfl := Option.some.inj h20
-        exact ⟨ws, vars1, vars1', sc', x :: bound, done ++ [(x, T)], r1, rfl, h21, by
+        exact ⟨ws, vars1, vars1', sc', bound.bind x, done ++ [(x, T)], r1, rfl, h21, by
           rw [List.map_append]
           change bvs = _ at h3
           simp [h3], h12, h15, h6, h19, by
@@ -242,7 +248,8 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
         refine (yields_pure (P := (· = bv)) rfl).bind fun bv' hbv' => ?_
         subst hbv'
         obtain ⟨T, rfl, hT⟩ := hthis ((h2.cached _ _ _).mp (h0 _ _ hbv))
-        simp only [hrep, Bool.false_and, Bool.false_or, Bool.false_eq_true, ite_false]
+        simp only [hrep _ _ (by simp : l'.args ∈ [l'.args, l'.lets]), hrep _ _ (by simp : l'.lets ∈ [l'.args, l'.lets]),
+          Bool.not_false, Bool.and_true, Bool.false_or, Bool.false_eq_true, ite_false]
         refine (yields_pure (P := (· = Node.boundVar x T)) rfl).bind fun bv' hbv' => ?_
         subst hbv'
         exact yields_pure ⟨_, rfl, hnext T hT⟩
@@ -266,7 +273,8 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
         obtain ⟨-, rfl⟩ := Node.boundVar.inj h21
         refine (yields_pure (P := (· = Node.boundVar x T)) rfl).bind fun bv' hbv' => ?_
         subst hbv'
-        simp only [hrep, Bool.false_and, Bool.false_or, Bool.false_eq_true, ite_false]
+        simp only [hrep _ _ (by simp : l'.args ∈ [l'.args, l'.lets]), hrep _ _ (by simp : l'.lets ∈ [l'.args, l'.lets]),
+          Bool.not_false, Bool.and_true, Bool.false_or, Bool.false_eq_true, ite_false]
         refine (yields_pure (P := (· = Node.boundVar x T)) rfl).bind fun bv' hbv' => ?_
         subst hbv'
         exact yields_pure ⟨_, rfl, hnext T hT1⟩
@@ -281,7 +289,7 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
     replace hbvl : bvl = binder done := by rw [hbvl, h3]; rfl
     subst hbvl
     refine yields_before.bind fun _ _ => ?_
-    have h10 : Inside E scope sc { st.1 with quantifier := q } bound := h2.congr rfl rfl
+    have h10 : Inside E scope sc { st.1 with quantifier := q } bound := h2.congr rfl rfl fun _ => ⟨rfl, rfl⟩
     -- The node, with the patterns or without.
     have node : ∀ {n : Node} {ps : List Node}, ps.length ≤ 1 → Bodied univ r1 n → ∀ m : Node,
         m = castNode (.kind (if univ then .FORALL else .EXISTS)) (binder done :: n :: ps).toArray → Shows m (r.notIf univ) := by

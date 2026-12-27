@@ -123,6 +123,14 @@ theorem typed_cast {k : Kind} (hk : Applies k) {cs : List Node} (h : Typed (cast
   · simpa using h
   · exact typed_reals h2 (typed_app hk h)
 
+theorem typed_nest {k : Kind} (hk : Applies k) : ∀ {cs : List Node}, Typed (TelosTuples.nestNode k cs) → ∀ c ∈ cs, Typed c
+  | [], _, _, hc => by simp at hc
+  | c :: cs, h, d, hd => by
+    have h1 := typed_cast (cs := [c, TelosTuples.nestNode k cs]) hk h
+    rcases List.mem_cons.mp hd with rfl | hd
+    · exact h1 _ (by simp)
+    · exact typed_nest hk (h1 _ (by simp)) d hd
+
 theorem typed_combine {k : Kind} (hk : Applies k) {ar : Telos.Frontend.SmtOps.Arity} {cs : List Node} {n : Node}
     (hn : combine ar k cs = some n) (h : Typed n) : ∀ c ∈ cs, Typed c := by
   unfold combine at hn
@@ -204,7 +212,7 @@ theorem typed_combine {k : Kind} (hk : Applies k) {ar : Telos.Frontend.SmtOps.Ar
 /-- Whether the declaration is not of a quantifier. -/
 def applies (d : SmtOps.Decl) : Bool :=
   match d.head with
-  | .kind k => !(k == .BOUND_VAR_LIST || k == .FORALL || k == .EXISTS)
+  | .kind k | .nested k => !(k == .BOUND_VAR_LIST || k == .FORALL || k == .EXISTS)
   | _ => true
 
 theorem builders_apply : ∀ x ∈ LogosTheories.builders.map (·.1), (look x).all applies = true := by
@@ -237,24 +245,23 @@ theorem typed_op {x : String} {g : Builder} (hx : TelosTheories.builder x = some
   · rename_i k hk
     rw [hk] at hd
     exact typed_combine (by simpa [Applies, and_assoc] using hd) h2 h
+  · rename_i k hk
+    rw [hk] at hd
+    split at h2 <;> try contradiction
+    obtain rfl := Option.some.inj h2
+    exact typed_nest (by simpa [Applies, and_assoc] using hd) h
   · contradiction
 
-theorem typed_index {k : Kind} {is : List Int} {cs : List Node} {n : Node} (hn : indexNode k is cs = some n)
+open TelosTuples (indexNode type_index) in
+theorem typed_index {k : Kind} {is : List Int} {m : Nat} {cs : List Node} {n : Node} (hn : indexNode k is m cs = some n)
     (h : Typed n) : ∀ c ∈ cs, Typed c := by
   unfold indexNode at hn
   split at hn <;> try contradiction
   obtain rfl := Option.some.inj hn
   obtain ⟨T, h⟩ := h
-  rw [Node.checkedType, checkType_app] at h
-  dsimp only at h
-  have hm : (cs.map Node.checkType).mapM Node.Checked.type? = cs.mapM Node.checkedType := by
-    rw [List.mapM_map]; rfl
-  cases ht : cs.mapM Node.checkedType with
-  | some Ts => exact mapM_typed ht
-  | none =>
-    unfold Node.Checked.indexed at h
-    rw [hm, ht] at h
-    contradiction
+  rw [type_index] at h
+  obtain ⟨Ts, h1, -⟩ := Option.bind_eq_some_iff.mp h
+  exact mapM_typed h1
 
 /-- Nodes that stand for what Noesis has read, if they all have types. -/
 theorem shows_args {cs : List Node} {rs : List Read} (h : List.Forall₂ Shows cs rs)

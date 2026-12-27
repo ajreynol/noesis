@@ -1541,6 +1541,7 @@ theorem top_nothing : Top (W := W) nothing false [] 0 [] [] [] where
     terms := fun k e h => by cases h
     binders := fun v h => by simp at h
     vars := fun v h => by simp at h
+    again := fun h => nomatch h
     macros := fun x _ u ps re b h => by rw [no_meanings] at h; contradiction
     cached := fun _ _ _ => Iff.rfl
     words := fun w _ => no_meanings w }

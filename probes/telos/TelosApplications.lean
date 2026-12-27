@@ -28,7 +28,7 @@ open TelosTables (Keeps)
 attribute [local instance] TelosTheories.style
 
 variable {W : Whole} {E : Env W} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
-  {bound : List String}
+  {bound : Bound}
 
 /-! ## Loops -/
 
@@ -188,7 +188,7 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
     (hk : ∀ l t ht, Keeps (read l t ht) := by keeps) :
     Yields E (app E.commands l (.atom (unquote f)) xs read expand) (Shows · r) := by
   have hk' : ∀ u h l b, Keeps (expand u h l b) := fun u h l b => hexp u h l b ▸ TelosTables.keeps_readTerm u l b
-  obtain ⟨ha, htuple, -, -⟩ := okSymbol_ok hok hx
+  obtain ⟨ha, -, -⟩ := okSymbol_ok hok hx
   by_cases hmac : ∃ u ps re b, meanings E l (key x) = [.macro u ps re b]
   · obtain ⟨u, ps, re, b, hm⟩ := hmac
     simp only [LogosTheories.readApplication, hx, Option.bind_eq_bind, Option.bind_some] at hr
@@ -301,7 +301,7 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
         cases op with
         | none => exact yields_throw
         | some n =>
-          exact yields_pure (build_shows (builder_builds hg) (operators_right hg htuple)
+          exact yields_pure (build_shows (builder_builds hg) (operators_right hg)
             (fun h1 h2 => typed_op hg h1 h2) hcs (hop n rfl) hr)
       refine Yields.bind (P := (· = [])) ?_ fun bound hb => ?_
       · rw [filterMapM_none (xs := es)]
@@ -384,7 +384,7 @@ theorem yields_indexed {f x : String} {is : List String} {r : Read} (hx : symbol
     (hk : ∀ l t ht, Keeps (read l t ht) := by keeps) :
     Yields E (app E.commands l (.expr (.atom "_" :: .atom (unquote f) :: is.map fun i => .atom (unquote i))) xs
       read expand) (Shows · r) := by
-  obtain ⟨k, ns, h1, h2, h3⟩ := indexed_right hx hg hw
+  obtain ⟨k, ns, m, h1, h2, h3⟩ := indexed_right hx hg hw
   have hall : ∀ {P : (t : Telos.Sexp) → t ∈ xs → sizeOf t < sizeOf (Telos.Sexp.expr
       (.expr (.atom "_" :: .atom (unquote f) :: is.map fun i => .atom (unquote i)) :: xs))},
       Yields E (readArgs xs fun t ht => read l t (P t ht)) (fun cs => List.Forall₂ Shows cs.toList rs) :=
@@ -412,7 +412,7 @@ theorem yields_indexed {f x : String} {is : List String} {r : Read} (hx : symbol
       subst hms
       refine (yields_mkApp _ _).mono fun n hn => ?_
       refine build_shows (indexed_builds hg) h3 typed_index hcs ?_ hr
-      rw [hn, indexNode, ite_eq_left (by simpa using hsize)]
+      rw [hn, TelosTuples.indexNode, ite_eq_left (by simpa using hsize)]
       rfl
     · exact yields_throw
   · rename_i heq _

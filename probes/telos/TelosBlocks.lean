@@ -242,6 +242,54 @@ theorem wf_component {T : SmtType} (h : native_and (__smtx_inhabited_type T) (__
 theorem guard_ok {T U : SmtType} (h : T ≠ .None) : __smtx_typeof_guard T U = U := by
   simp [__smtx_typeof_guard, native_ite, native_Teq, h]
 
+/-- Each field can be the component of a sort. -/
+def Components : SmtDatatypeCons → Prop
+  | .unit => True
+  | .cons T c => __smtx_type_wf_component T = true ∧ Components c
+
+theorem components_ok : ∀ {c : SmtDatatypeCons}, Components c →
+    __smtx_dt_cons_inhabited c .nil = true ∧ ∀ D, __smtx_dt_cons_wf_rec D c = true
+  | .unit, _ => by simp [__smtx_dt_cons_inhabited, __smtx_dt_cons_wf_rec]
+  | .cons T c, ⟨h1, h2⟩ => by
+    obtain ⟨h3, h4⟩ := components_ok h2
+    have hn : ∀ s, T ≠ .TypeRef s := by
+      rintro s rfl
+      simp [__smtx_type_wf_component, native_and] at h1
+    simp only [__smtx_type_wf_component, native_and, Bool.and_eq_true] at h1
+    refine ⟨?_, fun D => ?_⟩
+    · rw [__smtx_dt_cons_inhabited.eq_2 _ _ _ hn, h1.1, h3]; rfl
+    · rw [__smtx_dt_cons_wf_rec.eq_2 _ _ _ hn, h1.1, h1.2, h4]; rfl
+
+theorem components_wf {c : SmtDatatypeCons} (h : Components c) :
+    __smtx_type_wf_component (Telos.Node.tupleSmt c) = true := by
+  obtain ⟨h1, h2⟩ := components_ok h
+  simp [Telos.Node.tupleSmt, __eo_to_smt_tuple_decl, __smtx_type_wf_component, __smtx_type_wf_rec,
+    __smtx_inhabited_type, __smtx_decl_inhabited, __smtx_dt_inhabited, __smtx_dd_has_dt, __smtx_decl_wf_rec,
+    __smtx_dt_wf_rec, h1, h2, native_and, native_or, native_not, native_streq, native_ite]
+
+/-- The components of a well-formed tuple. None is a datatype of the block that is being declared. -/
+theorem tuple_components {T : TypeNode} (hp : Plain T) : ∀ {D : SmtDatatypeDecl},
+    (∀ s, __smtx_dd_has_dt s D = true → __eo_to_smt_reserved_datatype_name s = true) →
+    __smtx_dt_cons_wf_rec D T.tupleFields = true → Components T.tupleFields := by
+  induction hp with
+  | @tuple a r ha hr h1 ih0 ih =>
+    clear ih0
+    intro D hD h
+    rw [TypeNode.tupleFields] at h ⊢
+    have hn : ∀ s, a.asTy ≠ .TypeRef s := by
+      intro s hs
+      rw [hs, __smtx_dt_cons_wf_rec] at h
+      simp only [native_and, Bool.and_eq_true] at h
+      have h3 := hD s h.1
+      cases ha <;> simp [TypeNode.asTy, Telos.Node.tupleSmt] at hs
+      rename_i h4
+      rw [← hs, h4] at h3
+      contradiction
+    rw [__smtx_dt_cons_wf_rec.eq_2 _ _ _ hn] at h
+    simp only [native_and, Bool.and_eq_true] at h
+    exact ⟨by simpa only [__smtx_type_wf_component, native_and, Bool.and_eq_true] using h.1, ih hD h.2⟩
+  | _ => exact fun _ _ => trivial
+
 theorem exact_wf {T : TypeNode} (hp : Plain T) : __smtx_type_wf_rec T.asTy = true → Exact T := by
   unfold Exact
   induction hp with
@@ -269,6 +317,32 @@ theorem exact_wf {T : TypeNode} (hp : Plain T) : __smtx_type_wf_rec T.asTy = tru
     rw [TypeNode.toEo, __eo_to_smt_type, ih h.2, TypeNode.asTy]
     · rw [guard_ok (TypeNode.asTy_ne _)]
   | function ha hr => intro h; contradiction
+  | @tuple a r ha hr h1 ih1 ih2 =>
+    intro h
+    have h2 : Components (TypeNode.tuple a r).tupleFields := by
+      refine tuple_components (.tuple ha hr h1)
+        (D := __eo_to_smt_tuple_decl (.sum (TypeNode.tuple a r).tupleFields .null)) (fun s hs => ?_) ?_
+      · simp only [__eo_to_smt_tuple_decl, __smtx_dd_has_dt, native_or, native_streq, Bool.or_false, decide_eq_true_eq] at hs
+        subst hs
+        rfl
+      · rw [TypeNode.asTy_tuple (t := .tuple a r) rfl, Telos.Node.tupleSmt, __smtx_type_wf_rec] at h
+        simp only [native_and, Bool.and_eq_true, __eo_to_smt_tuple_decl, __smtx_decl_wf_rec, __smtx_dt_wf_rec] at h
+        exact h.2.1.1
+    have h3 := components_wf h2
+    obtain ⟨h4, h5⟩ := h2
+    have h6 := components_wf h5
+    rw [← TypeNode.asTy_tuple h1] at h6
+    have h7 : ∀ {U : SmtType}, __smtx_type_wf_component U = true → __smtx_type_wf_rec U = true := fun h => by
+      simp only [__smtx_type_wf_component, native_and, Bool.and_eq_true] at h
+      exact h.2
+    rw [TypeNode.toEo, __eo_to_smt_type, ih1 (h7 h4), ih2 (h7 h6), TypeNode.asTy_tuple h1, TypeNode.asTy_tuple (t := .tuple a r) rfl]
+    have h8 : __eo_to_smt_type_tuple a.asTy (Telos.Node.tupleSmt r.tupleFields) =
+        Telos.Node.tupleSmt (TypeNode.tuple a r).tupleFields := by
+      simp [Telos.Node.tupleSmt, __eo_to_smt_tuple_decl, __eo_to_smt_type_tuple, native_streq, native_and, native_ite, h4,
+        TypeNode.tupleFields]
+    have h9 : __smtx_type_wf (Telos.Node.tupleSmt (TypeNode.tuple a r).tupleFields) = true := h3
+    rw [h8, h9]
+    rfl
   | datatype h =>
     intro _
     rw [TypeNode.toEo, __eo_to_smt_type, h, TypeNode.asTy]

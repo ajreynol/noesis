@@ -25,7 +25,7 @@ open TelosTables (Keeps)
 
 attribute [local instance] TelosTheories.style
 
-variable {W : Whole} {E : Env W} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope} {bound : List String}
+variable {W : Whole} {E : Env W} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope} {bound : Bound}
 
 /-- A declared constructor is not hidden by a local name. -/
 theorem meanings_global (hl : Terms l) {k : String} {e : Entry} (h : meanings E l k = [e]) (he : isPart e = true) :

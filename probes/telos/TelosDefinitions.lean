@@ -256,7 +256,7 @@ theorem moves_bindNew {name : String} {e : Entry} (hf : E.globals.find? (canon n
 /-- **Telos reads a definition without parameters as Noesis does.** -/
 theorem moves_define (h : Top E real scope n items seen taken) {a x : String} {y t : Sexp} {s s' : SortExpr} {T : SmtType}
     {F F' : Expr} {i : Item} (hb : okBind a = true) (hx : symbolName a = some x) (hn : x ∉ seen)
-    (hok : okSort y = true) (hr : okResult y = true) (ht : okTerm taken t = true)
+    (hok : okSort y = true) (hr : okResult y = true) (ht : okTerm (outer taken) t = true)
     (h1 : SmtLib.Syntax.sort y = some s) (h2 : Expands scope s s') (h3 : LogosTheories.sort s' = some T)
     (h4 : SmtLib.Syntax.term t = some F) (h5 : ExpandsTerm real scope F F')
     (hi : LogosTheories.readFunction items [] [] T F' = some i) :
@@ -276,7 +276,7 @@ theorem moves_define (h : Top E real scope n items seen taken) {a x : String} {y
   dsimp only
   rw [h8, declare_define]
   simp only [bind_assoc, pure_bind]
-  refine (yields_term h.inside ht ⟨F, F', h4, h.real ▸ h5, h6⟩).moves.bindSteps fun m hm => ?_
+  refine (yields_term h.inside.outer ht ⟨F, F', h4, h.real ▸ h5, h6⟩).moves.bindSteps fun m hm => ?_
   refine (yields_isReal h hok hr h1 h2 (sort_read h3)).moves.bindSteps fun b hb' => ?_
   subst hb'
   refine Moves.steps (E' := declared E [(key x', .term (castFor T m))] n scope) ?_ (h.symbol (m := castFor T m) (i := .term r') hb hx hn ⟨_, rfl, cast_shows hm h7⟩)
@@ -508,7 +508,7 @@ theorem inside_args {bound : List String} : ∀ {names : List String} {Ts : List
     obtain ⟨h3, h4⟩ := insertArg_eq l (key x) n
     exact inside_args (names := names) (Ts := Ts) ((h.insert (sc' := { sc with
         items := (x, .value r) :: sc.items, replaced := r.free ++ sc.replaced }) (n := n) (i := .value r) ha hlit hlook hwords
-          ⟨n, rfl, .inr (hf _ (by simp)), h1⟩ rfl rfl).congr h3 h4)
+          ⟨n, rfl, .inr (hf _ (by simp)), h1⟩ rfl rfl (fun h => nomatch h)).congr h3 h4 fun h => nomatch h)
       (fun y hy => hx y (by simp [hy])) (by simpa using hl) h2 h6 fun U hU => hf U (by simp [hU])
 
 /-- The scope of a definition is the same wherever it is used, but for the variables that are bound there. -/
@@ -528,10 +528,11 @@ theorem inside_use {names : List String} (h : Inside E scope { items } {} taken)
   terms := h.terms
   binders v hv := by
     obtain ⟨x, hx, hT⟩ := hl v hv
-    exact ⟨x, by simp [hx], hT⟩
+    exact ⟨x, by simp [Bound.all, hx], hT⟩
   vars v hv' := by
     obtain ⟨x, hx, he⟩ := hv v hv'
-    exact ⟨x, by simp [hx], he⟩
+    exact ⟨x, by simp [Bound.all, hx], he⟩
+  again h := nomatch h
   macros x hx u ps re b he := by
     obtain ⟨k, f, ms, h1, h2, h3, -⟩ := h.macros x hx u ps re b he
     exact ⟨k, f, ms, h1, h2, fun y hy => by simp [h3 y hy], ⟨B', fun y hy hm => hB' y hy (ht y (h3 y hm)), hv⟩,
@@ -555,7 +556,8 @@ theorem yields_body (h : Top E real scope n items seen taken) {names : List Stri
   obtain ⟨r0, h6, h7⟩ := Option.bind_eq_some_iff.mp hr
   have hin := inside_args (inside_use (names := quantified t ++ taken) (h.inside.view hs) (fun y hy => by simp [hy]) hB hC hB' hC')
     hx hl hn hsort hf
-  have hok : okTerm (taken ++ (B ++ C)) t = true := okTerm_more t ht fun y hy => by
+  have hok : okTerm (taken ++ (B ++ C)) t = true := okTerm_more t rfl rfl ht fun y hy => by
+    change y ∈ taken ++ (B ++ C) at hy
     rcases List.mem_append.mp hy with hy | hy
     · exact .inl hy
     · refine .inr fun hq => ?_

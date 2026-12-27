@@ -162,7 +162,7 @@ theorem yields_assemble (name : String) (ar : Arity) (k : Kind) (cs : Array Node
 def isPlain (d : Decl) : Bool :=
   d.indexArity == 0 && match d.head with
     | .bool _ => d.arity == .exact 0
-    | .kind _ => true
+    | .kind _ | .nested _ => true
     | _ => false
 
 theorem yields_opApp (upto : Nat) (name : String) {d : Decl} (hd : isPlain d = true) (it : M (List Node))
@@ -177,17 +177,25 @@ theorem yields_opApp (upto : Nat) (name : String) {d : Decl} (hd : isPlain d = t
     refine yields_ite (fun h => (yields_intern _).mono fun n hn => ?_) fun _ => yields_throw
     rw [hn, ite_eq_left (by simpa using h)]
   | kind k => exact yields_assemble name ar k cs
+  | nested k =>
+    dsimp only
+    obtain ⟨cs⟩ := cs
+    refine yields_guard fun h => (yields_mkApp _ _).bind fun nil hnil => ?_
+    rw [← Array.foldrM_toList]
+    refine (yields_foldrM (g := fun a b => castNode (.kind k) #[a, b]) (fun a b => yields_mkApp _ _) _ _).mono fun n hn => ?_
+    rw [ite_eq_right (by simpa using h), hn, hnil]
+    rfl
   | _ => simp [isPlain] at hd
 
 /-- Each operator that Noesis reads has only declarations that `headNode` covers. -/
 theorem builders_plain : letI := TelosTheories.style
-    ∀ x ∈ LogosTheories.builders.map (·.1), x ≠ "tuple" → (look x).all isPlain = true := by
+    ∀ x ∈ LogosTheories.builders.map (·.1), (look x).all isPlain = true := by
   decide +kernel
 
-theorem builder_plain {x : String} {g : Builder} (h : TelosTheories.builder x = some g) (hx : x ≠ "tuple") :
+theorem builder_plain {x : String} {g : Builder} (h : TelosTheories.builder x = some g) :
     ∀ d ∈ look x, isPlain d = true := by
   obtain ⟨g', h1, -⟩ := Option.map_eq_some_iff.mp h
-  exact List.all_eq_true.mp (builders_plain x (List.mem_map.mpr ⟨_, mem_of_lookup h1, rfl⟩) hx)
+  exact List.all_eq_true.mp (builders_plain x (List.mem_map.mpr ⟨_, mem_of_lookup h1, rfl⟩))
 
 theorem orElse_left {α : Type} {a b : Option α} {c : α} (h : a = some c) : (a <|> b) = some c := by
   subst h; rfl
@@ -241,6 +249,7 @@ theorem yields_opAtom (upto : Nat) (name x : String) (hx : ∀ d ∈ look x, isP
           · rw [h]
           · simp [Ne.symm h] at hn
         | _ => simp [LogosTheories.leftAssoc, LogosTheories.rightAssoc] at hn
+      | nested k => contradiction
       | _ => simp [isPlain] at hp
     have he : (look x).toArray.find? (fun d => d.arity == .exact 0) = some d := by
       cases h : (look x).toArray.find? (fun d => d.arity == .exact 0) with
@@ -267,13 +276,12 @@ theorem yields_opAtom (upto : Nat) (name x : String) (hx : ∀ d ∈ look x, isP
 
 /-! ## Operators with indices -/
 
-def indexNode (k : Kind) (is : List Int) (cs : List Node) : Option Node :=
-  if cs.length = 1 then some (.app (.indexed k is.toArray) cs.toArray) else none
+open TelosTuples (indexNode)
 
 theorem right_indexed {k : Kind} {is : List Int} {head : Eo.Term} {f : Smtm.SmtTerm → Smtm.SmtTerm}
     (hs : (Op.indexed k is.toArray).eoShape = .spine head (.exactly 1))
     (hf : ∀ a, __eo_to_smt (.Apply head a) = f (__eo_to_smt a))
-    (hn : ∀ a i, f a ≠ .Numeral i) : Right (LogosTheories.unaryTerm f) (indexNode k is) := by
+    (hn : ∀ a i, f a ≠ .Numeral i) : Right (LogosTheories.unaryTerm f) (indexNode k is 1) := by
   intro cs Ts n T t' _ h _ ht
   unfold indexNode at h
   split at h <;> try contradiction
@@ -289,7 +297,7 @@ theorem right_indexed {k : Kind} {is : List Int} {head : Eo.Term} {f : Smtm.SmtT
 /-- The operators that take indices for both. -/
 def indexedNames : List String :=
   ["extract", "repeat", "zero_extend", "sign_extend", "rotate_left", "rotate_right", "int_to_bv", "int2bv",
-    "re.^", "re.loop"]
+    "re.^", "re.loop", "tuple.select", "tuple.update"]
 
 theorem bv_none {x : String} {is : List String} (hx : ¬"bv".toList <+: x.toList) :
     LogosTheories.bvConstant x is = none := by
@@ -316,8 +324,8 @@ theorem numerals_length : ∀ {is : List String} {ns : List Int}, LogosTheories.
 set_option maxRecDepth 100000 in
 theorem indexed_right {f x : String} {is : List String} {g : Builder} (hx : SmtLib.symbolName f = some x)
     (h : LogosTheories.indexedTerm f is = some g) (hw : x ∈ indexedNames) :
-    ∃ k ns, look x = [⟨x, is.length, .exact 1, .indexed k⟩] ∧ LogosTheories.numerals is = some ns ∧
-      Right g (indexNode k ns) := by
+    ∃ k ns m, look x = [⟨x, is.length, .exact m, .indexed k⟩] ∧ LogosTheories.numerals is = some ns ∧
+      Right g (indexNode k ns m) := by
   unfold LogosTheories.indexedTerm at h
   rw [hx] at h
   simp only [Option.bind_eq_bind, Option.bind_some] at h
@@ -330,24 +338,26 @@ theorem indexed_right {f x : String} {is : List String} {g : Builder} (hx : SmtL
       (Op.indexed k [i].toArray).eoShape = .spine head (.exactly 1) →
       (∀ a, __eo_to_smt (.Apply head a) = f (__eo_to_smt a)) → (∀ a i, f a ≠ .Numeral i) →
       g = LogosTheories.unaryTerm f →
-      ∃ k ns', look x = [⟨x, is.length, .exact 1, .indexed k⟩] ∧ ns = some ns' ∧ Right g (indexNode k ns') := by
+      ∃ k ns' m, look x = [⟨x, is.length, .exact m, .indexed k⟩] ∧ ns = some ns' ∧ Right g (indexNode k ns' m) := by
     intro i k head f h1 h2 h3 h4 h5 h6
     subst h1 h6
-    exact ⟨k, [i], by rw [hl rfl]; exact h2, rfl, right_indexed h3 h4 h5⟩
+    exact ⟨k, [i], 1, by rw [hl rfl]; exact h2, rfl, right_indexed h3 h4 h5⟩
   have two : ∀ {i j : Int} {k : Kind} {head : Eo.Term} {f : Smtm.SmtTerm → Smtm.SmtTerm},
       ns = some [i, j] → look x = [⟨x, 2, .exact 1, .indexed k⟩] →
       (Op.indexed k [i, j].toArray).eoShape = .spine head (.exactly 1) →
       (∀ a, __eo_to_smt (.Apply head a) = f (__eo_to_smt a)) → (∀ a i, f a ≠ .Numeral i) →
       g = LogosTheories.unaryTerm f →
-      ∃ k ns', look x = [⟨x, is.length, .exact 1, .indexed k⟩] ∧ ns = some ns' ∧ Right g (indexNode k ns') := by
+      ∃ k ns' m, look x = [⟨x, is.length, .exact m, .indexed k⟩] ∧ ns = some ns' ∧ Right g (indexNode k ns' m) := by
     intro i j k head f h1 h2 h3 h4 h5 h6
     subst h1 h6
-    exact ⟨k, [i, j], by rw [hl rfl]; exact h2, rfl, right_indexed h3 h4 h5⟩
-  rcases hw with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    exact ⟨k, [i, j], 1, by rw [hl rfl]; exact h2, rfl, right_indexed h3 h4 h5⟩
+  rcases hw with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     (split at h <;> try contradiction) <;>
     first
     | exact one rfl (by rfl) rfl (fun _ => rfl) (by simp) (Option.some.inj h).symm
     | exact two rfl (by rfl) rfl (fun _ => rfl) (by simp) (Option.some.inj h).symm
+    | exact ⟨_, _, 1, by rw [hl rfl]; rfl, rfl, Option.some.inj h ▸ TelosTuples.right_select⟩
+    | exact ⟨_, _, 2, by rw [hl rfl]; rfl, rfl, Option.some.inj h ▸ TelosTuples.right_update⟩
     | (rw [bv_none (by decide)] at h; contradiction)
 
 end Noesis.TelosApply

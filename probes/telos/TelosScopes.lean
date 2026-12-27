@@ -73,12 +73,12 @@ def clear (s : Sexp) : Bool :=
   | .ok xs => sames xs [conv s]
   | .error _ => false
 
-/-- The names in `bound` and those of the variables. No variable has the name of another. -/
-def okVars (bound : List String) : List Sexp → Option (List String)
+/-- The names in `bound` and those of the variables. -/
+def okVars (bound : Bound) : List Sexp → Option Bound
   | [] => some bound
   | .expr [.atom a, s] :: vs =>
     match symbolName a with
-    | some x => if okBind a && !bound.contains x && okSort s && clear s then okVars (x :: bound) vs else none
+    | some x => if okBind a && bound.allows x && okSort s && clear s then okVars (bound.bind x) vs else none
     | none => none
   | _ => none
 
@@ -87,7 +87,7 @@ def okConstant : List Sexp → Bool
   | [.atom f, .atom i] =>
     match symbolName f with
     | some x => canon (unquote f) == x && !indexedNames.contains x &&
-        !["divisible", "tuple.select", "tuple.update", "is", "update"].contains x && unquote i == i
+        !["divisible", "is", "update"].contains x && unquote i == i
     | none => false
   | _ => false
 
@@ -150,7 +150,7 @@ def specials : List String := ["_", "as", "let", "forall", "exists", "lambda", "
 mutual
 
 /-- A term that the theorem covers. `bound` has the names of the enclosing quantifiers. -/
-def okTerm (bound : List String) : Sexp → Bool
+def okTerm (bound : Bound) : Sexp → Bool
   | .atom a => (symbolName a).isNone || okSymbol a
   | .expr (.atom h :: args) =>
     if h = "let" then okLet bound args
@@ -162,20 +162,20 @@ def okTerm (bound : List String) : Sexp → Bool
     (u == "_" && (okIndexed f || okTester f is) || u == "as" && okAscribed (.atom f :: is)) && okTerms bound args
   | _ => false
 
-def okTerms (bound : List String) : List Sexp → Bool
+def okTerms (bound : Bound) : List Sexp → Bool
   | [] => true
   | x :: xs => okTerm bound x && okTerms bound xs
 
-def okLet (bound : List String) : List Sexp → Bool
-  | [.expr bs, t] => okBindings bound bs && okTerm bound t
+def okLet (bound : Bound) : List Sexp → Bool
+  | [.expr bs, t] => okBindings bound bs && okTerm bound.close t
   | _ => false
 
-def okBindings (bound : List String) : List Sexp → Bool
+def okBindings (bound : Bound) : List Sexp → Bool
   | [] => true
   | .expr [.atom a, t] :: bs => okBind a && okTerm bound t && okBindings bound bs
   | _ => false
 
-def okQuantifier (bound : List String) : List Sexp → Bool
+def okQuantifier (bound : Bound) : List Sexp → Bool
   | [.expr vs, .expr (.atom "!" :: t :: as)] =>
     match okVars bound vs with
     | some bound' => okTerm bound' t && okNotes t as
@@ -223,9 +223,16 @@ theorem quantified_mem {xs : List Sexp} {x : Sexp} (hx : x ∈ xs) : ∀ y ∈ q
   rw [quantified, List.mem_append]
   exact .inr (this hx y hy)
 
-theorem okVars_keeps : ∀ {vs : List Sexp} {b b' : List String}, okVars b vs = some b' → ∀ y ∈ b, y ∈ b'
-  | [], b, b', h, y, hy => by obtain rfl := Option.some.inj h; exact hy
-  | w :: ws, b, b', h, y, hy => by
+theorem allows_closed {b : Bound} (hb : b.again = false) (x : String) : b.allows x = true ↔ x ∉ b.all := by
+  simp [Bound.allows, Bound.all, hb, and_comm]
+
+theorem allows_fixed {b : Bound} {x : String} (h : b.allows x = true) : x ∉ b.fixed := by
+  simp only [Bound.allows, Bool.and_eq_true, Bool.not_eq_true'] at h
+  simpa using h.1
+
+theorem okVars_keeps : ∀ {vs : List Sexp} {b b' : Bound}, okVars b vs = some b' → b'.again = b.again ∧ ∀ y ∈ b.all, y ∈ b'.all
+  | [], b, b', h => by obtain rfl := Option.some.inj h; exact ⟨rfl, fun _ h => h⟩
+  | w :: ws, b, b', h => by
     unfold okVars at h
     split at h
     · contradiction
@@ -233,14 +240,16 @@ theorem okVars_keeps : ∀ {vs : List Sexp} {b b' : List String}, okVars b vs = 
       obtain ⟨rfl, rfl⟩ := List.cons.inj heq
       split at h <;> try contradiction
       split at h <;> try contradiction
-      exact okVars_keeps h y (List.mem_cons_of_mem _ hy)
+      have ⟨h1, h2⟩ := okVars_keeps h
+      exact ⟨h1, fun y hy => h2 y (List.mem_cons_of_mem _ hy)⟩
     · contradiction
 
-theorem okVars_more : ∀ {vs : List Sexp} {bound bound' more : List String}, okVars bound vs = some bound' →
-    (∀ y ∈ more, y ∈ bound ∨ ∀ a s, .expr [.atom a, s] ∈ vs → symbolName a ≠ some y) →
-    ∃ more', okVars more vs = some more' ∧ ∀ y ∈ more', y ∈ bound' ∨ y ∈ more
-  | [], bound, bound', more, h, _ => ⟨more, rfl, fun _ h => .inr h⟩
-  | v :: vs, bound, bound', more, h, hm => by
+theorem okVars_more : ∀ {vs : List Sexp} {bound bound' more : Bound}, bound.again = false → more.again = false →
+    okVars bound vs = some bound' →
+    (∀ y ∈ more.all, y ∈ bound.all ∨ ∀ a s, .expr [.atom a, s] ∈ vs → symbolName a ≠ some y) →
+    ∃ more', okVars more vs = some more' ∧ ∀ y ∈ more'.all, y ∈ bound'.all ∨ y ∈ more.all
+  | [], bound, bound', more, _, _, h, _ => ⟨more, rfl, fun _ h => .inr h⟩
+  | v :: vs, bound, bound', more, hb, hb', h, hm => by
     unfold okVars at h ⊢
     split at h
     · contradiction
@@ -250,20 +259,20 @@ theorem okVars_more : ∀ {vs : List Sexp} {bound bound' more : List String}, ok
       rename_i x hx
       split at h <;> try contradiction
       rename_i hok
-      have hn : more.contains x = false := by
-        rw [Bool.eq_false_iff]
+      simp only [Bool.and_eq_true] at hok
+      have hn : more.allows x = true := by
+        rw [allows_closed hb']
         intro hc
-        simp only [Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at hok
-        rcases hm x (by simpa using hc) with h1 | h1
-        · exact hok.1.1.2 h1
+        rcases hm x hc with h1 | h1
+        · exact (allows_closed hb x).mp hok.1.1.2 h1
         · exact h1 a s (by simp) hx
-      have hok' : (okBind a && !more.contains x && okSort s && clear s) = true := by
-        simp only [Bool.and_eq_true] at hok ⊢
-        exact ⟨⟨⟨hok.1.1.1, by rw [hn]; rfl⟩, hok.1.2⟩, hok.2⟩
-      obtain ⟨more', h2, h3⟩ := okVars_more (more := x :: more) h (by
+      have hok' : (okBind a && more.allows x && okSort s && clear s) = true := by
+        simp only [Bool.and_eq_true]
+        exact ⟨⟨⟨hok.1.1.1, hn⟩, hok.1.2⟩, hok.2⟩
+      obtain ⟨more', h2, h3⟩ := okVars_more (more := more.bind x) (bound := bound.bind x) hb hb' h (by
         intro y hy
         rcases List.mem_cons.mp hy with rfl | hy
-        · exact .inl (by simp)
+        · exact .inl List.mem_cons_self
         · rcases hm y hy with h1 | h1
           · exact .inl (List.mem_cons_of_mem _ h1)
           · exact .inr fun a s ha => h1 a s (List.mem_cons_of_mem _ ha))
@@ -271,25 +280,30 @@ theorem okVars_more : ∀ {vs : List Sexp} {bound bound' more : List String}, ok
       rcases h3 y hy with h4 | h4
       · exact .inl h4
       · rcases List.mem_cons.mp h4 with rfl | h4
-        · exact .inl (okVars_keeps h _ (by simp))
+        · exact .inl ((okVars_keeps h).2 _ List.mem_cons_self)
         · exact .inr h4
     · contradiction
 
 /-- A term that is covered stays so where more names are bound, if it binds none of them. -/
-def More (t : Sexp) : Prop := ∀ {bound more : List String}, okTerm bound t = true →
-  (∀ y ∈ more, y ∈ bound ∨ y ∉ quantified t) → okTerm more t = true
+def More (t : Sexp) : Prop := ∀ {bound more : Bound}, bound.again = false → more.again = false → okTerm bound t = true →
+  (∀ y ∈ more.all, y ∈ bound.all ∨ y ∉ quantified t) → okTerm more t = true
 
-theorem okTerms_more {bound more : List String} : ∀ {xs : List Sexp}, (∀ x ∈ xs, More x) → okTerms bound xs = true →
-    (∀ y ∈ more, y ∈ bound ∨ ∀ x ∈ xs, y ∉ quantified x) → okTerms more xs = true
+section
+
+variable {bound more : Bound} (hb : bound.again = false) (hb' : more.again = false)
+include hb hb'
+
+theorem okTerms_more : ∀ {xs : List Sexp}, (∀ x ∈ xs, More x) → okTerms bound xs = true →
+    (∀ y ∈ more.all, y ∈ bound.all ∨ ∀ x ∈ xs, y ∉ quantified x) → okTerms more xs = true
   | [], _, _, _ => rfl
   | x :: xs, h, hok, hm => by
     rw [okTerms, Bool.and_eq_true] at hok ⊢
-    exact ⟨h x (by simp) hok.1 fun y hy => (hm y hy).imp_right fun h => h x (by simp),
+    exact ⟨h x (by simp) hb hb' hok.1 fun y hy => (hm y hy).imp_right fun h => h x (by simp),
       okTerms_more (fun x hx => h x (by simp [hx])) hok.2 fun y hy => (hm y hy).imp_right fun h x hx => h x (by simp [hx])⟩
 
-theorem okBindings_more {bound more : List String} : ∀ {bs : List Sexp},
+theorem okBindings_more : ∀ {bs : List Sexp},
     (∀ b ∈ bs, ∀ a t, b = .expr [a, t] → More t) → okBindings bound bs = true →
-    (∀ y ∈ more, y ∈ bound ∨ ∀ b ∈ bs, y ∉ quantified b) → okBindings more bs = true
+    (∀ y ∈ more.all, y ∈ bound.all ∨ ∀ b ∈ bs, y ∉ quantified b) → okBindings more bs = true
   | [], _, _, _ => rfl
   | b :: bs, h, hok, hm => by
     unfold okBindings at hok
@@ -300,16 +314,18 @@ theorem okBindings_more {bound more : List String} : ∀ {bs : List Sexp},
       simp only [Bool.and_eq_true] at hok
       rw [okBindings]
       simp only [Bool.and_eq_true]
-      exact ⟨⟨hok.1.1, h _ List.mem_cons_self (.atom a) t rfl hok.1.2 fun y hy => (hm y hy).imp_right fun h1 h2 =>
-        h1 (.expr [.atom a, t]) List.mem_cons_self (quantified_mem (List.mem_cons_of_mem _ List.mem_cons_self) y h2)⟩, okBindings_more (fun b hb => h b (by simp [hb])) hok.2
-          fun y hy => (hm y hy).imp_right fun h b hb => h b (by simp [hb])⟩
+      exact ⟨⟨hok.1.1, h _ List.mem_cons_self (.atom a) t rfl hb hb' hok.1.2 fun y hy => (hm y hy).imp_right fun h1 h2 =>
+        h1 (.expr [.atom a, t]) List.mem_cons_self (quantified_mem (List.mem_cons_of_mem _ List.mem_cons_self) y h2)⟩, okBindings_more (fun b hc => h b (by simp [hc])) hok.2
+          fun y hy => (hm y hy).imp_right fun h b hc => h b (by simp [hc])⟩
     · contradiction
+
+end
 
 theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
   | 0, _, h => absurd h (Nat.not_lt_zero _)
   | n + 1, t, hn => by
     have ih := okTerm_below n
-    intro hok hm
+    intro hb hb' hok hm
     rename_i bound more
     rcases t with a | (_ | ⟨h | ys, xs⟩)
     · rw [okTerm] at hok ⊢
@@ -320,7 +336,7 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
         have := List.sizeOf_lt_of_mem hx
         simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at hn
         omega
-      have hin : ∀ y ∈ more, y ∈ bound ∨ ∀ x ∈ xs, y ∉ quantified x := fun y hy => (hm y hy).imp_right fun h x hx h' =>
+      have hin : ∀ y ∈ more.all, y ∈ bound.all ∨ ∀ x ∈ xs, y ∉ quantified x := fun y hy => (hm y hy).imp_right fun h x hx h' =>
         h (quantified_mem (by simp [hx]) y h')
       rw [okTerm] at hok ⊢
       split
@@ -331,11 +347,11 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
         rename_i bs t
         rw [Bool.and_eq_true] at hok
         rw [okLet, Bool.and_eq_true]
-        refine ⟨okBindings_more (fun b hb a t h => ih t ?_) hok.1 fun y hy => (hin y hy).imp_right fun h b hb h' =>
-          h _ (by simp) (quantified_mem hb y h'), ih t (hsize _ (by simp)) hok.2 fun y hy => (hin y hy).imp_right
+        refine ⟨okBindings_more hb hb' (fun b hc a t h => ih t ?_) hok.1 fun y hy => (hin y hy).imp_right fun h b hc h' =>
+          h _ (by simp) (quantified_mem hc y h'), ih t (hsize _ (by simp)) rfl rfl hok.2 fun y hy => (hin y hy).imp_right
             fun h => h _ (by simp)⟩
         have h2 := hsize _ List.mem_cons_self
-        have h3 := List.sizeOf_lt_of_mem hb
+        have h3 := List.sizeOf_lt_of_mem hc
         subst h
         simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at h2 h3
         omega
@@ -345,16 +361,16 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
         · rename_i h2
           rw [ite_eq_left h2] at hok
           have hvars : ∀ {vs : List Sexp} {t : Sexp} {bound'}, xs = [.expr vs, t] → okVars bound vs = some bound' →
-              ∃ more', okVars more vs = some more' ∧ ∀ y ∈ more', y ∈ bound' ∨ y ∉ quantified t := by
+              ∃ more', okVars more vs = some more' ∧ ∀ y ∈ more'.all, y ∈ bound'.all ∨ y ∉ quantified t := by
             rintro vs t bound' rfl hv
-            obtain ⟨more', h3, h4⟩ := okVars_more hv fun y hy => (hm y hy).imp_right fun h a s ha hs => h (by
+            obtain ⟨more', h3, h4⟩ := okVars_more hb hb' hv fun y hy => (hm y hy).imp_right fun h a s ha hs => h (by
               rw [quantified, binds, ite_eq_left h2, List.mem_append]
               exact .inl (List.mem_filterMap.mpr ⟨_, ha, hs⟩))
             refine ⟨more', h3, fun y hy => ?_⟩
             rcases h4 y hy with h5 | h5
             · exact .inl h5
             · rcases hin y h5 with h6 | h6
-              · exact .inl (okVars_keeps hv y h6)
+              · exact .inl ((okVars_keeps hv).2 y h6)
               · exact .inr (h6 _ (by simp))
           unfold okQuantifier at hok
           split at hok <;> try contradiction
@@ -366,7 +382,7 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
             rw [Bool.and_eq_true] at hok
             rw [okQuantifier, h3]
             simp only [hok.2, Bool.and_true]
-            refine ih t ?_ hok.1 fun y hy => (h4 y hy).imp_right fun h5 h6 => h5 (quantified_mem (by simp) y h6)
+            refine ih t ?_ ((okVars_keeps hv).1.trans hb) ((okVars_keeps h3).1.trans hb') hok.1 fun y hy => (h4 y hy).imp_right fun h5 h6 => h5 (quantified_mem (by simp) y h6)
             have := hsize (.expr (.atom "!" :: t :: as)) (by simp)
             simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at this
             omega
@@ -375,7 +391,7 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
             rename_i bound' hv
             obtain ⟨more', h3, h4⟩ := hvars rfl hv
             rw [okQuantifier, h3]
-            · exact ih t (hsize _ (by simp)) hok h4
+            · exact ih t (hsize _ (by simp)) ((okVars_keeps hv).1.trans hb) ((okVars_keeps h3).1.trans hb') hok h4
             · exact hne
         · rename_i h2
           rw [ite_eq_right h2] at hok
@@ -390,8 +406,8 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
             rename_i h4
             rw [ite_eq_right h4] at hok
             rw [Bool.and_eq_true] at hok ⊢
-            exact ⟨hok.1, okTerms_more (fun x hx => ih x (hsize x hx)) hok.2 hin⟩
-    · have hin : ∀ y ∈ more, y ∈ bound ∨ ∀ x ∈ xs, y ∉ quantified x := fun y hy => (hm y hy).imp_right fun h x hx h' =>
+            exact ⟨hok.1, okTerms_more hb hb' (fun x hx => ih x (hsize x hx)) hok.2 hin⟩
+    · have hin : ∀ y ∈ more.all, y ∈ bound.all ∨ ∀ x ∈ xs, y ∉ quantified x := fun y hy => (hm y hy).imp_right fun h x hx h' =>
         h (quantified_mem (by simp [hx]) y h')
       have hsize : ∀ x ∈ xs, sizeOf x < n := by
         intro x hx
@@ -405,7 +421,7 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
         obtain ⟨h1, rfl⟩ := List.cons.inj (Sexp.expr.inj heq)
         obtain rfl := Sexp.expr.inj h1
         rw [Bool.and_eq_true] at hok ⊢
-        exact ⟨hok.1, okTerms_more (fun x hx => ih x (hsize x hx)) hok.2 hin⟩
+        exact ⟨hok.1, okTerms_more hb hb' (fun x hx => ih x (hsize x hx)) hok.2 hin⟩
 
 theorem okTerm_more (t : Sexp) : More t := okTerm_below _ t (Nat.lt_succ_self _)
 
@@ -422,7 +438,7 @@ theorem clear_inj {s t : Sexp} (hs : clear s = true) (ht : clear t = true)
 /-! ## Variables -/
 
 variable {W : Whole} {E : Env W} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
-  {bound : List String}
+  {bound : Bound}
 
 /-- Telos keeps the variables of quantifiers by their name and the text of their sort. The variable
 kept is right for that text now, and after more sorts are declared. -/
@@ -458,13 +474,14 @@ theorem word_reserved {w : String} (h : w ∈ ["forall", "exists", "seq.empty", 
 
 /-- The scopes of a term, with what quantifiers need. -/
 structure Inside (E : Env W) (scope : SortScope) (sc : LogosTheories.Scope) (l : Telos.Frontend.Elab.Scope)
-    (bound : List String) : Prop extends InScope E scope sc l bound where
+    (bound : Bound) : Prop extends InScope E scope sc l bound where
   cached : ∀ x s n, E.bvars (x, s, E.commands) n ↔ Cached W scope (x, s) n
   words : ∀ w ∈ ["forall", "exists", "seq.empty", "set.empty"], meanings E l w = []
 
 /-- What a scope means does not depend on what Telos keeps for `let` and definitions. -/
 theorem Inside.congr {l' : Telos.Frontend.Elab.Scope} (h : Inside E scope sc l bound) (h1 : l'.bindings = l.bindings)
-    (h2 : l'.binders = l.binders) : Inside E scope sc l' bound := by
+    (h2 : l'.binders = l.binders) (h3 : bound.again = true → l'.args = l.args ∧ l'.lets = l.lets) :
+    Inside E scope sc l' bound := by
   have hm : ∀ k, meanings E l' k = meanings E l k := fun k => by unfold meanings; rw [h1]
   exact {
     sorts := h.sorts
@@ -477,6 +494,7 @@ theorem Inside.congr {l' : Telos.Frontend.Elab.Scope} (h : Inside E scope sc l b
     terms := fun k e he => h.terms k e (by rwa [h1] at he)
     binders := fun v hv => h.binders v (by rwa [h2] at hv)
     vars := h.vars
+    again := fun ha => by rw [(h3 ha).1, (h3 ha).2]; exact h.again ha
     macros := fun x hx u ps re b he => by rw [h2]; exact h.macros x hx u ps re b (by rwa [hm] at he)
     cached := h.cached
     words := fun w hw => by rw [hm]; exact h.words w hw }
@@ -513,6 +531,7 @@ theorem Inside.view {E' : Env W} (h : Inside E scope sc l bound) (hs : Same E.co
     terms := h.terms
     binders := h.binders
     vars := h.vars
+    again := h.again
     macros := fun x hx u ps re b he => by
       obtain ⟨k, f, names, h1, h2, h3⟩ := h.macros x hx u ps re b (by rwa [hm] at he)
       refine ⟨k, f, names, h1, h2.later (E' := E'.view E.commands) ?_ (Nat.le_refl _), h3⟩
@@ -537,7 +556,8 @@ theorem lookup_new {γ : Type} {x y : String} {c : γ} {cs : List (String × γ)
 theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.Scope} (h : Inside E scope sc l bound)
     (ha : NameOk a x) (hl : Telos.Frontend.Elab.literal (key x) = none) (ho : look (key x) = [])
     (hw : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) (hi : Stands W [.term n] (some i))
-    (hs : sc'.items = (x, i) :: sc.items) (hv : sc'.binders = sc.binders) :
+    (hs : sc'.items = (x, i) :: sc.items) (hv : sc'.binders = sc.binders)
+    (hr : bound.again = true → sc'.replaced = sc.replaced) :
     Inside E scope sc' (l.insert (key x) (.term n)) bound where
   sorts := h.sorts
   items y hy := by
@@ -575,6 +595,7 @@ theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.
     · exact h.terms k e he
   binders := h.binders
   vars := hv ▸ h.vars
+  again ha := by rw [hr ha]; exact h.again ha
   macros y hy u ps re b he := by
     rw [meanings_insert] at he
     split at he
@@ -591,9 +612,10 @@ theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.
 
 /-- Bring a variable into scope for both. -/
 theorem Inside.binder {x : String} {T : TypeNode} {U : SmtType} {sc' : LogosTheories.Scope} {l' : Telos.Frontend.Elab.Scope}
-    (h : Inside E scope sc l bound) (hx : x ∉ bound) (hi : sc'.items = sc.items)
+    (h : Inside E scope sc l bound) (hx : x ∉ bound.fixed) (hi : sc'.items = sc.items)
     (hs : sc'.binders = (native_string_lit x, U) :: sc.binders) (h1 : l'.bindings = l.bindings)
-    (h2 : l'.binders = l.binders.insert ⟨.boundVar x T⟩) : Inside E scope sc' l' (x :: bound) := by
+    (h2 : l'.binders = l.binders.insert ⟨.boundVar x T⟩) (h3 : l'.args = l.args) (h3' : l'.lets = l.lets)
+    (hr : sc'.replaced = sc.replaced) : Inside E scope sc' l' (bound.bind x) := by
   have hm : ∀ k, meanings E l' k = meanings E l k := fun k => by unfold meanings; rw [h1]
   have hkeys : ∀ v, l'.binders.contains v = true → v = ⟨.boundVar x T⟩ ∨ l.binders.contains v = true := by
     intro v hv
@@ -612,19 +634,20 @@ theorem Inside.binder {x : String} {T : TypeNode} {U : SmtType} {sc' : LogosTheo
     terms := fun k e he => h.terms k e (by rwa [h1] at he)
     binders := fun v hv => by
       rcases hkeys v hv with rfl | hv
-      · exact ⟨x, by simp, T, rfl⟩
+      · exact ⟨x, List.mem_cons_self, T, rfl⟩
       · obtain ⟨y, hy, h3⟩ := h.binders v hv
         exact ⟨y, List.mem_cons_of_mem _ hy, h3⟩
     vars := fun v hv => by
       rw [hs] at hv
       rcases List.mem_cons.mp hv with rfl | hv
-      · exact ⟨x, by simp, rfl⟩
+      · exact ⟨x, List.mem_cons_self, rfl⟩
       · obtain ⟨y, hy, h3⟩ := h.vars v hv
         exact ⟨y, List.mem_cons_of_mem _ hy, h3⟩
+    again := fun ha => by rw [h3, h3', hr]; exact h.again ha
     macros := fun y hy u ps re b he => by
       obtain ⟨k, f, names, h3, h4, h5, ⟨B, h6, h7⟩, ⟨B', h8, h9⟩⟩ := h.macros y hy u ps re b (by rwa [hm] at he)
       have hn : x ∉ names := fun h => hx (h5 x h)
-      refine ⟨k, f, names, hi ▸ h3, h4, fun z hz => List.mem_cons_of_mem _ (h5 z hz), ⟨x :: B, ?_, fun v hv => ?_⟩,
+      refine ⟨k, f, names, hi ▸ h3, h4, h5, ⟨x :: B, ?_, fun v hv => ?_⟩,
         ⟨x :: B', ?_, fun v hv => ?_⟩⟩
       · simpa using ⟨hn, h6⟩
       · rw [hs] at hv
@@ -640,12 +663,47 @@ theorem Inside.binder {x : String} {T : TypeNode} {U : SmtType} {sc' : LogosTheo
     cached := h.cached
     words := fun w hw => by rw [hm]; exact h.words w hw }
 
-theorem Inside.letE {a x : String} {n : Node} {r : Read} (h : Inside E scope sc l bound) (ha : NameOk a x)
+theorem Inside.close (h : Inside E scope sc l bound) : Inside E scope sc l bound.close where
+  sorts := h.sorts
+  items := h.items
+  names := h.names
+  operators := h.operators
+  testers := h.testers
+  ascribed := h.ascribed
+  readable := h.readable
+  terms := h.terms
+  binders := h.binders
+  vars := h.vars
+  again ha := by contradiction
+  macros := h.macros
+  cached := h.cached
+  words := h.words
+
+/-- Outside of any quantifier no term has a variable. -/
+theorem Inside.outer {items : List (String × Item)} {taken : List String}
+    (h : Inside E scope { items } {} (taken : Bound)) : Inside E scope { items } {} (outer taken) where
+  sorts := h.sorts
+  items := h.items
+  names := h.names
+  operators := h.operators
+  testers := h.testers
+  ascribed := h.ascribed
+  readable := h.readable
+  terms := h.terms
+  binders := h.binders
+  vars := h.vars
+  again _ := ⟨rfl, rfl, rfl⟩
+  macros := h.macros
+  cached := h.cached
+  words := h.words
+
+theorem Inside.letE {a x : String} {n : Node} {r : Read} (hb : bound.again = false) (h : Inside E scope sc l bound) (ha : NameOk a x)
     (hl : Telos.Frontend.Elab.literal (key x) = none) (ho : look (key x) = [])
     (hw : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) (hn : Shows n r) (fs : List LogosTheories.Variable) :
     Inside E scope { sc with items := (x, .term r) :: sc.items, replaced := fs } (l.insertLet (key x) n) bound := by
   refine (h.insert ha hl ho hw (i := .term r) (n := n) (sc' :=
-    { sc with items := (x, .term r) :: sc.items, replaced := fs }) ⟨n, rfl, hn⟩ rfl rfl).congr ?_ ?_ <;>
+    { sc with items := (x, .term r) :: sc.items, replaced := fs }) ⟨n, rfl, hn⟩ rfl rfl
+      (by simp [hb])).congr ?_ ?_ (by simp [hb]) <;>
   · unfold Telos.Frontend.Elab.Scope.insertLet
     dsimp only
     split <;> rfl
@@ -668,20 +726,23 @@ theorem var_shows {x : String} {T : TypeNode} (fs : List LogosTheories.Variable)
 theorem Inside.bind {a x : String} {T : TypeNode} {v : native_String} {sc' : LogosTheories.Scope}
     (h : Inside E scope sc l bound) (ha : NameOk a x)
     (hl : Telos.Frontend.Elab.literal (key x) = none) (ho : look (key x) = [])
-    (hw : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) (hx : x ∉ bound)
+    (hw : key x ∉ ["forall", "exists", "seq.empty", "set.empty", "and", "or", "+", "*"]) (hx : bound.allows x = true)
     (hb : sc.bind x T.asTy = some (v, sc')) : v = native_string_lit x ∧
       Inside E scope sc' { l.insert (key x) (.term (.boundVar x T)) with
-        binders := l.binders.insert ⟨.boundVar x T⟩ } (x :: bound) := by
+        binders := l.binders.insert ⟨.boundVar x T⟩ } (bound.bind x) := by
   have hf : sc.variableFor x T.asTy = (native_string_lit x, T.asTy) := by
     unfold LogosTheories.Scope.variableFor
     rw [ite_eq_right (by decide)]
-    have : sc.binders.contains (native_string_lit x, T.asTy) = false := by
-      rw [Bool.eq_false_iff]
-      intro hc
-      obtain ⟨y, hy, he⟩ := h.vars _ (by simpa using hc)
-      exact hx (lit_inj he ▸ hy)
+    have : (sc.binders.contains (native_string_lit x, T.asTy) && sc.replaced.contains (native_string_lit x, T.asTy)) = false := by
+      cases ha : bound.again with
+      | true => rw [(h.again ha).2.2]; simp
+      | false =>
+        rw [Bool.and_eq_false_iff]
+        refine .inl (Bool.eq_false_iff.mpr fun hc => ?_)
+        obtain ⟨y, hy, he⟩ := h.vars _ (by simpa using hc)
+        exact (allows_closed ha x).mp hx (lit_inj he ▸ hy)
     dsimp only
-    rw [this, Bool.false_and, ite_eq_right (by simp)]
+    rw [this, ite_eq_right (by simp)]
   unfold LogosTheories.Scope.bind at hb
   rw [hf] at hb
   dsimp only at hb
@@ -691,7 +752,7 @@ theorem Inside.bind {a x : String} {T : TypeNode} {v : native_String} {sc' : Log
   have hst : Stands W [.term (.boundVar x T)] (some (.value ⟨.Var (native_string_lit x) T.asTy, T.asTy,
       [(native_string_lit x, T.asTy)], 1⟩)) :=
     ⟨.boundVar x T, rfl, .inl ⟨x, T, .inr rfl⟩, var_shows _⟩
-  have h2 := h.insert (sc' := { sc with items := sc'.items }) ha hl ho hw hst (by rw [← hsc]) rfl
-  exact h2.binder hx rfl (by rw [← hsc]) rfl rfl
+  have h2 := h.insert (sc' := { sc with items := sc'.items }) ha hl ho hw hst (by rw [← hsc]) rfl fun _ => rfl
+  exact h2.binder (allows_fixed hx) rfl (by rw [← hsc]) rfl rfl rfl rfl (by rw [← hsc]; exact ite_eq_left rfl)
 
 end Noesis.TelosScopes

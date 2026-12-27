@@ -27,7 +27,7 @@ open TelosApplications TelosTesters TelosConstants TelosQuantifiers TelosScopes 
 attribute [local instance] TelosTheories.style
 
 variable {W : Whole} {E : Env W} {scope : SortScope} {sc : LogosTheories.Scope} {l : Telos.Frontend.Elab.Scope}
-  {bound : List String}
+  {bound : Bound}
 
 /-! ## The shape of a term -/
 
@@ -124,7 +124,7 @@ theorem conv_note (t : Sexp) (as : List Sexp) :
   rw [conv_expr (by rw [unquote_plain (by decide)]; decide +kernel), unquote_plain (by decide), List.map_cons]
 
 /-- Telos sees no annotation in a term that the theorem covers. -/
-theorem conv_plain : ∀ (x : Sexp) {bound : List String}, okTerm bound x = true → ∀ t ts, conv x ≠ .expr (.atom "!" :: t :: ts)
+theorem conv_plain : ∀ (x : Sexp) {bound : Bound}, okTerm bound x = true → ∀ t ts, conv x ≠ .expr (.atom "!" :: t :: ts)
   | .atom a, _, _, _, _ => by rw [conv]; simp
   | .expr [], _, h, _, _ => by simp [okTerm] at h
   | .expr (.expr ys :: xs), bound, h, t, ts => by
@@ -226,12 +226,12 @@ theorem okBindings_mem : ∀ {bs : List Sexp}, okBindings bound bs = true → �
     · contradiction
 
 /-- What is known in the loop over the bindings. -/
-structure LetLoop (E : Env W) (scope : SortScope) (sc final : LogosTheories.Scope) (bound : List String) (bs : List Sexp)
+structure LetLoop (E : Env W) (scope : SortScope) (sc final : LogosTheories.Scope) (bound : Bound) (bs : List Sexp)
     (rest : List Telos.Sexp) (st : Telos.Frontend.Elab.Scope) : Prop where
   parts : ∃ (cs : List Sexp) (es es' : List (String × Expr)) (rs : List (String × Read)) (sc' : LogosTheories.Scope),
     rest = cs.map conv ∧ (∀ c ∈ cs, c ∈ bs) ∧ SmtLib.Syntax.bindings cs = some es ∧
       ExpandsBindings E.real scope es es' ∧ LogosTheories.readBindings sc es' = some rs ∧
-      Inside E scope sc' st bound ∧ sc'.replace .term rs = final
+      Inside E scope sc' st bound.close ∧ sc'.replace .term rs = final
 
 theorem yields_let (hs : Inside E scope sc l bound) {bs : List Sexp} {y : Sexp} {r : Read}
     (hb : ∀ b ∈ bs, ∀ a t, b = .expr [a, t] → Agrees E scope t) (hy : Agrees E scope y)
@@ -249,7 +249,7 @@ theorem yields_let (hs : Inside E scope sc l bound) {bs : List Sexp} {y : Sexp} 
   rw [ite_eq_right (by simp), ite_eq_right (by simp), ite_eq_left (by simp)]
   dsimp only
   refine (yields_loop (I := fun rest st => LetLoop E scope sc (sc.replace .term rs) bound bs rest st.1) ?_ ?_).bind fun st hst => ?_
-  · exact ⟨bs, es, es', rs, sc, rfl, fun _ h => h, h4, h6, h8, hs, rfl⟩
+  · exact ⟨bs, es, es', rs, sc, rfl, fun _ h => h, h4, h6, h8, hs.close, rfl⟩
   · rintro v rest st hv ⟨cs, es1, es1', rs1, sc', h10, h11, h12, h13, h14, h15, h16⟩
     cases cs with
     | nil => contradiction
@@ -285,7 +285,7 @@ theorem yields_let (hs : Inside E scope sc l bound) {bs : List Sexp} {y : Sexp} 
         refine Yields.bind (P := fun _ => True) (yields_modify (fun s h => ⟨h.globals, h.commands, h.real, h.input,
           h.sorts, h.interned, h.bvars, h.expansions⟩) trivial) fun _ _ => ?_
         exact yields_pure ⟨_, rfl, cs, es2, es2', rs2, _, rfl, fun c hc => h11 c (by simp [hc]), h21, h24, h27,
-          h15.letE ha hlit hlook hwords hv _, h16⟩
+          h15.letE rfl ha hlit hlook hwords hv _, h16⟩
       refine yields_ite (fun _ => yields_fail) fun _ => ?_
       exact hstep _
   · obtain ⟨cs, es1, es1', rs1, sc', h10, -, h11, h12, h13, h14, h15⟩ := hst
@@ -296,7 +296,7 @@ theorem yields_let (hs : Inside E scope sc l bound) {bs : List Sexp} {y : Sexp} 
     obtain rfl : sc' = _ := h15
     exact hy h14 hok.2 ⟨G, G', h5, h7, h9⟩
 
-theorem okVars_mem : ∀ {vs : List Sexp} {bound bound' : List String}, okVars bound vs = some bound' →
+theorem okVars_mem : ∀ {vs : List Sexp} {bound bound' : Bound}, okVars bound vs = some bound' →
     ∀ v ∈ vs, ∃ a t, v = .expr [.atom a, t] ∧ okBind a = true
   | [], _, _, _, v, hv => by simp at hv
   | w :: ws, bound, bound', h, v, hv => by
@@ -324,7 +324,7 @@ theorem app_head {h : String} (hh : unquote h ∉ specials) : h ∉ ["let", "for
   simp only [specials, List.mem_cons, List.not_mem_nil, or_false] at hm hh
   tauto
 
-theorem okTerms_mem {bound : List String} : ∀ {xs : List Sexp}, okTerms bound xs = true → ∀ x ∈ xs, okTerm bound x = true
+theorem okTerms_mem {bound : Bound} : ∀ {xs : List Sexp}, okTerms bound xs = true → ∀ x ∈ xs, okTerm bound x = true
   | [], _, x, hx => by simp at hx
   | y :: ys, h, x, hx => by
     rw [okTerms, Bool.and_eq_true] at h
@@ -678,13 +678,13 @@ theorem yields_constant {xs : List Sexp} {r : Read} (hok : okConstant xs = true)
     rw [Option.some.inj h6]
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hd
   simp only [LogosTheories.read, LogosTheories.readAll, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
-    declared_none hx hd.2.2.2.1 hd.2.2.2.2, Option.bind_none] at h3
+    declared_none hx hd.2.1 hd.2.2, Option.bind_none] at h3
   obtain ⟨g, h8, h9⟩ := h3
   rw [conv_expr (by rw [unquote_plain (by decide)]; decide +kernel), unquote_plain (by decide), List.map_cons,
     List.map_cons, List.map_nil, conv, conv, hi, readTerm.eq_def]
   dsimp only
   rw [ite_eq_left (by simp), hc]
-  rcases constant_ok hx hw (by simp [hd]) h8 h9 with ⟨e, h10⟩ | ⟨n, h10, h11⟩ <;> rw [h10]
+  rcases constant_ok hx hw hd.1 h8 h9 with ⟨e, h10⟩ | ⟨n, h10, h11⟩ <;> rw [h10]
   · exact yields_throw
   · exact (yields_intern n).mono fun m hm => hm ▸ h11
 

@@ -207,7 +207,7 @@ def okCommand (generic : Bool) (seen taken : List String) : Sexp → Option (Lis
     if okSorts ys && okSort y && same (conv (.expr ys)) (.expr (ys.map conv)) then
       (okNew seen a).map fun x => (x :: seen, taken) else none
   | .expr [.atom "define-const", .atom a, y, t] | .expr [.atom "define-fun", .atom a, .expr [], y, t] =>
-    if okSort y && okResult y && okTerm taken t then
+    if okSort y && okResult y && okTerm (outer taken) t then
       (okNew seen a).map fun x => (x :: seen, taken) else none
   | .expr [.atom "define-fun", .atom a, .expr (q :: qs), y, t] =>
     if okParams (q :: qs) && okSort y && okResult y && okTerm taken t then
@@ -237,7 +237,7 @@ def okCommand (generic : Bool) (seen taken : List String) : Sexp → Option (Lis
   | .expr [.atom "set-logic", .atom l] =>
     if seen.isEmpty && SmtLib.Syntax.realLogic l == telosReal (unquote l) then some (seen, taken) else none
   | .expr (.atom "set-option" :: _) | .expr (.atom "set-info" :: _) => some (seen, taken)
-  | .expr [.atom "assert", y] => if okTerm taken y then some (seen, taken) else none
+  | .expr [.atom "assert", y] => if okTerm (outer taken) y then some (seen, taken) else none
   | _ => none
 
 /-- The commands before the `check-sat` are covered. There may be any after it. -/
@@ -262,10 +262,10 @@ inductive Covered (generic : Bool) (seen taken : List String) : Sexp → List St
       (h2 : okSort y = true) (h3 : conv (.expr ys) = .expr (ys.map conv)) :
       Covered generic seen taken (.expr [.atom "declare-fun", .atom a, .expr ys, y]) (x :: seen) taken
   | defConst {a x : String} {y t : Sexp} (h : okNew seen a = some x) (h1 : okSort y = true) (h2 : okResult y = true)
-      (h3 : okTerm taken t = true) :
+      (h3 : okTerm (outer taken) t = true) :
       Covered generic seen taken (.expr [.atom "define-const", .atom a, y, t]) (x :: seen) taken
   | define {a x : String} {y t : Sexp} (h : okNew seen a = some x) (h1 : okSort y = true) (h2 : okResult y = true)
-      (h3 : okTerm taken t = true) :
+      (h3 : okTerm (outer taken) t = true) :
       Covered generic seen taken (.expr [.atom "define-fun", .atom a, .expr [], y, t]) (x :: seen) taken
   | defineFun {a x : String} {q : Sexp} {qs : List Sexp} {y t : Sexp} (h : okNew seen a = some x)
       (h0 : okParams (q :: qs) = true) (h1 : okSort y = true) (h2 : okResult y = true) (h3 : okTerm taken t = true) :
@@ -291,7 +291,7 @@ inductive Covered (generic : Bool) (seen taken : List String) : Sexp → List St
       Covered generic seen taken (.expr [.atom "set-logic", .atom l]) seen taken
   | option {c : String} {xs : List Sexp} (h : c = "set-option" ∨ c = "set-info") :
       Covered generic seen taken (.expr (.atom c :: xs)) seen taken
-  | assertion {y : Sexp} (h1 : okTerm taken y = true) :
+  | assertion {y : Sexp} (h1 : okTerm (outer taken) y = true) :
       Covered generic seen taken (.expr [.atom "assert", y]) seen taken
 
 theorem okGenerics_ok {generic : Bool} {B : List RawGeneric} {seen' taken' : List String}
@@ -494,7 +494,7 @@ theorem define_read {is : List SmtLib.Syntax.Instance} {E : Env W} {real : Bool}
     (hy : SmtLib.Syntax.sort y = some s) (hF : SmtLib.Syntax.term t = some F)
     (hp : ReadsFrom is TelosTheories.naming real scope n k items (.defineFun a [] s F :: rest) p)
     (ht : Top E real scope n items seen taken) (h : okNew seen a = some x) (h1 : okSort y = true) (h2 : okResult y = true)
-    (h3 : okTerm taken t = true) : ∃ i, ReadsFrom is TelosTheories.naming real scope n k ((x, i) :: items) rest p ∧
+    (h3 : okTerm (outer taken) t = true) : ∃ i, ReadsFrom is TelosTheories.naming real scope n k ((x, i) :: items) rest p ∧
       Steps E (fun E' => Top E' real scope n ((x, i) :: items) (x :: seen) taken) (Telos.Frontend.Elab.command
         (.expr [.atom "define-fun", .atom (unquote a), .expr [], conv y, conv t])) (· = none) := by
   obtain ⟨h4, h5, -, h7⟩ := okNew_ok h
@@ -703,7 +703,7 @@ theorem reads_inputs {generic : Bool} {is : List SmtLib.Syntax.Instance} (hl : L
         obtain ⟨F, hF, rfl⟩ := Option.map_eq_some_iff.mp (show SmtLib.Syntax.Command.assertion <$> SmtLib.Syntax.term y = some c from hxc)
         obtain ⟨F', q, p', he, hq, hs, hp', heq⟩ := reads_assertion hp
         rw [asserted_read] at hq
-        have hy := yields_term ht.inside h1 ⟨F, F', hF, ht.real ▸ he, hq⟩
+        have hy := yields_term ht.inside.outer h1 ⟨F, F', hF, ht.real ▸ he, hq⟩
         rw [heq]
         refine reach_loop (i := .term (conv y)) (step_term ht.now hy out) ?_
         rintro E' r ⟨rfl, z, hz, rfl⟩

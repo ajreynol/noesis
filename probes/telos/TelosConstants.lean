@@ -103,7 +103,7 @@ theorem build_constant {t : SmtTerm} {k : Nat} {r : Read} (h : build (LogosTheor
 
 /-- **Telos reads a constant with an index as Noesis does.** -/
 theorem constant_ok {f x i : String} {g : LogosTheories.Builder} {k : Nat} {r : Read} (hx : symbolName f = some x)
-    (hw : x ∉ TelosApply.indexedNames) (hd : x ∉ ["divisible", "tuple.select", "tuple.update"])
+    (hw : x ∉ TelosApply.indexedNames) (hd : x ≠ "divisible")
     (hg : LogosTheories.indexedTerm f [i] = some g) (hr : build g [] k = some r) :
     (∃ e, indexedLiteral? x i = .error e) ∨ ∃ n, indexedLiteral? x i = .ok (some n) ∧ Shows n r := by
   have shows_const : ∀ {c : Telos.Const} {t : SmtTerm}, (Node.const c).toSmt = t → (∀ j, t ≠ .Numeral j) →
@@ -118,7 +118,7 @@ theorem constant_ok {f x i : String} {g : LogosTheories.Builder} {k : Nat} {r : 
   split at hg
   all_goals try first
     | exact absurd (by decide) hw
-    | exact absurd (by decide) hd
+    | exact absurd rfl hd
   · obtain ⟨n, h1, rfl⟩ := Option.map_eq_some_iff.mp hg
     rcases char_ok h1 with h | h
     · exact .inl h

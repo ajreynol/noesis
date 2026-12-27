@@ -63,6 +63,17 @@ run_cmd do
       (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :pattern (f x)))) (check-sat)", false),
       (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :named n))) (check-sat)", false),
       (f ++ "(assert (! (> (f 1) 0) :pattern ((f 1)))) (check-sat)", false),
+      ("(declare-const t (Tuple Int Bool)) (assert (= t (tuple 1 true))) (assert (= ((_ tuple.select 0) t) 2)) (check-sat)", true),
+      ("(assert (= ((_ tuple.select 1) ((_ tuple.update 1) (tuple 1 2 3) 5)) 4)) (check-sat)", true),
+      ("(declare-const t UnitTuple) (assert (distinct t tuple.unit)) (check-sat)", true),
+      ("(declare-datatype D ((c (s (Tuple Int (Tuple Bool)))))) (declare-const x D) (assert (= (s x) (tuple 1 (tuple true)))) (check-sat)", true),
+      ("(define-sort P () (Tuple Int Int)) (declare-fun f (P) (Set P)) (assert (exists ((x P)) (set.member x (f x)))) (check-sat)", true),
+      ("(declare-const x Int) (assert (= ((_ tuple.project 0) (tuple x 1)) (tuple 1))) (check-sat)", false),
+      -- A quantifier may use the name of an enclosing one where no name stands for a term with that variable.
+      ("(assert (forall ((x Int)) (or (< x 0) (exists ((y Int) (x Int)) (= x y)) (> x 0)))) (check-sat)", true),
+      ("(assert (forall ((x Int)) (exists ((x Bool)) (forall ((x Int)) (= x x))))) (check-sat)", true),
+      ("(assert (forall ((x Int)) (let ((y x)) (exists ((x Int)) (= x y))))) (check-sat)", false),
+      ("(define-fun f ((x Int)) Bool (exists ((y Int)) (forall ((y Int)) (< x y)))) (assert (f 1)) (check-sat)", false),
       -- There may be anything after the first `check-sat`, and Noesis reads nothing of it.
       ("(declare-const x Int) (assert (> x 0)) (check-sat) (get-value (x (+ x 1)))", true),
       ("(declare-const x Int) (assert (> x 0)) (check-sat) (get-value ((! x :named y))) (check-sat) (get-info :all-statistics)", true),
@@ -87,6 +98,7 @@ run_cmd do
       (nested "(h (P U)) (k U)" ++ "(assert (= (x (h e)) (k e) a)) (check-sat)", some 3),
       (nested "(k U) (h (P U))" ++ "(declare-const z (P D)) (assert (= (k (x z)) (as b U))) (check-sat)", some 4),
       ("(declare-datatypes ((D 0) (P 1)) (((a) (d (f (P D)))) (par (X) ((p (x X)))))) (declare-const e D) (assert (= e a)) (check-sat)", none),
+      (list ++ "(declare-const x (Tuple (List Int) (List (Tuple Int Int)))) (assert (= ((_ tuple.select 0) x) (cons 1 nil))) (check-sat)", some 2),
       -- What does not depend on parameters needs no list.
       ("(declare-const x Int) (assert (> x 0)) (check-sat)", some 0),
       -- Constructors with their sorts.
