@@ -296,6 +296,10 @@ def Covered (c : Command) : Prop :=
 /-- `(assert (! (distinct a b c) …))`. See `NotedDistinct`. -/
 def Noted (x : Sexp) : Prop := ∃ y, x = .expr [.atom "assert", y] ∧ NotedDistinct y
 
+/-- What the theorem asks of the text of a command. A local variable can have the name `c` in
+`(as c S)`. Eremos then reads the variable, and Noesis the constructor. -/
+def Fine (x : Sexp) : Prop := ¬Noted x ∧ EremosSyntax.asCount x = 0
+
 theorem step_assert (s : Script) (t : Eremos.Sexp) :
     s.step (.list [.reserved "assert", t]) =
       s.read (Eremos.Reader.readAssertion t) fun a s => Script.done { s with asserts := s.asserts.push a } := rfl
@@ -474,7 +478,7 @@ theorem problemOf_blocked : ∀ {xs : List Sexp} {cs : List Command} {s : Script
 theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
     {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)}
     {p : LogosTheories.Problem} {s : Script} {q : Eremos.Problem}, SmtLib.Syntax.problem xs = some cs →
-    (∀ c ∈ cs, Covered c) → (∀ x ∈ xs, ¬Noted x) → ReadsFrom naming real scope n k items cs p →
+    (∀ c ∈ cs, Covered c) → (∀ x ∈ xs, Fine x) → ReadsFrom naming real scope n k items cs p →
     Agree real scope n items s.builder →
     s.blocked = none → (∀ a ∈ s.asserts, a < s.builder.nodes.size) →
     EremosTheories.problemOf s (xs.map ofSexp) = .ok q →
@@ -500,7 +504,7 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
         exact problem_terms hr.good ha
       · exact absurd h runCommand_check
     · have hc' : ∀ c ∈ rest, Covered c := fun c h => hc c (by simp [h])
-      have hnote' : ∀ x ∈ xs, ¬Noted x := fun x h => hnote x (by simp [h])
+      have hnote' : ∀ x ∈ xs, Fine x := fun x h => hnote x (by simp [h])
       rcases problemOf_cons h with h | ⟨s', h, h'⟩
       · refine absurd ?_ hne
         have hx := (runCommand_inr h).1
@@ -526,8 +530,9 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
           replace h := (step_assert s (ofSexp y)).symm.trans h
           rcases read_continue hb h with hs | ⟨a, b', hact, h⟩
           · exact absurd h' (problemOf_blocked hrest hc' hs)
-          · obtain ⟨h1, h2, h3, h4⟩ := assertion_same hr
-              (fun h => hnote _ (by simp) ⟨y, rfl, h⟩) hy he hF hact
+          · obtain ⟨hn, hna⟩ := hnote (.expr [.atom "assert", y]) (by simp)
+            simp only [EremosSyntax.asCount, EremosSyntax.asCounts] at hna
+            obtain ⟨h1, h2, h3, h4⟩ := assertion_same hr (fun h => hn ⟨y, rfl, h⟩) (by omega) hy he hF hact
             obtain ⟨rfl, -⟩ := Script.Outcome.continue.inj h
             have := ih hrest hc' hnote' hp' h1 hb (s := { s with
               builder := b', last := none, asserts := s.asserts.push a }) ?_ h'
@@ -574,10 +579,11 @@ theorem noted_of {x : Sexp} (h : Noted x) : noted x = true := by
   obtain ⟨_, rfl, y, ys, f, args, rfl, hy, hf⟩ := h
   simp [noted, hy, hf]
 
-/-- The scripts that the theorem covers. They have only the commands that are covered so far, and no
-assertion that is a `distinct` with annotations. -/
+/-- The scripts that the theorem covers. They have only the commands that are covered so far, no
+`as`, and no assertion that is a `distinct` with annotations. -/
 def okScript (xs : List Sexp) : Bool :=
-  (SmtLib.Syntax.problem xs).any (·.all okCommand) && xs.all (!noted ·)
+  (SmtLib.Syntax.problem xs).any (·.all okCommand) &&
+    xs.all fun x => !noted x && EremosSyntax.asCount x == 0
 
 /-- **Eremos solves the terms that Noesis reads in the text**, if `okScript` accepts it. -/
 theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
@@ -601,7 +607,7 @@ theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
     have hok := hc xs hxs
     simp only [okScript, hcs, Option.any_some, Bool.and_eq_true, List.all_eq_true] at hok
     exact problemOf_ok hcs (fun c h => okCommand_covered (hok.1 c h))
-      (fun x h hn => by simpa [noted_of hn] using hok.2 x h) hread agree_start rfl (by simp [EremosTheories.start])
+      (fun x h => ⟨fun hn => by simpa [noted_of hn] using (hok.2 x h).1, by simpa using (hok.2 x h).2⟩) hread agree_start rfl (by simp [EremosTheories.start])
       (EremosTheories.readProblem?_ok (Lexer.readText_iff.mp hxs) h)
   · contradiction
 

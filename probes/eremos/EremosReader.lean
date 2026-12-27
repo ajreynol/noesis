@@ -475,7 +475,7 @@ theorem means_let {sc : Scope} : ∀ {ys : List Sexp} {bs : List (String × Erem
     {rs : List (String × Read)}, ofSexps ys = bs.map binding → SmtLib.Syntax.bindings ys = some ds →
     ExpandsBindings real scope ds ds' → LogosTheories.readBindings sc ds' = some rs →
     ∃ zs : List Sexp, zs.map ofSexp = bs.map (·.2) ∧ rs.map (·.1) = bs.map (·.1) ∧
-      List.Forall₂ (Means real scope sc) zs (rs.map (·.2)) ∧ ∀ z ∈ zs, sizeOf z < sizeOf ys
+      List.Forall₂ (Means real scope sc) zs (rs.map (·.2)) ∧ ∀ z ∈ zs, sizeOf z < sizeOf ys ∧ asCount z ≤ asCounts ys
   | [], [], ds, ds', rs, _, h1, h2, h3 => by
     simp only [SmtLib.Syntax.bindings, Option.some.injEq] at h1
     subst h1
@@ -509,9 +509,11 @@ theorem means_let {sc : Scope} : ∀ {ys : List Sexp} {bs : List (String × Erem
       refine ⟨z :: zs, by simp [h6, hz], by simp [h7], .cons ⟨F, F', hF, h4, hr⟩ h8, ?_⟩
       intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
-      · simp; omega
+      · simp only [asCounts, asCount, List.cons.sizeOf_spec, List.nil.sizeOf_spec, Sexp.expr.sizeOf_spec]
+        omega
       · have := h9 w hw
-        simp; omega
+        simp only [asCounts, List.cons.sizeOf_spec]
+        omega
 
 /-! ## Quantifiers -/
 

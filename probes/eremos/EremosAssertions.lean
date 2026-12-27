@@ -68,22 +68,23 @@ theorem Agree.named {b : Builder} {s : String} {i : Nat} (h : Agree real scope n
 /-- A quantifier's patterns do not matter to Noesis. -/
 theorem split_term {x : Sexp} {t' : Eremos.Sexp} {ps : List (List Eremos.Sexp)} {F : Expr}
     (h : Eremos.Reader.splitPatterns (ofSexp x) = (t', ps)) (hF : SmtLib.Syntax.term x = some F) :
-    ∃ y, ofSexp y = t' ∧ SmtLib.Syntax.term y = some F ∧ sizeOf y ≤ sizeOf x := by
+    ∃ y, ofSexp y = t' ∧ SmtLib.Syntax.term y = some F ∧ sizeOf y ≤ sizeOf x ∧
+      asCount y ≤ asCount x := by
   unfold Eremos.Reader.splitPatterns at h
   split at h
   · rename_i t as hx
     dsimp only at h
     split at h
     · obtain ⟨rfl, -⟩ := Prod.mk.inj h
-      exact ⟨x, hx, hF, Nat.le_refl _⟩
+      exact ⟨x, hx, hF, Nat.le_refl _, Nat.le_refl _⟩
     · obtain ⟨rfl, -⟩ := Prod.mk.inj h
       obtain ⟨us, rfl, hus⟩ := ofSexp_list hx
       obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
       obtain ⟨y, us, rfl, hy, hus⟩ := ofSexps_cons hus
       obtain rfl := ofSexp_reserved hu
-      exact ⟨y, hy, term_note hF, by simp; omega⟩
+      exact ⟨y, hy, term_note hF, by simp; omega, by simp only [asCount, asCounts]; omega⟩
   · obtain ⟨rfl, -⟩ := Prod.mk.inj h
-    exact ⟨x, rfl, hF, Nat.le_refl _⟩
+    exact ⟨x, rfl, hF, Nat.le_refl _, Nat.le_refl _⟩
 
 theorem read_quantifier {exist : Bool} {sc : Scope} {vs : List SortedVar} {G : Expr} {r : Read}
     (h : LogosTheories.read sc (if exist then .existsE vs G else .forallE vs G) = some r) :
@@ -97,11 +98,12 @@ theorem read_quantifier {exist : Bool} {sc : Scope} {vs : List SortedVar} {G : E
     exact ⟨r', h1, rfl⟩
 
 /-- **Where Noesis reads a term and Eremos does too, it is the same term.** -/
-theorem reads_same (x : Sexp) : ReadsSame real scope n items x := by
+theorem reads_same (x : Sexp) (hna : asCount x = 0) : ReadsSame real scope n items x := by
   induction hz : sizeOf x using Nat.strongRecOn generalizing x with
   | ind k ih =>
   subst hz
-  replace ih : ∀ u, sizeOf u < sizeOf x → ReadsSame real scope n items u := fun u hu => ih _ hu u rfl
+  replace ih : ∀ u, sizeOf u < sizeOf x → asCount u ≤ asCount x → ReadsSame real scope n items u :=
+    fun u hu hu' => ih _ hu u (by omega) rfl
   intro sc l b tasks done R r ha hs hm h
   obtain ⟨F, F', hF, he, hr⟩ := hm
   obtain ⟨q, b1, h1, h'⟩ := run_read h
@@ -272,13 +274,14 @@ theorem reads_same (x : Sexp) : ReadsSame real scope n items x := by
     dsimp only at h
     have : bs.map (fun x => Task.read x.2 l) = (zs.map ofSexp).map (.read · l) := by rw [h1]; simp
     rw [this, List.append_assoc] at h
-    obtain ⟨is, b2, h, hg, hi⟩ := reads_shown (fun z hz => ih z (by have := h4 z hz; simp; omega))
+    obtain ⟨is, b2, h, hg, hi⟩ := reads_shown (fun z hz => ih z (by have := h4 z hz; simp; omega)
+      (by have := h4 z hz; simp only [asCount, asCounts]; omega))
       ha hs h3 h
     have h := run_let h
     have hk : is.reverse.length = (bs.map (·.1)).length := by
       rw [← h2, List.length_reverse, hi.length_eq]; simp
     rw [List.take_left' hk, List.drop_left' hk, List.reverse_reverse, ← h2] at h
-    obtain ⟨j, b3, h, hg2, hj⟩ := ih y (by simp; omega) hg.1 ((hs.adds ha.good hg.2).replace hi)
+    obtain ⟨j, b3, h, hg2, hj⟩ := ih y (by simp; omega) (by simp only [asCount, asCounts]; omega) hg.1 ((hs.adds ha.good hg.2).replace hi)
       ⟨G, G', hG, hG', hr⟩ h
     exact ⟨j, b3, h, hg.trans hg2, hj⟩
   | note =>
@@ -286,13 +289,13 @@ theorem reads_same (x : Sexp) : ReadsSame real scope n items x := by
     obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
     obtain ⟨y, us, rfl, rfl, hus⟩ := ofSexps_cons hus
     obtain rfl := ofSexp_reserved hu
-    exact ih y (by simp; omega) ha hs ⟨F, F', term_note hF, he, hr⟩ h
+    exact ih y (by simp; omega) (by simp only [asCount, asCounts]; omega) ha hs ⟨F, F', term_note hF, he, hr⟩ h
   | named hl hd =>
     obtain ⟨us, rfl, hus⟩ := ofSexp_list ht
     obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
     obtain ⟨y, us, rfl, rfl, hus⟩ := ofSexps_cons hus
     obtain rfl := ofSexp_reserved hu
-    obtain ⟨j, b2, h, hg, hj⟩ := ih y (by simp; omega) ha hs ⟨F, F', term_note hF, he, hr⟩ h
+    obtain ⟨j, b2, h, hg, hj⟩ := ih y (by simp; omega) (by simp only [asCount, asCounts]; omega) ha hs ⟨F, F', term_note hF, he, hr⟩ h
     obtain ⟨h1, h2, h3⟩ := run_name h
     obtain ⟨i, s, rfl, hi, hsort⟩ := hj
     refine ⟨_, _, h3, ⟨Agree.named hg.1 h1 h2 (hg.1.good.size ▸ hi.lt), ⟨hg.2.nodes, hg.2.sorts⟩⟩,
@@ -319,11 +322,11 @@ theorem reads_same (x : Sexp) : ReadsSame real scope n items x := by
       rcases hsort with ⟨h, -⟩ | h
       · exact absurd h hn
       · exact h
-    obtain ⟨z, rfl, hz, hzs⟩ := split_term hp hG
+    obtain ⟨z, rfl, hz, hzs, hza⟩ := split_term hp hG
     obtain ⟨-, -, hd'⟩ := binds_goes hx ha (hs.held ha.good)
     dsimp only at h
     rw [List.append_assoc] at h
-    obtain ⟨j, b2, h, hg2, hj⟩ := ih z (by simp; omega) hg.1 hs' ⟨G, G', hz, hG', h1⟩ h
+    obtain ⟨j, b2, h, hg2, hj⟩ := ih z (by simp; omega) (by simp only [asCount, asCounts]; omega) hg.1 hs' ⟨G, G', hz, hG', h1⟩ h
     have hs2 := hs'.adds hg.1.good hg2.2
     have hlen : xs.length ≠ 0 := by simpa using hn
     obtain ⟨is, b3, h, hg3, hk, hvalid⟩ := reads_all (by omega) (fun t _ => reads_any t) hg2.1
@@ -358,20 +361,8 @@ theorem reads_same (x : Sexp) : ReadsSame real scope n items x := by
     obtain ⟨y, us, rfl, rfl, hnil⟩ := ofSexps_cons hus
     obtain rfl := ofSexps_nil hnil
     obtain rfl := ofSexp_reserved hu
-    obtain ⟨a, rfl, hat⟩ := ofSexp_atom hv (by simp)
-    obtain ⟨S, rfl, -, hS⟩ := term_as hF
-    obtain ⟨S', es', rfl, hS', hes⟩ := expands_qualified he
-    cases hes
-    have hd : SmtLib.declaredQualified a S' = none := by
-      have := EremosSorts.expands_plain ha.sorts hS hS'
-      cases S' <;> first | rfl | exact absurd rfl (this _ _)
-    simp only [LogosTheories.read, LogosTheories.readAll, hd, Option.bind_eq_bind, Option.bind_some,
-      Option.bind_none] at hr
-    split at hr
-    · contradiction
-    · simp only [Option.bind_eq_some_iff] at hr
-      obtain ⟨_, -, _, h', -⟩ := hr
-      contradiction
+    simp only [asCount, asCounts, ite_true] at hna
+    omega
   | @indexed f ns t hf =>
     obtain ⟨us, rfl, hus⟩ := ofSexp_list ht
     obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
@@ -393,7 +384,7 @@ theorem reads_same (x : Sexp) : ReadsSame real scope n items x := by
     simp only [LogosTheories.read, LogosTheories.readAll, hd, Option.bind_eq_bind, Option.bind_some,
       Option.bind_none, Option.bind_eq_some_iff, Option.some.injEq] at hr
     obtain ⟨_, ⟨r1, hr1, rfl⟩, g, hg, hr⟩ := hr
-    obtain ⟨j, b2, h, hg2, hj⟩ := ih y (by simp; omega) ha hs ⟨G, G', hG, hG', hr1⟩ h
+    obtain ⟨j, b2, h, hg2, hj⟩ := ih y (by simp; omega) (by simp only [asCount, asCounts]; omega) ha hs ⟨G, G', hG, hG', hr1⟩ h
     rcases run_indexed h with ⟨i, k, b3, rfl, h3, h⟩ | ⟨e, _, rfl, -⟩
     · obtain ⟨_, srt, hi', hi, hsrt⟩ := id hj
       cases hi'
@@ -422,7 +413,9 @@ theorem reads_same (x : Sexp) : ReadsSame real scope n items x := by
     rw [List.append_assoc, ofSexps_eq] at h
     obtain ⟨is, b2, h, hg, hi⟩ := reads_shown (fun z hz => ih z (by
       have := List.sizeOf_lt_of_mem hz
-      simp; omega)) ha hs (means_all hes hes' hrs) h
+      simp; omega) (by
+      have := asCount_mem hz
+      simp only [asCount, asCounts]; omega)) ha hs (means_all hes hes' hrs) h
     obtain ⟨j, b3, h, hg2, hj⟩ := applies_shows ha hg.1 happ hs.depth (by
       rw [hi.length_eq, ← (means_all hes hes' hrs).length_eq, ofSexps_eq, List.length_map]) hi hr h
     exact ⟨j, b3, h, hg.trans hg2, hj⟩
@@ -511,7 +504,7 @@ theorem shows_typed {b : Builder} {is : List Item} {rs : List Read}
 /-- **An assertion that both read has the same term.** -/
 theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a : Nat}
     (ha : Agree real scope n items b)
-    (hd : ¬NotedDistinct x) (hF : SmtLib.Syntax.term x = some F) (he : ExpandsTerm real scope F F')
+    (hd : ¬NotedDistinct x) (hna : asCount x = 0) (hF : SmtLib.Syntax.term x = some F) (he : ExpandsTerm real scope F F')
     (hr : LogosTheories.readAssertion { items } F' = some r)
     (h : Eremos.Reader.readAssertion (ofSexp x) b = .ok (a, b')) :
     Agree real scope n items b' ∧ Adds b b' ∧ a < b'.nodes.size ∧ term b'.nodes a = r.term := by
@@ -546,7 +539,10 @@ theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a :
     obtain ⟨j, b1, h1, h⟩ := bind_ok.mp h
     rw [← hys, ofSexps_eq] at h1
     have hm := means_all hes hes' hrs
-    obtain ⟨is, b2, h1, hg1, hi⟩ := reads_shown (fun y _ => reads_same y) ha start hm h1
+    obtain ⟨is, b2, h1, hg1, hi⟩ := reads_shown (fun y hy => reads_same y (by
+      have := asCount_mem hy
+      simp only [asCount, asCounts] at hna
+      omega)) ha start hm h1
     obtain ⟨is', i, b3, h2, h3, h5⟩ := run_distinct h1
     obtain ⟨js', xs, rfl, hj, hsorts, hterms⟩ := shows_all hi
     have hlen : js'.length = ys.length := by
@@ -612,7 +608,7 @@ theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a :
                 LogosTheories.Dialect.outerBuilder, LogosTheories.Dialect.assertedBuilder,
                 EremosTerms.outerBuilder, EremosTerms.assertedBuilder, ite_eq_right hds]
       · exact hr
-    obtain ⟨j', b3, h3, hg, hj⟩ := reads_same x (done := []) (tasks := []) ha start ⟨F, F', hF, he,
+    obtain ⟨j', b3, h3, hg, hj⟩ := reads_same x hna (done := []) (tasks := []) ha start ⟨F, F', hF, he,
       hr'⟩ h1
     rw [run] at h3
     obtain ⟨rfl, rfl⟩ := pure_ok.mp h3

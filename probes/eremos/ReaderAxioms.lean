@@ -1,4 +1,5 @@
 import EremosAnswers
+import EremosBlocks
 
 /-! Which axioms the theorems about Eremos's reader use, and some texts that they cover or leave out. -/
 
@@ -6,6 +7,7 @@ open Noesis
 
 run_cmd Lean.Elab.Command.liftCoreM do
   for thm in #[``EremosNodes.mk_ok, ``EremosNodes.problem_terms, ``EremosSorts.readSort_ok,
+      ``EremosBlocks.datatype_ok,
       ``EremosNodes.reads_same, ``EremosNodes.assertion_same,
       ``EremosCommands.readProblem?_terms] do
     let axioms ← Lean.collectAxioms thm
@@ -28,6 +30,7 @@ run_cmd do
       ("(set-logic QF_NRAT) (assert (= (+ 1 2) 4)) (check-sat)", false),
       ("(declare-sort U 0) (declare-const a U) (assert (distinct a a)) (check-sat)", true),
       ("(declare-sort U 0) (declare-const a U) (assert (! (distinct a a) :weight 3)) (check-sat)", false),
-      ("(declare-sort U 0) (declare-const a U) (assert (! (= a a) :weight 3)) (check-sat)", true)] do
+      ("(declare-sort U 0) (declare-const a U) (assert (! (= a a) :weight 3)) (check-sat)", true),
+      ("(declare-const x Int) (assert (= (as x Int) 1)) (check-sat)", false)] do
     unless EremosTheories.covers text = expected do throwError "covered: {!expected}, expected {expected}: {text}"
   Lean.logInfo "the texts that the theorem covers are as expected"

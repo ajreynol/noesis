@@ -241,8 +241,7 @@ theorem defineSort_ok {real : Bool} {scope : SortScope} {n : Nat} {items : List 
   obtain ⟨srt, b1, h1, h⟩ := h
   obtain ⟨-, rfl⟩ := form _ h1
   obtain ⟨h2, h3, -⟩ := addSort_ok hr
-    (.defined s' srt (fun T hT => (readSort_ok y hr.sorts hy (.inl he) hT h1).1)
-      (expands_plain hr.sorts hy (.inl he))) h
+    (.defined s' srt fun T hT => (readSort_ok y hr.sorts hy (.inl he) hT h1).1) h
   exact ⟨h2, h3⟩
 
 end Noesis.EremosNames

@@ -14,6 +14,29 @@ open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
 open EremosSorts (atomOf_symbol ofSexp_reserved atomOf_list)
 open ReaderSyntax
 
+/-! ## Uses of `as` -/
+
+mutual
+
+/-- How often `as` occurs. -/
+def asCount : Sexp → Nat
+  | .atom a => if a = "as" then 1 else 0
+  | .expr xs => asCounts xs
+
+def asCounts : List Sexp → Nat
+  | [] => 0
+  | x :: xs => asCount x + asCounts xs
+
+end
+
+theorem asCount_mem {y : Sexp} : ∀ {ys : List Sexp}, y ∈ ys → asCount y ≤ asCounts ys
+  | x :: xs, h => by
+    rw [asCounts]
+    rcases List.mem_cons.mp h with rfl | h
+    · omega
+    · have := asCount_mem h
+      omega
+
 /-! ## Shapes -/
 
 theorem ofSexp_list {x : Sexp} {ts : List Eremos.Sexp} (h : ofSexp x = .list ts) :

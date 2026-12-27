@@ -1170,6 +1170,9 @@ answer holds without a comparison, however large the terms are. `okScript` leave
   declared sort whole if it is all of an assertion, but inside of a term only from ten on. With
   annotations it follows the second rule, and Noesis the first, since it drops the annotations. The
   two terms mean the same. `solve` compares them, and refuses the file if they differ.
+- **`(as c S)`.** A local variable can have the name of the constructor `c`. Eremos, Telos and cvc5
+  then read the variable here, and [Noesis's definition](../Noesis/SmtLib.lean) the constructor.
+  `solve` compares the terms, and refuses such a file.
 
 The proof has these parts:
 
@@ -1185,6 +1188,9 @@ The proof has these parts:
   arguments, each operator gives the same term.
 - [`EremosPatterns.lean`](../probes/eremos/EremosPatterns.lean): Eremos reads the patterns of a
   quantifier, which Noesis skips. This only adds terms that no assertion uses.
+- [`EremosBlocks.lean`](../probes/eremos/EremosBlocks.lean): a first part for datatypes, which the
+  theorem does not use yet. Where both read a block of datatypes, they read the same constructors
+  and fields, put the datatypes in the same order, and so give each the same sort.
 - [`EremosAssertions.lean`](../probes/eremos/EremosAssertions.lean): so by induction over the text,
   each term and each assertion is the same.
 - [`EremosCommands.lean`](../probes/eremos/EremosCommands.lean): so the terms of the whole text are.
@@ -1215,7 +1221,7 @@ large has a datatype, and 45 nested `or`s with one argument. Eremos reads `(or a
 
 **Reproduction.** Build Eremos's verification project, its reader and one more module of Logos.
 The [tests](../probes/eremos/TheoryTests.lean) cover 61 `unsat` answers, 11
-`sat` answers, 17 texts that must be refused, and the axioms of the theorems.
+`sat` answers, 18 texts that must be refused, and the axioms of the theorems.
 
 ```sh
 eremos=/path/to/eremos/verification

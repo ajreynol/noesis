@@ -173,6 +173,9 @@ private def refused : List (String × String × String) := [
   ("Noesis cannot", "a reserved name", "(declare-const @x Int) (assert (distinct @x @x))"),
   ("Noesis cannot", "a declared name after `as`",
     "(declare-const seq.empty String) (assert (distinct (as seq.empty String) \"\"))"),
+  ("differently", "a local variable with the name of a constructor, after `as`",
+    "(declare-datatype L ((nil) (cons (hd Int) (tl L)))) (declare-const x L)
+    (assert (let ((nil x)) (distinct (as nil L) x)))"),
   ("Noesis cannot", "use of a name from :named",
     "(declare-const p Bool) (assert (! p :named n)) (assert (not n))"),
   -- The theorem about Eremos's reader does not cover definitions, so `solve` compares.

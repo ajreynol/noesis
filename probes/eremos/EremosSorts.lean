@@ -118,10 +118,11 @@ def theorySorts : List String := ["Bool", "Int", "Real", "BitVec", "Array", "Str
 /-- What Noesis knows about a name, and what Eremos does. -/
 inductive SameSort : Option SortDef → Option Srt → Prop
   | none : SameSort none none
+  /-- While Eremos reads a datatype's fields, it knows no sort of that name. -/
+  | unknown (d : SortDef) : SameSort (some d) none
   | declared (k : Nat) : SameSort (some (.declared k)) (some (.declared (k + 1)))
   | defined (body : SortExpr) (srt : Srt)
-      (h : ∀ T, LogosTheories.readSort body = some T → T = srt.toSmt)
-      (hd : ∀ x block, body ≠ .datatype x block) :
+      (h : ∀ T, LogosTheories.readSort body = some T → T = srt.toSmt) :
       SameSort (some (.defined [] body)) (some srt)
 
 /-- Names of sorts stand for the same. `n` sorts are declared so far. -/
@@ -129,41 +130,6 @@ structure SortNames (scope : SortScope) (n : Nat) (b : Builder) : Prop where
   count : b.declaredSorts = n + 1
   names : ∀ x, SameSort (scope.lookup x) b.sortNames[x]?
   theory : ∀ x ∈ theorySorts, scope.lookup x = none
-
-/-- No name of a sort stands for a datatype yet, and no text writes one. -/
-theorem expands_plain {scope : SortScope} {n : Nat} {b : Builder} {x : Sexp} {s s' : SortExpr}
-    (hn : SortNames scope n b) (hs : SmtLib.Syntax.sort x = some s) (he : Expands scope s s')
-    (y : String) (block : List (String × List (List SortExpr))) : s' ≠ .datatype y block := by
-  rintro rfl
-  rcases sort_form hs with ⟨a, rfl⟩ | ⟨f, a, as, rfl⟩ | ⟨f, is, rfl⟩ <;>
-    rcases he with he | ⟨-, he⟩ <;> try contradiction
-  · simp only [SortExpr.expand, Option.bind_eq_bind, Option.bind_eq_some_iff] at he
-    obtain ⟨m, -, he⟩ := he
-    have := hn.names m
-    generalize scope.lookup m = o at he this
-    generalize b.sortNames[m]? = o' at this
-    cases this with
-    | none => simp at he
-    | declared => simp at he
-    | defined body _ _ hd =>
-      simp only [ite_true, Option.some.injEq] at he
-      exact hd _ _ he
-  · simp only [SortExpr.expand, SortExpr.expandAll, Option.bind_eq_bind, Option.bind_eq_some_iff,
-      Option.pure_def, Option.some.injEq] at he
-    obtain ⟨m, -, _, ⟨c, -, cs, -, rfl⟩, he⟩ := he
-    have := hn.names m
-    generalize scope.lookup m = o at he this
-    generalize b.sortNames[m]? = o' at this
-    cases this with
-    | none =>
-      simp only [Option.some.injEq] at he
-      unfold SortExpr.apply at he
-      split at he
-      · split at he <;> contradiction
-      · contradiction
-    | declared => simp at he
-    | defined => simp at he
-  · simp [SortExpr.expand] at he
 
 theorem checkWidth_ok {w : Nat} {b b' : Builder} {u : Unit}
     (h : Eremos.Reader.checkWidth w b = .ok (u, b')) : w ≠ 0 ∧ b = b' := by
@@ -309,7 +275,7 @@ theorem readSort_ok : ∀ (x : Sexp) {scope : SortScope} {n : Nat} {b b' : Build
     | declared j =>
       obtain rfl := Option.some.inj he
       exact (Option.some.inj hT).symm
-    | defined body _ hb _ =>
+    | defined body _ hb =>
       simp only [ite_true, Option.some.injEq] at he
       exact hb T (he ▸ hT)
   | word hw =>
