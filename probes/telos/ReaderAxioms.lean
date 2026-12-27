@@ -76,6 +76,20 @@ run_cmd do
       ("(assert (forall ((x Int)) (exists ((x Bool)) (forall ((x Int)) (= x x))))) (check-sat)", true),
       ("(assert (forall ((x Int)) (let ((y x)) (exists ((x Int)) (= x y))))) (check-sat)", false),
       ("(define-fun f ((x Int)) Bool (exists ((y Int)) (forall ((y Int)) (< x y)))) (assert (f 1)) (check-sat)", false),
+      -- A function may have the name of an operator, if the sorts are simple and there are no datatypes.
+      ("(declare-fun is (Int Int) Int) (declare-const x Int) (assert (= (is x 1) x)) (check-sat)", true),
+      ("(declare-fun is (Int Real) Bool) (assert (is 1 2.0)) (check-sat)", true),
+      ("(declare-sort E 0) (declare-fun set.subset (E E) Bool) (declare-const x E) (assert (set.subset x x)) (check-sat)", true),
+      ("(declare-const div Int) (assert (= div 1)) (assert (= (div 1 2) 0)) (check-sat)", true),
+      ("(declare-fun is (Int Int) Int) (declare-datatype E ((a) (b))) (assert (= (is 1 1) 1)) (check-sat)", false),
+      ("(declare-fun is ((Set Int) Int) Int) (declare-const x (Set Int)) (assert (= (is x 1) 1)) (check-sat)", false),
+      ("(declare-fun abs (Int Int) Int) (assert (= (abs 1 1) 1)) (check-sat)", false),
+      ("(declare-fun + (Int Int) Int) (assert (= (+ 1 1) 1)) (check-sat)", false),
+      ("(define-fun is ((x Int) (y Int)) Int 1) (assert (= (is 1 1) 1)) (check-sat)", false),
+      ("(assert (forall ((is Int)) (= is is))) (check-sat)", false),
+      -- A sort without arguments may have the name of one that takes some.
+      ("(declare-sort Set 0) (declare-fun set.member (Int Set) Bool) (declare-const s Set) (assert (set.member 1 s)) (check-sat)", true),
+      ("(declare-sort RegLan 0) (declare-const s RegLan) (assert (= s s)) (check-sat)", false),
       -- There may be anything after the first `check-sat`, and Noesis reads nothing of it.
       ("(declare-const x Int) (assert (> x 0)) (check-sat) (get-value (x (+ x 1)))", true),
       ("(declare-const x Int) (assert (> x 0)) (check-sat) (get-value ((! x :named y))) (check-sat) (get-info :all-statistics)", true),

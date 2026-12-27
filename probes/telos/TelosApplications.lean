@@ -22,6 +22,7 @@ open Telos.Frontend.Elab (M Entry canon opTable resolveOp readArgs app)
 
 attribute [local irreducible] opTable
 
+open TelosClashes
 open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosDatatypes TelosNames TelosAtoms
 open TelosTables (Keeps)
 
@@ -177,6 +178,60 @@ theorem yields_macro (hs : InScope E scope sc l bound) {f x : String} {r : Read}
   · rw [← bind_assoc]
     exact hall.bind hstore
 
+/-- `(is c x)`, where no datatype is declared. -/
+theorem no_tester {name : String} {d : SmtOps.Decl} {idxs : Array Telos.Sexp} {it : M (List Node)} {cs : Array Node}
+    {P : Node → Prop} (hp : ∀ k, ∀ e ∈ entries E.globals E.commands k, isPart e = false) (hd : d.head = .tester) :
+    Yields E (Telos.Frontend.Elab.opApp E.commands name d idxs it cs) P := by
+  unfold Telos.Frontend.Elab.opApp
+  rw [hd]
+  dsimp only
+  rcases idxs with ⟨_ | ⟨_ | _, _ | ⟨_, _⟩⟩⟩
+  case cons.atom.nil c =>
+    refine (yields_globalEntries (canon c)).bind fun es hes => ?_
+    refine yields_ite (fun _ => yields_fail) fun _ => ?_
+    rw [filterMapM_none (xs := es), pure_bind]
+    · exact yields_throw
+    · intro e he
+      have := hp _ e (hes ▸ he)
+      cases e <;> first | rfl | contradiction
+  all_goals exact yields_throw
+
+/-- For Telos, `(is c x)` can only be a tester. -/
+theorem yields_isCall {name : String} {cs : Array Node} {it : M (List Node)} {flat : Array SmtOps.Decl → M (Option Node)}
+    {P : Option Node → Prop} (hf : Yields E (flat #[⟨"is", 1, .exact 1, .tester⟩]) P) :
+    Yields E (match opTable["is"]? with
+      | none => pure none
+      | some ds => if let some d := resolveOp ds 0 cs.size then
+          some <$> Telos.Frontend.Elab.opApp E.commands name d #[] it cs
+        else flat ds) P := by
+  rw [opTable_look, look_is, ite_eq_right (by simp)]
+  dsimp only
+  rw [show resolveOp [⟨"is", 1, .exact 1, .tester⟩].toArray 0 cs.size = none from rfl]
+  exact hf
+
+/-- What the operator `x` of the theory gives for the arguments. -/
+theorem yields_opCall {name x : String} {cs : Array Node} {it : M (List Node)} {flat : Array SmtOps.Decl → M (Option Node)}
+    (hp : ∀ d ∈ look x, isPlain d = true) (hf : Yields E (flat (look x).toArray) fun _ => False) :
+    Yields E (match opTable[x]? with
+      | none => pure none
+      | some ds => if let some d := resolveOp ds 0 cs.size then
+          some <$> Telos.Frontend.Elab.opApp E.commands name d #[] it cs
+        else flat ds) (fun o => ∀ n, o = some n → opNode x cs.toList = some n) := by
+  rw [opTable_look]
+  by_cases hl : look x = []
+  · rw [ite_eq_left hl]
+    exact yields_pure (by simp)
+  rw [ite_eq_right hl]
+  dsimp only
+  split
+  · rename_i d hd
+    refine ((yields_opApp E.commands name (hp d (mem_resolve hd)) _ _).mono fun n hn m hm => ?_).map
+    obtain rfl := Option.some.inj hm
+    unfold opNode
+    rw [show cs.toList.length = cs.size from rfl, hd]
+    exact hn
+  · exact hf.mono fun _ h => h.elim
+
 theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read} (hx : symbolName f = some x)
     (hok : okSymbol f = true) (hr : LogosTheories.readApplication LogosTheories.Dialect.builder sc f rs = some r)
     (hn : rs ≠ [])
@@ -214,23 +269,27 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
   | some i =>
     rw [hl] at hr hi
     replace ho := ho (by rw [hl]; simp)
-    -- Telos has one meaning for the name, and applies it.
+    -- Telos has one meaning for the declared name, and applies it.
     obtain ⟨e, h1, h2, h3⟩ : ∃ e, meanings E l (canon (unquote f)) = [e] ∧
         ((∃ n, e = .term n) ∨ isPart e = true) ∧ ∀ {cs : Array Node}, List.Forall₂ Shows cs.toList rs →
-          Yields E (Telos.Frontend.Elab.applyEntry (unquote f) e cs) (Shows · r) := by
+          Yields E (Telos.Frontend.Elab.applyEntry (unquote f) e cs) (fun m => Shows m r ∧ ∀ k y F, e = .term (.var y F) →
+            Takes k F → (∀ c ∈ cs.toList, Typed c) → k ≤ cs.toList.length → Telos.Frontend.Elab.isReading m = true) := by
+      have part : ∀ {e : Entry} {m : Node} {cs : Array Node}, isPart e = true → Shows m r → Shows m r ∧ ∀ k y F, e = .term (.var y F) →
+            Takes k F → (∀ c ∈ cs.toList, Typed c) → k ≤ cs.toList.length → Telos.Frontend.Elab.isReading m = true :=
+        fun he hm => ⟨hm, fun _ _ _ he' => by rw [he'] at he; contradiction⟩
       cases i with
       | function n g =>
         obtain ⟨e, h1, h2, h3⟩ := hi.resolve_right (ha.canon ▸ hmac)
         simp only [LogosTheories.Item.applyTo] at hr
         split at hr <;> try contradiction
         rename_i hlen
-        exact ⟨e, h1, .inr (selector_part h2), fun hcs => h3 E _ hlen hcs hr⟩
+        exact ⟨e, h1, .inr (selector_part h2), fun hcs => (h3 E _ hlen hcs hr).mono fun _ => part (selector_part h2)⟩
       | constructor v n g =>
         obtain ⟨e, h1, h2, h3, -⟩ := hi
         simp only [LogosTheories.Item.applyTo] at hr
         split at hr <;> try contradiction
         rename_i hlen
-        exact ⟨e, h1, .inr h2, fun hcs => h3 E _ hlen hcs hr⟩
+        exact ⟨e, h1, .inr h2, fun hcs => (h3 E _ hlen hcs hr).mono fun _ => part h2⟩
       | term r0 =>
         cases rs with
         | nil => contradiction
@@ -253,7 +312,10 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
         have h4 : Shows (castNode (.node .APPLY_UF n) cs) r := by simpa using apply_shows h2 h3 hcs hne hr
         unfold Telos.Frontend.Elab.applyEntry
         dsimp only
-        exact yields_ite (fun h => absurd (by simpa using h) hne) fun _ => (yields_mkApp _ _).mono fun _ hm => hm ▸ h4
+        refine yields_ite (fun h => absurd (by simpa using h) hne) fun _ => (yields_mkApp _ _).mono fun _ hm => hm ▸ ⟨h4, ?_⟩
+        rintro k y F he hF ht hle
+        obtain rfl := Entry.term.inj he
+        exact declared_reading hF h3 hcs ht hr hne hle
     rw [hes, h1]
     dsimp only [List.head?_cons]
     split
@@ -266,7 +328,8 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
         | .sort _ | .macro .. | .ptype .. | .sortCons .. => pure none
         | e => tryCatch (some <$> Telos.Frontend.Elab.applyEntry (unquote f) e cs true)
             fun err => if [e].length == 1 then throw err else pure none : M (Option Node)))
-          fun ms => ∃ m, ms = [m] ∧ Shows m r := by
+          fun ms => ∃ m, ms = [m] ∧ Shows m r ∧ ∀ k y F, e = .term (.var y F) → Takes k F → (∀ c ∈ cs.toList, Typed c) →
+            k ≤ cs.toList.length → Telos.Frontend.Elab.isReading m = true := by
       refine yields_filterOne ?_
       rcases h2 with ⟨n, rfl⟩ | h2
       · exact Yields.tryCatch (Yields.map (h4.mono fun m hm => ⟨m, rfl, hm⟩)) fun _ => yields_throw
@@ -274,14 +337,40 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
           | contradiction
           | exact Yields.tryCatch (Yields.map (h4.mono fun m hm => ⟨m, rfl, hm⟩)) fun _ => yields_throw
     refine h6.bind fun bound hb => ?_
-    obtain ⟨m, rfl, h5⟩ := hb
-    rw [opTable_look, ho]
-    refine Yields.bind (P := (· = none)) (Yields.tryCatch (yields_pure rfl) fun e => yields_pure rfl) fun op hop => ?_
-    subst hop
-    refine Yields.bind (P := (· = [m])) ?_ fun bound hb => ?_
-    · exact yields_pure rfl
-    · subst hb
-      exact yields_pure h5
+    obtain ⟨m, rfl, h5, h6⟩ := hb
+    -- If the operator has a reading with a type, then so has the declared function.
+    refine Yields.bind (P := fun o => ∀ n, o = some n → Telos.Frontend.Elab.isReading n = true →
+      Telos.Frontend.Elab.isReading m = true) (Yields.tryCatch ?_ fun e => yields_pure (by simp)) fun op hop => ?_
+    · rcases ho with ho | ⟨e', he', hflat, k, y, F, rfl, hF, hk⟩
+      · rw [opTable_look, ho]
+        exact yields_pure (by simp)
+      obtain rfl : e = _ := (List.cons.inj (h1.symm.trans he')).1
+      rw [← ha.canon] at hk
+      rcases clashes_ok hk with his | ⟨⟨g, hg⟩, h7, -⟩
+      · rw [his]
+        refine yields_isCall ?_
+        split
+        · rename_i d hd
+          obtain rfl : d = ⟨"is", 1, .exact 1, .tester⟩ := by
+            rcases orElse_some hd with h | h
+            · simpa using (Array.mem_filter.mp (Array.mem_of_find?_eq_some h)).1
+            · simpa using (Array.mem_filter.mp (Array.mem_of_getElem? h)).1
+          exact Yields.map (no_tester (hs.parts hflat) rfl)
+        · exact yields_throw
+      · have hp := builder_plain hg
+        refine (yields_opCall hp ?_).mono fun o ho n hn h8 => ?_
+        · rw [no_flat hp]
+          exact yields_throw
+        · have h9 := ho n hn
+          refine h6 k y F rfl hF (typed_op hg h9 (reading_typed h8)) ?_
+          refine Nat.le_of_not_lt fun hlt => ?_
+          rw [opNode_least h7 (Nat.lt_of_lt_of_le hlt (Nat.le_max_left _ _))] at h9
+          contradiction
+    · refine Yields.bind (P := (· = [m])) ?_ fun bound hb => ?_
+      · exact yields_pure rfl
+      · subst hb
+        rw [resolve_first hop]
+        exact yields_pure h5
   | none =>
     rw [hl] at hr hi
     simp only [Option.bind_eq_some_iff] at hr
@@ -312,22 +401,9 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
       · subst hb
         rw [h1]
         refine Yields.bind (P := fun o => ∀ n, o = some n → opNode x cs.toList = some n) ?_ fun op hop => ?_
-        · refine Yields.tryCatch ?_ fun e => yields_throw
-          rw [opTable_look]
-          by_cases hl : look x = []
-          · rw [ite_eq_left hl]
-            exact yields_pure (by simp)
-          rw [ite_eq_right hl]
-          dsimp only
-          split
-          · rename_i d hd
-            refine ((yields_opApp E.commands (unquote f) (h2 d (mem_resolve hd)) _ _).mono fun n hn m hm => ?_).map
-            obtain rfl := Option.some.inj hm
-            unfold opNode
-            rw [show cs.toList.length = cs.size from rfl, hd]
-            exact hn
-          · rw [no_flat h2]
-            exact yields_throw
+        · refine Yields.tryCatch (yields_opCall h2 ?_) fun e => yields_throw
+          rw [no_flat h2]
+          exact yields_throw
         · refine yields_ite (fun _ => ?_) fun _ => pass hop
           refine Yields.bind (P := (· = [])) ?_ fun bound hb => ?_
           · rw [filterMapM_none (xs := es)]

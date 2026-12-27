@@ -186,6 +186,14 @@ def theorySorts : List String :=
   ["Bool", "Int", "Real", "String", "RegLan", "UnitTuple", "BitVec", "Array", "Seq", "Set", "Tuple", "->",
     "Char"]
 
+/-- Those of them that take no arguments. -/
+def atomSorts : List String := ["Bool", "Int", "Real", "String", "RegLan", "UnitTuple", "Char"]
+
+theorem not_atom {x : String} (h : x ∉ theorySorts) : x ∉ atomSorts := fun h1 => h (by
+  revert h1
+  simp only [atomSorts, theorySorts, List.mem_cons, List.not_mem_nil, or_false]
+  tauto)
+
 /-- A sort without a datatype that has a name that Logos keeps for tuples. -/
 inductive Plain : TypeNode → Prop
   | boolean : Plain .boolean
@@ -225,8 +233,8 @@ still have to see the declarations of some, which it then refuses to read. -/
 structure SortsAgree (W : Whole) (g : String → Option Entry) (scope : SortScope) : Prop where
   sorts : ∀ x, Name x → match scope.lookup x with
     | none => g (key x) = none
-    | some (.declared n) => g (key x) = some (.sort (.sort (n + 1))) ∨ g (key x) = none ∧ x ∉ theorySorts
-    | some (.defined [] s) => (∃ T, g (key x) = some (.sort T) ∧ IsSort T s) ∨ g (key x) = none ∧ x ∉ theorySorts
+    | some (.declared n) => g (key x) = some (.sort (.sort (n + 1))) ∨ g (key x) = none ∧ x ∉ atomSorts
+    | some (.defined [] s) => (∃ T, g (key x) = some (.sort T) ∧ IsSort T s) ∨ g (key x) = none ∧ x ∉ atomSorts
     | some (.defined (_ :: _) _) => False
     | some (.instances mine) => (∃ is, W.listed = some is ∧ mine = is.filter (·.symbol = x)) ∧
         ((∃ e, g (key x) = some e ∧ Makes W x e) ∨ g (key x) = none ∧ x ∉ theorySorts)
@@ -330,7 +338,7 @@ theorem expand_name {a x : String} {s' : SortExpr} (hx : symbolName a = some x) 
     (hs : SortsAgree W g scope) (h : Expands scope (.name a) s') :
     ((∃ e, g (key x) = some e ∧ (∀ T, e = .sort T → IsSort T s') ∧
       ∀ t k, e = .ptype t k → ∃ is, W.listed = some is ∧ ∀ T, W.final.instances[(t, k, ([] : List TypeNode))]? = some T → IsSort T s') ∨
-        g (key x) = none ∧ x ∉ theorySorts) ∨
+        g (key x) = none ∧ x ∉ atomSorts) ∨
       g (key x) = none ∧ ∃ b, s' = .name b ∧ ∀ y, symbolName b = some y → y = x := by
   rcases h with h | ⟨rfl, rfl⟩
   · simp only [SortExpr.expand, hx, Option.bind_eq_bind, Option.bind_some] at h
@@ -358,7 +366,7 @@ theorem expand_name {a x : String} {s' : SortExpr} (hx : symbolName a = some x) 
       | instances mine =>
         obtain ⟨⟨is, hw, rfl⟩, h1⟩ := this
         obtain ⟨i, hi, h2, h3, rfl⟩ := find_instance h
-        refine .inl (h1.imp_left fun ⟨e, h4, h5⟩ => ⟨e, h4, fun T hT => ?_, fun t k hT => ⟨is, hw, fun T h6 => ?_⟩⟩) <;> subst hT
+        refine .inl ((h1.imp_right (And.imp_right not_atom)).imp_left fun ⟨e, h4, h5⟩ => ⟨e, h4, fun T hT => ?_, fun t k hT => ⟨is, hw, fun T h6 => ?_⟩⟩) <;> subst hT
         · cases h5 with
           | sort h6 => exact made_sort hw hn hi h2 h6 (by rw [h3]; rfl)
         · cases h5 with
@@ -953,18 +961,18 @@ theorem yields_readSort (hs : SortsAgree W (sortOf E) scope) {nest : Nat} {l : T
 structure Later (W : Whole) (scope scope' : SortScope) : Prop where
   old : ∀ x d, scope.lookup x = some d → scope'.lookup x = some d
   new : ∀ x, scope.lookup x = none → scope'.lookup x = none ∨
-    ((∃ n, scope'.lookup x = some (.declared n)) ∨ (∃ s, scope'.lookup x = some (.defined [] s)) ∨
-      ∃ is, W.listed = some is ∧ scope'.lookup x = some (.instances (is.filter (·.symbol = x)))) ∧ x ∉ theorySorts
+    ((∃ n, scope'.lookup x = some (.declared n)) ∨ ∃ s, scope'.lookup x = some (.defined [] s)) ∧ x ∉ atomSorts ∨
+      (∃ is, W.listed = some is ∧ scope'.lookup x = some (.instances (is.filter (·.symbol = x)))) ∧ x ∉ theorySorts
 
 theorem Later.refl (scope : SortScope) : Later W scope scope := ⟨fun _ _ h => h, fun _ h => .inl h⟩
 
 theorem Later.trans {a b c : SortScope} (h1 : Later W a b) (h2 : Later W b c) : Later W a c where
   old x d h := h2.old x d (h1.old x d h)
   new x h := by
-    rcases h1.new x h with h | ⟨h, h3⟩
+    rcases h1.new x h with h | ⟨h, h3⟩ | ⟨⟨is, h4, h⟩, h3⟩
     · exact h2.new x h
-    · exact .inr ⟨h.imp (fun ⟨n, h⟩ => ⟨n, h2.old _ _ h⟩) (Or.imp (fun ⟨s, h⟩ => ⟨s, h2.old _ _ h⟩)
-        fun ⟨is, h4, h⟩ => ⟨is, h4, h2.old _ _ h⟩), h3⟩
+    · exact .inr (.inl ⟨h.imp (fun ⟨n, h⟩ => ⟨n, h2.old _ _ h⟩) fun ⟨s, h⟩ => ⟨s, h2.old _ _ h⟩, h3⟩)
+    · exact .inr (.inr ⟨⟨is, h4, h2.old _ _ h⟩, h3⟩)
 
 /-- What Telos reads before a declaration has the same meaning after it. -/
 theorem SortsAgree.later {scope' : SortScope} (hs : SortsAgree W g scope) (h : Later W scope scope') :
@@ -975,11 +983,11 @@ theorem SortsAgree.later {scope' : SortScope} (hs : SortsAgree W g scope) (h : L
     | some d => rwa [h.old _ _ hl, ← hl]
     | none =>
       rw [hl] at this
-      rcases h.new x hl with h1 | ⟨⟨n, h1⟩ | ⟨s, h1⟩ | ⟨is, h3, h1⟩, h2⟩ <;> rw [h1]
+      rcases h.new x hl with h1 | ⟨⟨n, h1⟩ | ⟨s, h1⟩, h2⟩ | ⟨⟨is, h3, h1⟩, h2⟩ <;> rw [h1]
       · exact this
       · exact .inr ⟨this, h2⟩
       · exact .inr ⟨this, h2⟩
       · exact ⟨⟨is, h3, rfl⟩, .inr ⟨this, h2⟩⟩
-  bool := ⟨(h.new _ hs.bool.1).resolve_right fun h => h.2 (by decide), hs.bool.2⟩
+  bool := ⟨(h.new _ hs.bool.1).resolve_right fun h => h.elim (fun h => h.2 (by decide)) fun h => h.2 (by decide), hs.bool.2⟩
 
 end Noesis.TelosNames

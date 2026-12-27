@@ -88,7 +88,7 @@ theorem name_real (h : Top E real scope n items seen taken) {a x : String} {s' :
       exact ⟨fun h => ⟨h, h ▸ hsort⟩, fun h => h.1⟩
     | some d =>
       rw [hl] at h2 hsort
-      have key : sortOf E (key x) = none → x ∉ theorySorts := by
+      have key : sortOf E (key x) = none → x ∉ atomSorts := by
         intro hc
         cases d with
         | declared k =>
@@ -105,7 +105,7 @@ theorem name_real (h : Top E real scope n items seen taken) {a x : String} {s' :
         | instances =>
           rcases hsort.2 with ⟨_, h, -⟩ | h
           · rw [hc] at h; contradiction
-          · exact h.2
+          · exact not_atom h.2
       constructor
       · intro hr
         obtain ⟨b, rfl, -⟩ := real_name hr
@@ -279,7 +279,7 @@ theorem moves_define (h : Top E real scope n items seen taken) {a x : String} {y
   refine (yields_term h.inside.outer ht ⟨F, F', h4, h.real ▸ h5, h6⟩).moves.bindSteps fun m hm => ?_
   refine (yields_isReal h hok hr h1 h2 (sort_read h3)).moves.bindSteps fun b hb' => ?_
   subst hb'
-  refine Moves.steps (E' := declared E [(key x', .term (castFor T m))] n scope) ?_ (h.symbol (m := castFor T m) (i := .term r') hb hx hn ⟨_, rfl, cast_shows hm h7⟩)
+  refine Moves.steps (E' := declared E [(key x', .term (castFor T m))] n scope) ?_ (h.symbol (m := castFor T m) (i := .term r') (okBind_fresh hb hx hn) (.inl (okBind_look hb hx)) ⟨_, rfl, cast_shows hm h7⟩)
   have hrest : Moves E (declared E [(canon (unquote a), .term (castFor T m))] E.sorts scope) (do
       Telos.Frontend.Elab.bindNew (unquote a) (.term (castFor T m))
       modify fun st => { st with commands := E.commands + 1 }
@@ -522,6 +522,7 @@ theorem inside_use {names : List String} (h : Inside E scope { items } {} taken)
   items := h.items
   names := h.names
   operators := h.operators
+  parts := h.parts
   testers := h.testers
   ascribed := h.ascribed
   readable := h.readable
@@ -635,7 +636,7 @@ theorem moves_macro (h : Top E real scope n items seen taken) {a x : String} {q 
     rw [ha.canon] at this ⊢
     exact this
   · simp only [List.mem_singleton, forall_eq]
-    exact .inr (.inr ⟨rfl, hsc, _, lookup_same, .inr ⟨_, _, _, _, rfl⟩⟩)
+    exact .inr (.inr ⟨rfl, ⟨.inl (okBind_look hb hx), fun _ => rfl⟩, hsc, _, lookup_same, .inr ⟨_, _, _, _, rfl⟩⟩)
   · rwa [lookup_other (testerName_ne hfr.name)] at hj
   · rwa [lookup_other (name_ascribed hfr.name).symm] at hj
   · simp only [List.mem_singleton, forall_eq]

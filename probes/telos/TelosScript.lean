@@ -674,7 +674,7 @@ def heads : List String :=
 
 /-- A command before the `check-sat` of a covered script. -/
 def Tame (fs : List String) (x : Sexp) : Prop :=
-  (∃ generic seen taken seen' taken', Covered generic seen taken x seen' taken') ∧ cleanCommand fs x = true
+  (∃ extent seen taken seen' taken', Covered extent seen taken x seen' taken') ∧ cleanCommand fs x = true
 
 theorem command_clean {c : String} {args : List Sexp} (h : cleanCommand fs (.expr (.atom c :: args)) = true)
     (hc : ["set-info", "set-option"].contains c = false) : clean.cleanAll fs args = true := by
@@ -688,8 +688,8 @@ theorem check_not_tame (h : Tame fs (.expr [.atom "check-sat"])) : False := by
   | option h => rcases h with rfl | rfl <;> simp at hx
   | _ => simp at hx
 
-theorem okFile_before {generic : Bool} : ∀ {xs : List Sexp} {seen taken : List String}, okFile generic seen taken xs = true →
-    (∃ after, xs = before xs ++ .expr [.atom "check-sat"] :: after) ∧ ∀ x ∈ before xs, ∃ generic seen taken seen' taken', Covered generic seen taken x seen' taken'
+theorem okFile_before {extent : Extent} : ∀ {xs : List Sexp} {seen taken : List String}, okFile extent seen taken xs = true →
+    (∃ after, xs = before xs ++ .expr [.atom "check-sat"] :: after) ∧ ∀ x ∈ before xs, ∃ extent seen taken seen' taken', Covered extent seen taken x seen' taken'
   | [], _, _, h => by contradiction
   | y :: ys, seen, taken, h => by
     unfold okFile at h
@@ -714,7 +714,7 @@ theorem tame_shape {x : Sexp} (h : Tame fs x) : ∃ c args, x = .expr (.atom c :
     (c = "assert" → ∃ y, args = [y] ∧ clean fs y = true) ∧
     (c = "define-const" → ∃ a y t, args = [a, y, t] ∧ clean fs t = true) ∧
     (c = "define-fun" → ∃ a ps y t, args = [a, ps, y, t] ∧ clean fs t = true) := by
-  obtain ⟨⟨generic, seen, taken, seen', taken', h⟩, hc⟩ := h
+  obtain ⟨⟨extent, seen, taken, seen', taken', h⟩, hc⟩ := h
   -- What is in a command is clean.
   have parts : ∀ {c args}, x = .expr (.atom c :: args) → ["set-info", "set-option"].contains c = false → clean.cleanAll fs args = true := by
     rintro c args rfl h1
@@ -1209,7 +1209,7 @@ theorem prepare_ok {text : String} {xs b after : List Sexp} (hr : Telos.readSexp
     refine Gives'.mono (P := fun r => ∃ st' : Collecting, r = .yield st' ∧
       st'.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.toList = st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.toList ++ inputOf x ∧
       st'.2.2.2.1.toList.map (·.1) = st.2.2.2.1.toList.map (·.1) ++ kindOf x) ?_ ?_
-    · obtain ⟨⟨generic, seen, taken, seen', taken', hx⟩, hcl⟩ := hx
+    · obtain ⟨⟨extent, seen, taken, seen', taken', hx⟩, hcl⟩ := hx
       · cases hx with
         | const h1 h2 =>
           rename_i a x y
@@ -1283,7 +1283,7 @@ theorem prepare_ok {text : String} {xs b after : List Sexp} (hr : Telos.readSexp
           rw [hu]
           refine Gives'.bind gives_any fun symbols _ => ?_
           exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
-        | datatype hB h1 h2 =>
+        | datatype hf hB h1 h2 =>
           rename_i a cs cs'
           have hu := unary_command (c := "declare-datatype") (by decide) (args := [.atom a, .expr cs])
             (command_clean hcl (by decide)) cons hd
@@ -1293,7 +1293,7 @@ theorem prepare_ok {text : String} {xs b after : List Sexp} (hr : Telos.readSexp
           refine Gives'.bind gives_any fun symbols _ => ?_
           refine Gives'.bind gives_any fun names _ => ?_
           exact gives_ok ⟨_, rfl, Array.toList_push, by simp [kindOf]⟩
-        | datatypes hB h1 h2 h3 =>
+        | datatypes hf hB h1 h2 h3 =>
           rename_i ds bodies B
           have hu := unary_command (c := "declare-datatypes") (by decide) (args := [.expr ds, .expr bodies])
             (command_clean hcl (by decide)) cons hd
@@ -1535,6 +1535,9 @@ theorem top_nothing : Top (W := W) nothing false [] 0 [] [] [] where
     items := fun x _ e he => by rw [no_meanings] at he; simp at he
     names := fun k h => absurd (no_meanings k) h
     operators := fun x _ h => absurd rfl h
+    parts := fun _ k e he => by
+      rw [show entries (nothing (W := W)).globals (nothing (W := W)).commands k = [] from no_meanings (W := W) k] at he
+      simp at he
     testers := fun x _ i h => by cases h
     ascribed := fun x _ y i h => by cases h
     readable := fun x s h => by cases h
@@ -1555,6 +1558,7 @@ theorem top_nothing : Top (W := W) nothing false [] 0 [] [] [] where
   closed := fun x s h => by cases h
   later := fun _ _ _ _ _ => Iff.rfl
   unused := fun _ _ _ _ h => h
+  flat := fun _ x d h => by cases h
 
 theorem shown_terms : ∀ {ns : List Node} {ts : List SmtTerm},
     List.Forall₂ (fun r t => ∀ n, r = .ok n → ∃ q : Read, q.term = t ∧ Shows n q)
@@ -1585,12 +1589,19 @@ def ascribedAll (fs : List String) : List Sexp → List String
 
 end
 
+/-- Which sorts a text without sorts that take sorts declares. -/
+def extentOf (xs : List Sexp) : Extent :=
+  if xs.any fun
+    | .expr (.atom c :: _) => c == "declare-datatype" || c == "declare-datatypes"
+    | _ => false
+  then .blocks else .flat
+
 /-- The scripts that the theorem covers. It does not matter what comes after the first `check-sat`. If `generic` is
 true, then the text can have sorts that take sorts, but not defined sorts too. -/
 def okScript (generic : Bool) (xs : List Sexp) : Bool :=
   let fs := ascribedAll [] (before xs)
   (before xs).all (unused fs) && match inlineFile okText [] xs with
-    | some xs' => (!generic || decide (xs' = xs)) && (before xs').all (cleanCommand fs) && okFile generic [] [] xs'
+    | some xs' => (!generic || decide (xs' = xs)) && (before xs').all (cleanCommand fs) && okFile (if generic then .generic else extentOf (before xs')) [] [] xs'
     | none => false
 
 /-- The tables that Telos has at the end of a text. -/
@@ -1656,9 +1667,13 @@ theorem reads_terms {generic : Bool} {is : List SmtLib.Syntax.Instance} {text : 
       rename_i hsize
       change Telos.Frontend.Elab.readInputs q.inputs { cvc5Output := false } = _ at hrun
       -- The list fits the tables at the end of the text.
-      obtain ⟨W, hW, hlists⟩ : ∃ W : Whole, W.final = st ∧ Lists W is generic := by
+      obtain ⟨W, hW, hlists⟩ : ∃ W : Whole, W.final = st ∧ Lists W is (if generic then .generic else extentOf (before xs')) := by
         cases generic with
-        | false => exact ⟨⟨st, none, fun _ h => by contradiction⟩, rfl, rfl, hl⟩
+        | false =>
+          have hg : extentOf (before xs') ≠ .generic := by unfold extentOf; split <;> simp
+          exact ⟨⟨st, none, extentOf (before xs') == .flat, fun _ => rfl, fun _ h => by contradiction⟩, rfl, by
+            rw [ite_eq_right (by simp)]
+            exact ⟨rfl, by rw [ite_eq_right hg]; exact ⟨rfl, by simpa using hl⟩⟩⟩
         | true =>
           obtain ⟨f, hf, hfits⟩ := hl
           unfold tablesOf at hf
@@ -1666,7 +1681,7 @@ theorem reads_terms {generic : Bool} {is : List SmtLib.Syntax.Instance} {text : 
           dsimp only at hf
           rw [hrun] at hf
           obtain rfl := Option.some.inj hf
-          exact ⟨⟨st, some is, fun _ h => Option.some.inj h ▸ TelosInstances.fits_ok hfits⟩, rfl, rfl⟩
+          exact ⟨⟨st, some is, false, by simp, fun _ h => Option.some.inj h ▸ TelosInstances.fits_ok hfits⟩, rfl, rfl, rfl⟩
       rw [readInputs_eq, hin] at hrun
       obtain ⟨out, s1, l, h1, h2, h3⟩ := loop_split hrun
       have hr := reads_inputs (W := W) hlists hok hcs1 hread1 top_nothing #[] _ good_nothing

@@ -1,5 +1,6 @@
 import TelosDatatypes
 import TelosNames
+import TelosClashes
 
 /-!
 # The atoms that Telos reads
@@ -22,7 +23,7 @@ open Telos.Frontend (unquote)
 open Telos.Frontend.Elab (M Entry canon opTable)
 attribute [local irreducible] opTable
 
-open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosDatatypes TelosNames TelosLiterals
+open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosTyping TelosClashes TelosDatatypes TelosNames TelosLiterals
 open TelosTables (Keeps)
 
 attribute [local instance] TelosTheories.style
@@ -112,6 +113,9 @@ def isPart : Entry → Bool
 def isSelector : Entry → Bool
   | .sel .. | .psel .. => true
   | _ => false
+
+theorem sort_part {e : Entry} (h : e.isSort = true) : isPart e = false := by
+  cases e <;> first | rfl | contradiction
 
 theorem selector_part {e : Entry} (h : isSelector e = true) : isPart e = true := by
   cases e <;> first | rfl | contradiction
@@ -212,6 +216,10 @@ def Stands (W : Whole) (es : List Entry) : Option Item → Prop
   | some (.constructor v n f) => ∃ e, es = [e] ∧ isPart e = true ∧ Acts W e n f ∧ ∀ r, v = some r →
       ∀ (E : Env W) name, Yields E (Telos.Frontend.Elab.applyEntry name e #[]) (Shows · r)
 
+/-- The entry of `x` is a declared function, which can have the name of an operator. -/
+def Clash (W : Whole) (x : String) (e : Entry) : Prop :=
+  W.flat = true ∧ ∃ k y F, e = .term (.var y F) ∧ Takes k F ∧ clashes (key x) k = true
+
 /-- `(_ is C)` is the tester of the constructor that Telos has for `C`. -/
 def Tests (W : Whole) (es : List Entry) (i : Item) : Prop :=
   ∃ e f, es = [e] ∧ i = .function 1 f ∧ ∀ (E : Env W) {vs cs rs r}, rs.length = 1 → List.Forall₂ Shows cs rs →
@@ -281,7 +289,9 @@ structure InScope (E : Env W) (scope : SortScope) (sc : LogosTheories.Scope) (l 
   sorts : SortsAgree W (sortOf E) scope
   items : ∀ x, Name x → Stands W (meanings E l (key x)) (sc.items.lookup x)
   names : ∀ k, meanings E l k ≠ [] → (Telos.Frontend.Elab.literal k).isNone
-  operators : ∀ x, Name x → sc.items.lookup x ≠ none → look (key x) = []
+  operators : ∀ x, Name x → sc.items.lookup x ≠ none →
+    look (key x) = [] ∨ ∃ e, meanings E l (key x) = [e] ∧ Clash W x e
+  parts : W.flat = true → ∀ k, ∀ e ∈ entries E.globals E.commands k, isPart e = false
   testers : ∀ x, Name x → ∀ i, sc.items.lookup (SmtLib.testerName x) = some i →
     Tests W (entries E.globals E.commands (key x)) i
   ascribed : ∀ x, Name x → ∀ y i, sc.items.lookup (SmtLib.ascribedName x y) = some i →
@@ -358,12 +368,33 @@ theorem Part.acts {e : Entry} {k : Kind} {c : Telos.Const} {n : Nat}
     {f : List LogosTheories.Variable → List Read → Option Read} (h : Part e k c) (hr : Runs k c n f) : Acts W e n f :=
   fun _ name _ cs _ _ h1 h2 h3 => (yields_part h name cs true).mono fun _ hm => hm ▸ hr h1 h2 h3
 
+/-- An operator that takes arguments has no reading without them. -/
+theorem yields_noAtom {name x : String} {k : Nat} (h : clashes x k = true) :
+    Yields E (match opTable[x]? with
+      | some ds =>
+        let ds := ds.filter (·.indexArity == 0)
+        match ds.find? (fun d => d.arity == Telos.Frontend.SmtOps.Arity.exact 0) <|> ds[0]? with
+        | some d => some <$> Telos.Frontend.Elab.opApp E.commands name d #[] (pure []) #[]
+        | none => pure none
+      | none => pure none) (· = none) := by
+  rcases clashes_ok h with rfl | ⟨⟨g, hg⟩, h1, -⟩
+  · rw [opTable_look, look_is]
+    exact yields_pure rfl
+  · refine (yields_opAtom E.commands name x (builder_plain hg)).mono fun o ho => ?_
+    cases o with
+    | none => rfl
+    | some n =>
+      have := ho n rfl
+      rw [opNode_least h1 (by simp)] at this
+      contradiction
+
 theorem yields_atom_some {a : String} {e : Entry} {P : Node → Prop} (h : meanings E l (canon a) = [e])
     (he : (∃ n, e = .term n ∧ P n) ∨ isPart e = true ∧ Yields E (Telos.Frontend.Elab.applyEntry a e #[]) P)
-    (ho : look (canon a) = []) : Yields E (Telos.Frontend.Elab.atom E.commands l a) P := by
+    (ho : look (canon a) = [] ∨ ∃ k, clashes (canon a) k = true) :
+    Yields E (Telos.Frontend.Elab.atom E.commands l a) P := by
   unfold Telos.Frontend.Elab.atom
   refine (yields_lookup a).bind fun es hes => ?_
-  rw [hes, h, opTable_look, ho]
+  rw [hes, h]
   dsimp only [List.head?_cons]
   split
   · rename_i hm
@@ -376,8 +407,11 @@ theorem yields_atom_some {a : String} {e : Entry} {P : Node → Prop} (h : meani
   obtain ⟨n, rfl, hn⟩ := hb
   refine yields_ite (fun _ => yields_fail) fun _ => ?_
   refine Yields.bind (P := (· = none)) ?_ fun op hop => ?_
-  · refine Yields.tryCatch (yields_pure rfl) fun e => ?_
-    exact yields_pure rfl
+  · refine Yields.tryCatch ?_ fun e => yields_pure rfl
+    rcases ho with ho | ⟨k, hk⟩
+    · rw [opTable_look, ho]
+      exact yields_pure rfl
+    · exact yields_noAtom hk
   · rw [hop]
     exact yields_pure hn
 
@@ -521,7 +555,8 @@ theorem yields_symbol (hs : InScope E scope sc l bound) {a x : String} {r : Read
   cases hl : sc.items.lookup x with
   | some i =>
     rw [hl] at h hi
-    replace ho := ho (by rw [hl]; simp)
+    replace ho : look (canon (unquote a)) = [] ∨ ∃ k, clashes (canon (unquote a)) k = true :=
+      (ho (by rw [hl]; simp)).imp_right fun ⟨_, _, _, k, _, _, _, _, hk⟩ => ⟨k, by rw [ha.canon]; exact hk⟩
     cases i with
     | value r' =>
       obtain rfl := Option.some.inj h

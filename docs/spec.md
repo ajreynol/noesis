@@ -959,8 +959,8 @@ With Telos `cfd11ed`, on 2026-12-27:
 
 | result | files |
 | --- | ---: |
-| Telos is proved to read the same terms as Noesis | 2,149 |
-| Noesis and Telos read the same terms | 43 |
+| Telos is proved to read the same terms as Noesis | 2,160 |
+| Noesis and Telos read the same terms | 32 |
 | neither reads the file | 18 |
 | only Noesis refuses the file | 27 |
 
@@ -1035,8 +1035,8 @@ the check.
 The Kairos runs need the compiled Mathlib module `Mathlib.Analysis.Real.Cardinality`, which
 Kairos itself does not use. Mathlib's cache has it.
 
-The [Telos tests](../probes/telos/TheoryTests.lean) cover 50 `unsat` answers,
-11 `sat` answers, 28 refusals, ten deliberate mismatches and the size limit. The
+The [Telos tests](../probes/telos/TheoryTests.lean) cover 52 `unsat` answers,
+11 `sat` answers, 29 refusals, ten deliberate mismatches and the size limit. The
 [Kairos tests](../probes/kairos/TheoryTests.lean) cover 19 cvc5 proofs, one proof with a numeral in a logic of reals, ten
 deliberate mismatches and three refusals. Both fail if a theorem depends on an
 axiom other than `propext`, `Classical.choice` and `Quot.sound`.
@@ -1079,7 +1079,11 @@ then `solve` compares the terms.
 - **`(as x T)` where `x` is a declared or defined constant or function.** Telos reads `(as x T)` as `x` if
   `x` is declared once, and does not look at `T`. Constructors, as in `(as nil (List Int))` and
   `((as cons (List Int)) 1 y)`, are covered. So are `(as set.empty (Set T))` and `(as seq.empty (Seq T))`.
-- **Some names that are used twice**: by two declarations, or by a declaration and a theory. A
+- **Some names that are used twice**, by two declarations or by a declaration and a theory. If a text
+  has no datatypes and no sorts with parameters, then a declared function may have the name of an
+  operator, such as `is` or `set.member`, but not `and`, `or`, `+` or `*`. Its sorts must be `Bool`,
+  `Int`, `Real` or declared ones, and the operator must take at least as many arguments. If a text has
+  no sorts with parameters, then a declared sort may have a name such as `Set`. A
   quantifier may use a name of an enclosing one, but not inside a `let` or in the body of a definition
   with parameters. Nor may it use a name that a quantifier in an earlier `define-fun` uses. There Telos
   can have to rename a variable, so that its term is another one.
@@ -1103,6 +1107,9 @@ The proof follows Telos through the text:
   [`TelosTuples.lean`](../probes/telos/TelosTuples.lean) has the operators on tuples.
 - [`TelosNames.lean`](../probes/telos/TelosNames.lean) and
   [`TelosLiterals.lean`](../probes/telos/TelosLiterals.lean): names, sorts and literals are the same.
+- [`TelosClashes.lean`](../probes/telos/TelosClashes.lean): where a declared function has the name of an
+  operator, Telos reads both and takes the first that has a type. This is the declared function, as in
+  Noesis: if the operator has a type for some arguments, then so does the function.
 - [`TelosTerms.lean`](../probes/telos/TelosTerms.lean): so by induction each term is, with `let`
   and quantifiers. Telos keeps the patterns of a quantifier, and they do not change its meaning.
 - [`TelosAscriptions.lean`](../probes/telos/TelosAscriptions.lean): in `(as c T)`, both sides find the
@@ -1132,13 +1139,13 @@ The proof follows Telos through the text:
   the terms. In these texts this only writes out the defined sorts, and the assertions come out in
   their order. What it reads after the `check-sat` adds no assertion and changes none.
 
-**Coverage.** The proof covers 2,149 of the 2,192 files above that both read. In 34 of them the text
+**Coverage.** The proof covers 2,160 of the 2,192 files above that both read. In 34 of them the text
 declares a sort or datatype with parameters. This is the first thing that it does not cover in the other
-43:
+32:
 
 | not covered | files |
 | --- | ---: |
-| a declared name that a theory or another declaration has, such as `is` or `Set` | 20 |
+| a declared name that a theory or another declaration has, such as `is` in a text with datatypes | 9 |
 | `(_ update s)` | 7 |
 | `(_ divisible n)` | 4 |
 | something else | 12 |
@@ -1349,7 +1356,7 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
      Kairos also accepts mixed arithmetic without giving it a meaning.
    - **Telos.** [This is proved](#teloss-parser) for most texts, also with definitions and with
      datatypes that have parameters. There `solve` no longer compares. Nothing in Telos is in
-     the way of the rest. Declared names that a theory also has, such as `is`, come next.
+     the way of the rest. `(_ update s)` comes next.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

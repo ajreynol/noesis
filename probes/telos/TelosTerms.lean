@@ -477,7 +477,8 @@ theorem yields_application (hs : Inside E scope sc l bound) {h : String} {xs : L
       rcases h12 with h12 | h12 | h12 | h12 <;> rw [h12] <;> exact canon_plain (by decide) (by decide)
     have hnone : sc.items.lookup (unquote h) = none := by
       by_contra hc
-      have := hs.operators _ (okSymbol_ok hs2 hx).1.name hc
+      have := (hs.operators _ (okSymbol_ok hs2 hx).1.name hc).resolve_right fun ⟨_, _, _, _, _, _, _, _, hk⟩ =>
+        TelosClashes.clashes_words hk (by rwa [hplain])
       rw [hplain] at this
       revert this
       simp only [List.mem_cons, List.not_mem_nil, or_false] at h12

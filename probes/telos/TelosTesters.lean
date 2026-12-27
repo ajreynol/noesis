@@ -19,15 +19,12 @@ open Telos.Frontend.Elab (M Entry canon opTable resolveOp readArgs app)
 
 attribute [local irreducible] opTable
 
-open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosDatatypes TelosNames TelosAtoms TelosApplications
+open TelosState TelosNodes TelosTable TelosApply TelosFunctions TelosClashes TelosDatatypes TelosNames TelosAtoms TelosApplications
 open TelosTables (Keeps)
 
 attribute [local instance] TelosTheories.style
 
 variable {W : Whole} {E : Env W} {l : Telos.Frontend.Elab.Scope} {xs : List Telos.Sexp} {rs : List Read}
-
-set_option maxRecDepth 4000 in
-theorem look_is : look "is" = [⟨"is", 1, .exact 1, .tester⟩] := by rfl
 
 /-- `((_ is C) x)` -/
 theorem yields_tester {f c y : String} {is : List Telos.Sexp} {i : Item} {r : Read} {vs : List LogosTheories.Variable}

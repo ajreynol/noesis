@@ -79,10 +79,13 @@ def entries (g : Globals) (upto : Nat) (k : String) : List Entry :=
     | none => []
 
 /-- What is known of the whole text: Telos's tables at its end, and the list of instances that Noesis was
-given, if the text has sorts with parameters. -/
+given, if the text has sorts with parameters. If `flat` is true, then the only sorts that the text declares are
+ones without arguments, and it has no datatypes. -/
 structure Whole where
   final : State
   listed : Option (List SmtLib.Syntax.Instance)
+  flat : Bool
+  apart : flat = true → listed = none
   fits : ∀ is, listed = some is → TelosInstances.Fit is final
 
 variable {W : Whole}

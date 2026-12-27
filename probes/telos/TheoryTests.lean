@@ -101,6 +101,11 @@ private def unsatCases : List (String × String) := [
     "(assert (= ((_ tuple.select 1) ((_ tuple.update 1) (tuple 1 2 3) 5)) 4))"),
   ("a pattern that the body does not have", "(declare-fun p (Int) Bool) (declare-fun q (Int) Bool)
     (assert (forall ((x Int)) (! (p x) :pattern ((q x))))) (assert (not (p 1)))"),
+  ("a function with the name of a tester", "(declare-fun is (Int Int) Int) (declare-const x Int)
+    (assert (distinct (is x (+ 1 1)) (is x 2)))"),
+  ("sets that the script declares", "(declare-sort Set 0) (declare-fun set.member (Int Set) Bool)
+    (declare-fun set.insert (Set Int) Set) (declare-const s Set)
+    (assert (forall ((t Set) (x Int)) (set.member x (set.insert t x)))) (assert (not (set.member 1 (set.insert s 1))))"),
   ("empty tuple", "(declare-const t UnitTuple) (assert (distinct t tuple.unit))"),
   ("instance for a tuple", boxes ++ " (assert (= (open (box (tuple 1 true))) (tuple 2 true)))")]
 
@@ -128,6 +133,7 @@ private def refused : List (String × String) := [
   ("ill-sorted argument", "(define-fun f ((x Int)) Int 3) (assert (= (f true) 4))"),
   ("ill-sorted pattern", "(declare-fun p (Int) Bool)
     (assert (forall ((x Int)) (! (p x) :pattern ((p true))))) (assert (not (p 1)))"),
+  ("sets of the theory where the script declares Set", "(declare-sort Set 0) (declare-const s (Set Int)) (assert false)"),
   ("unknown sort", "(define-fun f ((x T)) Int 3) (assert false)"),
   ("missing argument", list ++ " (assert (= (cons 1) nil))"),
   ("field of another sort", list ++ " (assert (= (cons true nil) nil))"),

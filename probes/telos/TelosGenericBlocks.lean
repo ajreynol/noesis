@@ -605,6 +605,11 @@ abbrev scopeWith (is : List SmtLib.Syntax.Instance) (B : List RawGeneric) (scope
   families is (sortNames (plain B)) ++ scope
 
 /-- **Telos declares a block of datatypes with parameters as Noesis does.** -/
+theorem listed_flat (hl : W.listed = some is) : W.flat = false := by
+  cases hf : W.flat with
+  | false => rfl
+  | true => rw [W.apart hf] at hl; contradiction
+
 theorem steps_generics (h : Top E real scope n items seen taken) (hl : W.listed = some is) (hB : NamesOk seen (plain B))
     (hg : ∃ d ∈ B, d.1 ≠ []) (hi : InstanceItems is B new) (hd : (new.map (·.1)).Nodup) :
     Steps E (fun E' => Top E' real (scopeWith is B scope) n (new.reverse ++ items) (blockNames (plain B) ++ seen) taken) (do
@@ -614,7 +619,7 @@ theorem steps_generics (h : Top E real scope n items seen taken) (hl : W.listed 
   refine Steps.bind (steps_family hl h.now hg hB.same fun t => unused_symbols h hB order_all) ?_
   rintro E' - ⟨t, g, ht, hadd, rfl⟩ -
   have hs : After (plain B) (fun x => .instances (is.filter (·.symbol = x))) scope (scopeWith is B scope) := lookup_families _ _
-  have key := Top.symbolsIn h hB order_all hadd (generic_agrees hl hB ht hi) hd hs
+  have key := Top.symbolsIn h (listed_flat hl) hB order_all hadd (generic_agrees hl hB ht hi) hd hs
   refine Moves.steps ?_ key
   have := moves_nextIn h (o := none) (g := g) (m := n) (X := fun _ _ => False)
     (later_symbols h hB hs fun y _ => .inr ⟨is, hl, rfl⟩)

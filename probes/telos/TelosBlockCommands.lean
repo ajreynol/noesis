@@ -361,7 +361,7 @@ def After (B : List RawDatatype) (mean : String → SmtLib.Syntax.SortDef) (scop
 variable {mean : String → SmtLib.Syntax.SortDef} {scope' : SortScope}
 
 /-- **What a block declares, Telos and Noesis have the same for.** -/
-theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk seen B) (ho : order.Perm (List.range B.length))
+theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hf : W.flat = false) (hB : NamesOk seen B) (ho : order.Perm (List.range B.length))
     {g : Globals} (hg : Adds E g (newIn B order S)) {new : List (String × Item)} (ha : Agrees W B S mean new)
     (hd : (new.map (·.1)).Nodup) (hs : After B mean scope scope') :
     Top (after E g n scope') real scope' n (new.reverse ++ items) (blockNames B ++ seen) taken := by
@@ -372,6 +372,11 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk se
     obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hy
     obtain ⟨h1, h2, -, h3⟩ := okNew_ok (hB.new a ha)
     exact okBind_fresh h1 h2 h3
+  have allowed : ∀ {y e}, (y, e) ∈ newIn B order S → Allowed W y e := by
+    intro y e he
+    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp ((hmem y).mp (List.mem_map.mpr ⟨_, he, rfl⟩))
+    obtain ⟨h1, h2, -⟩ := okNew_ok (hB.new a ha)
+    exact ⟨.inl (okBind_look h1 h2), fun h => by rw [hf] at h; contradiction⟩
   -- A name that Noesis has an item for is a constructor or a selector.
   have hitem : ∀ {y i}, Name y → (y, i) ∈ new → ∃ e, (y, e) ∈ newIn B order S ∧ e.isSort = false := by
     intro y i hy hm
@@ -449,16 +454,16 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk se
       have hmean : scope'.lookup (nameOf d.1) = some (mean (nameOf d.1)) := by
         rw [hs, ite_eq_left (List.mem_map.mpr ⟨d, hdB, rfl⟩)]
       rcases ha.sort m d hm with ⟨T, s, h2, h3, h4, -⟩ | ⟨is, h2, h3, h4⟩
-      · exact .inl ⟨T, h2, hno, (hB.sorts d hdB).sort, .inr ⟨s, h3 ▸ hmean, h4⟩⟩
+      · exact .inl ⟨T, h2, hno, not_atom (hB.sorts d hdB).sort, .inr ⟨hf, s, h3 ▸ hmean, h4⟩⟩
       · exact .inr (.inl ⟨is, h2, h3 ▸ hmean, h4, hno, (hB.sorts d hdB).sort⟩)
     · -- A constructor.
       obtain ⟨h2, i, h3, h4⟩ := ha.constructor m d hm j c hj
       have h2 := (part_other h2).1
-      exact .inr (.inr ⟨h2, hother he h2, i, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, h4⟩)
+      exact .inr (.inr ⟨h2, allowed he, hother he h2, i, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, h4⟩)
     · -- A selector.
       obtain ⟨h2, i, h3, h4⟩ := ha.selector m d hm j c k s hj hk
       have h2 := (part_other h2).1
-      exact .inr (.inr ⟨h2, hother he h2, i, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, h4⟩)
+      exact .inr (.inr ⟨h2, allowed he, hother he h2, i, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, h4⟩)
   · -- A tester.
     rw [lookup_append] at hl
     cases h1 : new.reverse.lookup (testerName y) with
@@ -537,8 +542,8 @@ theorem later_symbols (h : Top E real scope n items seen taken) (hB : NamesOk se
     by_cases h1 : y ∈ sortNames B
     · rw [ite_eq_left h1]
       rcases hm y h1 with ⟨s, h2⟩ | ⟨is, h2, h3⟩
-      · exact .inr ⟨.inr (.inl ⟨s, congrArg some h2⟩), (hnew y h1).2⟩
-      · exact .inr ⟨.inr (.inr ⟨is, h2, congrArg some h3⟩), (hnew y h1).2⟩
+      · exact .inr (.inl ⟨.inr ⟨s, congrArg some h2⟩, not_atom (hnew y h1).2⟩)
+      · exact .inr (.inr ⟨⟨is, h2, congrArg some h3⟩, (hnew y h1).2⟩)
     · rw [ite_eq_right h1]
       exact .inl hy
 
@@ -631,7 +636,7 @@ structure BlockRead (scope : SortScope) (B : List RawDatatype) (sorts : List (St
   names : List.Forall₂ (fun (d : RawDatatype) (s : String × List (List SortExpr)) => symbolName d.1 = some s.1) B sorts
 
 /-- **Telos declares a block of datatypes as Noesis does.** -/
-theorem steps_datatypes (h : Top E real scope n items seen taken) (hB : BlockOk seen B)
+theorem steps_datatypes (h : Top E real scope n items seen taken) (hflat : W.flat = false) (hB : BlockOk seen B)
     {sorts : List (String × List (List SortExpr))} {new : List (String × Item)} (hr : BlockRead scope B sorts new) :
     Steps E (fun E' => Top E' real (scopeAfter B sorts scope) n (new.reverse ++ items) (blockNames B ++ seen) taken) (do
         Telos.Frontend.Elab.declareDatatypes ((telosNames B).map (·, 0)) ((B.map toTelos).map bodySexp)
@@ -655,7 +660,7 @@ theorem steps_datatypes (h : Top E real scope n items seen taken) (hB : BlockOk 
   have hT : ∀ i d, B[i]? = some d → IsSort (telosSort B fields i) (.datatype (nameOf d.1) sorts) := fun i d hi =>
     sort_same h.inside.sorts h.closed hB.sorts hnd hB.fields h1 hr.names h2 hr.items.sort hf hi
   have hs : After B (fun x => .defined [] (.datatype x sorts)) scope (scopeAfter B sorts scope) := lookup_defines _ _ _
-  have key := Top.symbolsIn h hB.toNamesOk order_all (adds_symbols hB.toNamesOk order_all) (plain_agrees hr.items hT) hr.nodup hs
+  have key := Top.symbolsIn h hflat hB.toNamesOk order_all (adds_symbols hB.toNamesOk order_all) (plain_agrees hr.items hT) hr.nodup hs
   refine Moves.steps ?_ key
   have := moves_next h (o := none) (es := keyed (plainIn B fields)) (m := n) (X := fun _ _ => False)
     (later_symbols h hB.toNamesOk hs fun _ _ => .inl ⟨_, rfl⟩)
@@ -682,7 +687,7 @@ theorem yields_heads (names : List String) : Yields E ((names.map fun x => Telos
   exact yields_pure rfl
 
 /-- `(declare-datatype x (…))` -/
-theorem moves_datatype (h : Top E real scope n items seen taken) {d : RawDatatype} (hB : BlockOk seen [d])
+theorem moves_datatype (h : Top E real scope n items seen taken) (hflat : W.flat = false) {d : RawDatatype} (hB : BlockOk seen [d])
     {sorts : List (String × List (List SortExpr))} {new : List (String × Item)} (hr : BlockRead scope [d] sorts new) :
     Steps E (fun E' => Top E' real (scopeAfter [d] sorts scope) n (new.reverse ++ items) (blockNames [d] ++ seen) taken)
       (Telos.Frontend.Elab.command (.expr [.atom "declare-datatype", .atom (unquote d.1), bodySexp (toTelos d)]))
@@ -692,10 +697,10 @@ theorem moves_datatype (h : Top E real scope n items seen taken) {d : RawDatatyp
   dsimp only
   rw [h4, declare_datatype]
   simp only [bind_assoc, pure_bind]
-  exact steps_datatypes h hB hr
+  exact steps_datatypes h hflat hB hr
 
 /-- `(declare-datatypes ((x 0) …) (…))` -/
-theorem moves_datatypes (h : Top E real scope n items seen taken) (hB : BlockOk seen B)
+theorem moves_datatypes (h : Top E real scope n items seen taken) (hflat : W.flat = false) (hB : BlockOk seen B)
     {sorts : List (String × List (List SortExpr))} {new : List (String × Item)} (hr : BlockRead scope B sorts new) :
     Steps E (fun E' => Top E' real (scopeAfter B sorts scope) n (new.reverse ++ items) (blockNames B ++ seen) taken)
       (Telos.Frontend.Elab.command (.expr [.atom "declare-datatypes",
@@ -712,7 +717,7 @@ theorem moves_datatypes (h : Top E real scope n items seen taken) (hB : BlockOk 
   subst hh
   rw [ite_eq_right (by simp)]
   simp only [bind_assoc, pure_bind]
-  exact steps_datatypes h hB hr
+  exact steps_datatypes h hflat hB hr
 
 theorem names_sorts {names : List String} (hs : ∀ d ∈ B, SortName d.1) (h : B.mapM (fun d => symbolName d.1) = some names) :
     names = sortNames B := by
