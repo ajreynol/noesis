@@ -96,6 +96,11 @@ def okIndexed (f : String) : Bool :=
   | some x => canon (unquote f) == x && indexedNames.contains x
   | none => false
 
+/-- `(_ divisible n)`. Telos reads it by the word, and takes `n` for an argument. -/
+def okDivisible (f : String) : List Sexp → Bool
+  | [.atom i] => unquote f == "divisible" && symbolName f == some "divisible" && okName f && (SmtLib.numeralValue i).isSome
+  | _ => false
+
 /-- `(_ is C)` and `(_ update s)` -/
 def okUse (f : String) : List Sexp → Bool
   | [.atom c] =>
@@ -135,7 +140,7 @@ def okTerm (bound : Bound) : Sexp → Bool
     else if h = "as" then okEmpty args || okAscribed args
     else !specials.contains (unquote h) && okSymbol h && okTerms bound args
   | .expr (.expr (.atom u :: .atom f :: is) :: args) =>
-    (u == "_" && (okIndexed f || okUse f is) || u == "as" && okAscribed (.atom f :: is)) && okTerms bound args
+    (u == "_" && (okIndexed f || okUse f is || okDivisible f is) || u == "as" && okAscribed (.atom f :: is)) && okTerms bound args
   | _ => false
 
 def okTerms (bound : Bound) : List Sexp → Bool

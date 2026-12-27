@@ -536,6 +536,69 @@ theorem yields_family (hs : Inside E scope sc l bound) {f : String} {is xs : Lis
   exact @key (fun locals t _ => readTerm E.commands locals t) (fun upto' _ scope body => readTerm upto' scope body) (hall _)
       fun _ _ _ => TelosTables.keeps_readTerm _ _ _
 
+/-- `((_ divisible n) x)`. Telos reads `(divisible n x)` instead. The name `divisible` is not declared, as Telos has an
+operator with that name that Noesis does not read. -/
+theorem yields_divides (hs : Inside E scope sc l bound) {f : String} {is xs : List Sexp} {r : Read}
+    (hxs : ∀ x ∈ xs, Agrees E scope x) (hok : okDivisible f is = true) (hok' : okTerms bound xs = true)
+    (hr : Means E.real scope sc (.expr (.expr (.atom "_" :: .atom f :: is) :: xs)) r) :
+    Yields E (readTerm E.commands l (conv (.expr (.expr (.atom "_" :: .atom f :: is) :: xs)))) (Shows · r) := by
+  unfold okDivisible at hok
+  split at hok <;> try contradiction
+  rename_i i
+  simp only [Bool.and_eq_true, beq_iff_eq] at hok
+  obtain ⟨⟨⟨hu, hf⟩, hname⟩, hi⟩ := hok
+  obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp hi
+  have hc : canon "divisible" = "divisible" := canon_plain (by decide) (by decide)
+  obtain ⟨F, F', h1, h2, h3⟩ := hr
+  obtain ⟨js, es, rfl, -, h4, h5⟩ := term_indexedApp h1
+  obtain ⟨es', rfl, h6⟩ := expands_indexed h2
+  obtain rfl : js = [i] := by
+    simp only [List.mapM_cons, List.mapM_nil, SmtLib.Syntax.index, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at h4
+    obtain ⟨j, h6, _, rfl, rfl⟩ := h4
+    split at h6 <;> try contradiction
+    rw [Option.some.inj h6]
+  simp only [LogosTheories.read, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    declared_none hf (by decide) (by decide), Option.bind_none] at h3
+  obtain ⟨rs, h7, g, h8, h9⟩ := h3
+  have hg : LogosTheories.Dialect.indexedBuilder "divisible" [i] = some g := by
+    rw [← h8]
+    change LogosTheories.indexedTerm _ _ = LogosTheories.indexedTerm _ _
+    unfold LogosTheories.indexedTerm
+    rw [hf, show symbolName "divisible" = some "divisible" by decide +kernel]
+  have hns : LogosTheories.numerals [i] = some [(n : Int)] := by
+    simp [LogosTheories.numerals, hn]
+  have hsorts : ∀ e ∈ meanings E l "divisible", e.isSort = true := by
+    have hkey : key "divisible" = "divisible" := by
+      rw [← (okName_ok hname hf).canon, hu, hc]
+    have hname := (okName_ok hname hf).name
+    have hnone : sc.items.lookup "divisible" = none := by
+      by_contra hc
+      rcases hs.operators _ hname hc with h | ⟨_, _, _, _, _, _, _, _, hk⟩
+      · rw [hkey, look_divisible] at h
+        contradiction
+      · rw [hkey] at hk
+        rcases TelosClashes.clashes_ok hk with h | ⟨⟨g, hg⟩, -⟩
+        · contradiction
+        · obtain ⟨g', h1, -⟩ := Option.map_eq_some_iff.mp hg
+          exact (by decide +kernel : "divisible" ∉ LogosTheories.builders.map (·.1))
+            (List.mem_map.mpr ⟨_, mem_of_lookup h1, rfl⟩)
+    have := hs.items _ hname
+    rwa [hkey, hnone] at this
+  have hall := fun Q => agree_all (Q := Q) hxs hs hok' (means_all h5 h6 h7)
+  rw [conv_indexed, hu, List.map_cons, List.map_nil, conv, readTerm.eq_def]
+  dsimp only
+  refine @yields_reread _ E l (xs.map conv) _ _ (fun locals t _ => readTerm E.commands locals t)
+    (fun upto' _ scope body => readTerm upto' scope body) fun _ => ?_
+  rw [readTerm.eq_def]
+  dsimp only
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+    ite_eq_right (by decide), ite_eq_right (by decide)]
+  refine yields_divisible hsorts hg hns h9 (fun _ => ?_) (hall _) (fun _ _ _ => TelosTables.keeps_readTerm _ _ _)
+    fun _ _ _ _ => TelosTables.keeps_readTerm _ _ _
+  rw [(constant_plain (.inl hi)).1, readTerm.eq_def]
+  exact yields_index hs.toInScope hn
+
 theorem indexed_use {u : Use} {f : String} {is : List String} (hf : symbolName f = some u.word) :
     LogosTheories.Dialect.indexedBuilder f is = none := by
   change LogosTheories.indexedTerm f is = none
@@ -826,9 +889,10 @@ theorem agrees_below {E : Env W} {scope : SortScope} : ∀ (n : Nat) (x : Sexp),
           have := List.sizeOf_lt_of_mem hx
           simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at hn
           omega)
-        rcases h2 with ⟨rfl, h2 | h2⟩ | ⟨rfl, h2⟩
+        rcases h2 with ⟨rfl, (h2 | h2) | h2⟩ | ⟨rfl, h2⟩
         · exact yields_family hs hargs h2 h3 hr
         · exact yields_named hs hargs h2 h3 hr
+        · exact yields_divides hs hargs h2 h3 hr
         · exact yields_asApp hs hargs h2 h3 hr
 
 /-- **Telos reads a term as Noesis does**: if Telos accepts it, then the two have the same SMT

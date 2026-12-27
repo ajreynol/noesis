@@ -959,8 +959,8 @@ With Telos `cfd11ed`, on 2026-12-27:
 
 | result | files |
 | --- | ---: |
-| Telos is proved to read the same terms as Noesis | 2,167 |
-| Noesis and Telos read the same terms | 25 |
+| Telos is proved to read the same terms as Noesis | 2,171 |
+| Noesis and Telos read the same terms | 21 |
 | neither reads the file | 18 |
 | only Noesis refuses the file | 27 |
 
@@ -1075,14 +1075,16 @@ then `solve` compares the terms.
 - **Recursive definitions**, and a declaration of datatypes or a `set-logic` after a `define-sort`.
 - **Annotations elsewhere, or with other keywords.** The body of a quantifier may have `:pattern`,
   `:no-pattern`, `:qid`, `:skolemid` and `:weight`.
-- **Some operators**: `divisible`, and `is-C` for a test. The standard's `(_ is C)` is covered.
+- **`is-C` for a test.** The standard's `(_ is C)` is covered.
 - **`(as x T)` where `x` is a declared or defined constant or function.** Telos reads `(as x T)` as `x` if
   `x` is declared once, and does not look at `T`. Constructors, as in `(as nil (List Int))` and
   `((as cons (List Int)) 1 y)`, are covered. So are `(as set.empty (Set T))` and `(as seq.empty (Seq T))`.
 - **Some names that are used twice**, by two declarations or by a declaration and a theory. If a text
   has no datatypes and no sorts with parameters, then a declared function may have the name of an
   operator, such as `is` or `set.member`, but not `and`, `or`, `+` or `*`. Its sorts must be `Bool`,
-  `Int`, `Real` or declared ones, and the operator must take at least as many arguments. If a text has
+  `Int`, `Real` or declared ones, and the operator must take at least as many arguments. A text may
+  not declare a function `divisible`, as Telos then reads `(_ divisible n)`
+  [wrongly](upstream-requests.md#telos-a-function-called-divisible). If a text has
   no sorts with parameters, then a declared sort may have a name such as `Set`. A
   quantifier may use a name of an enclosing one, but not inside a `let` or in the body of a definition
   with parameters. Nor may it use a name that a quantifier in an earlier `define-fun` uses. There Telos
@@ -1110,6 +1112,9 @@ The proof follows Telos through the text:
 - [`TelosClashes.lean`](../probes/telos/TelosClashes.lean): where a declared function has the name of an
   operator, Telos reads both and takes the first that has a type. This is the declared function, as in
   Noesis: if the operator has a type for some arguments, then so does the function.
+- [`TelosApplications.lean`](../probes/telos/TelosApplications.lean): so an application of an operator
+  or a declared function gives the same term. Telos reads `((_ divisible n) x)` as `(divisible n x)`,
+  which has the same meaning.
 - [`TelosTerms.lean`](../probes/telos/TelosTerms.lean): so by induction each term is, with `let`
   and quantifiers. Telos keeps the patterns of a quantifier, and they do not change its meaning.
 - [`TelosAscriptions.lean`](../probes/telos/TelosAscriptions.lean): in `(as c T)`, both sides find the
@@ -1139,14 +1144,13 @@ The proof follows Telos through the text:
   the terms. In these texts this only writes out the defined sorts, and the assertions come out in
   their order. What it reads after the `check-sat` adds no assertion and changes none.
 
-**Coverage.** The proof covers 2,167 of the 2,192 files above that both read. In 36 of them the text
+**Coverage.** The proof covers 2,171 of the 2,192 files above that both read. In 36 of them the text
 declares a sort or datatype with parameters. This is the first thing that it does not cover in the other
-25:
+21:
 
 | not covered | files |
 | --- | ---: |
 | a declared name that a theory or another declaration has, such as `is` in a text with datatypes | 9 |
-| `(_ divisible n)` | 4 |
 | something else | 12 |
 
 #### Eremos
@@ -1354,8 +1358,9 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
      Kairos also accepts mixed arithmetic without giving it a meaning.
    - **Telos.** [This is proved](#teloss-parser) for most texts, also with definitions and with
-     datatypes that have parameters. There `solve` no longer compares. Nothing in Telos is in
-     the way of the rest. `(_ divisible n)` comes next.
+     datatypes that have parameters. There `solve` no longer compares. Only a
+     [function called `divisible`](upstream-requests.md#telos-a-function-called-divisible) needs a
+     change in Telos. More names that are used twice come next.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

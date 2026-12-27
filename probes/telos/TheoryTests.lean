@@ -52,6 +52,7 @@ private def unsatCases : List (String × String) := [
   ("ascribed function", "(declare-fun f (Int) Bool) (assert (distinct ((as f Bool) 1) (f 1)))"),
   ("ascribed constant with the name of an operator",
     "(declare-const seq.empty String) (assert (distinct (as seq.empty String) seq.empty))"),
+  ("divisibility", "(declare-const x Int) (assert ((_ divisible 6) x)) (assert (not ((_ divisible 3) x)))"),
   ("updaters", list ++ " (assert (distinct ((_ update head) (cons 1 nil) 2) (cons 2 nil)))"),
   ("mutual datatypes", "(declare-datatypes ((T 0) (F 0))
       (((node (label Int) (children F))) ((none) (more (first T) (rest F)))))

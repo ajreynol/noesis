@@ -12,7 +12,7 @@ namespace Noesis.TelosApplications
 set_option autoImplicit false
 
 open Smtm SmtEval
-open SmtLib (symbolName)
+open SmtLib (symbolName numeralValue)
 open SmtLib.Syntax (SortScope)
 open ReaderSyntax
 open LogosTheories (Read Item build)
@@ -51,15 +51,16 @@ theorem yields_before {f : Telos.Frontend.Elab.State → Array Node} :
   yields_modify (fun _ hs => ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩)
     trivial
 
-theorem yields_readArgs {ts : List Telos.Sexp} {rs : List Read} {read : (t : Telos.Sexp) → t ∈ ts → M Node}
-    (h : List.Forall₂ (fun t r => ∀ ht, Yields E (read t ht) (Shows · r)) ts rs) (hk : ∀ t ht, Keeps (read t ht) := by keeps) :
-    Yields E (readArgs ts read) (fun cs => List.Forall₂ Shows cs.toList rs) := by
+theorem yields_readArgs {α : Type} {R : Node → α → Prop} {ts : List Telos.Sexp} {rs : List α}
+    {read : (t : Telos.Sexp) → t ∈ ts → M Node}
+    (h : List.Forall₂ (fun t r => ∀ ht, Yields E (read t ht) (R · r)) ts rs) (hk : ∀ t ht, Keeps (read t ht) := by keeps) :
+    Yields E (readArgs ts read) (fun cs => List.Forall₂ R cs.toList rs) := by
   unfold readArgs
   refine (yields_get (P := fun _ => True) fun _ _ => trivial).bind fun s _ => ?_
   dsimp only
-  refine Yields.bind (P := fun cs => List.Forall₂ Shows cs.toList rs) ?_ (fun cs hcs => ?_)
-  · refine (yields_loop (I := fun rest cs => ∃ rs1 rs2, List.Forall₂ Shows cs.toList rs1 ∧
-      List.Forall₂ (fun t r => ∀ ht, Yields E (read t ht) (Shows · r)) rest rs2 ∧ rs = rs1 ++ rs2) ?_ ?_ fun _ _ _ => by keeps [hk _ _]).mono ?_
+  refine Yields.bind (P := fun cs => List.Forall₂ R cs.toList rs) ?_ (fun cs hcs => ?_)
+  · refine (yields_loop (I := fun rest cs => ∃ rs1 rs2, List.Forall₂ R cs.toList rs1 ∧
+      List.Forall₂ (fun t r => ∀ ht, Yields E (read t ht) (R · r)) rest rs2 ∧ rs = rs1 ++ rs2) ?_ ?_ fun _ _ _ => by keeps [hk _ _]).mono ?_
     · exact ⟨[], rs, by simp, h, rfl⟩
     · rintro a rest cs ha ⟨rs1, rs2, h1, h2, rfl⟩
       obtain _ | ⟨h3, h4⟩ := h2
@@ -232,6 +233,52 @@ theorem yields_opCall {name x : String} {cs : Array Node} {it : M (List Node)} {
     exact hn
   · exact hf.mono fun _ h => h.elim
 
+/-- The application of an operator whose name is not declared. -/
+theorem yields_operator {a : String} (hi : ∀ e ∈ meanings E l (canon a), e.isSort = true)
+    (hp : ∀ d ∈ look (canon a), isPlain d = true)
+    {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t < sizeOf (Telos.Sexp.expr (.atom a :: xs)) →
+      M Node}
+    {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
+    {A : List Node → Prop} {P : Node → Prop}
+    (hall : ∀ {Q : (t : Telos.Sexp) → t ∈ xs → sizeOf t < sizeOf (Telos.Sexp.expr (.atom a :: xs))},
+      Yields E (readArgs xs fun t ht => read l t (Q t ht)) (A ·.toList))
+    (h : ∀ {cs n}, A cs → opNode (canon a) cs = some n → P n)
+    (hk : ∀ l t ht, Keeps (read l t ht) := by keeps) (hk' : ∀ u h l b, Keeps (expand u h l b) := by keeps) :
+    Yields E (app E.commands l (.atom a) xs read expand) P := by
+  unfold Telos.Frontend.Elab.app
+  dsimp only
+  refine (yields_lookup _).bind fun es hes => ?_
+  rw [← hes] at hi
+  have skip : ∀ {α : Type} {g : Entry → M (Option α)}, (∀ e, e.isSort = true → g e = pure none) →
+      Yields E (es.filterMapM g) (· = []) := fun hg => by
+    rw [filterMapM_none fun e he => hg e (hi e he)]
+    exact yields_pure rfl
+  split
+  · rename_i h
+    have := hi _ (List.mem_of_mem_head? h)
+    contradiction
+  · refine hall.bind fun cs hcs => ?_
+    have pass : ∀ {op : Option Node}, (∀ n, op = some n → opNode (canon a) cs.toList = some n) →
+        Yields E (match Telos.Frontend.Elab.resolve ([] ++ op.toList) with
+          | some n => pure n
+          | none => throw s!"unknown function {a}" : M Node) P := by
+      intro op hop
+      cases op with
+      | none => exact yields_throw
+      | some n => exact yields_pure (h hcs (hop n rfl))
+    refine (skip fun e he => ?_).bind fun bound hb => ?_
+    · cases e <;> first | rfl | contradiction
+    · subst hb
+      refine Yields.bind (P := fun o => ∀ n, o = some n → opNode (canon a) cs.toList = some n) ?_ fun op hop => ?_
+      · refine Yields.tryCatch (yields_opCall hp ?_) fun e => yields_throw
+        rw [no_flat hp]
+        exact yields_throw
+      · refine yields_ite (fun _ => ?_) fun _ => pass hop
+        refine (skip fun e he => ?_).bind fun bound hb => ?_
+        · cases e <;> first | rfl | contradiction
+        · subst hb
+          exact pass hop
+
 theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read} (hx : symbolName f = some x)
     (hok : okSymbol f = true) (hr : LogosTheories.readApplication LogosTheories.Dialect.builder sc f rs = some r)
     (hn : rs ≠ [])
@@ -262,11 +309,11 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
   have hall : ∀ {P : (t : Telos.Sexp) → t ∈ xs → sizeOf t < sizeOf (Telos.Sexp.expr (.atom (unquote f) :: xs))},
       Yields E (readArgs xs fun t ht => read l t (P t ht)) (fun cs => List.Forall₂ Shows cs.toList rs) :=
     yields_readArgs (hargs.imp fun t r h ht => h _)
-  unfold Telos.Frontend.Elab.app
-  dsimp only
-  refine (yields_lookup _).bind fun es hes => ?_
   cases hl : sc.items.lookup x with
   | some i =>
+    unfold Telos.Frontend.Elab.app
+    dsimp only
+    refine (yields_lookup _).bind fun es hes => ?_
     rw [hl] at hr hi
     replace ho := ho (by rw [hl]; simp)
     -- Telos has one meaning for the declared name, and applies it.
@@ -376,43 +423,9 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
     simp only [Option.bind_eq_some_iff] at hr
     obtain ⟨g, hg, hr⟩ := hr
     obtain ⟨h1, h2⟩ := builder_key hok hx hg
-    rw [← hes] at hi
-    split
-    · rename_i h
-      have := hi _ (List.mem_of_mem_head? h)
-      contradiction
-    · refine hall.bind fun cs hcs => ?_
-      have pass : ∀ {op : Option Node}, (∀ n, op = some n → opNode x cs.toList = some n) →
-          Yields E (match Telos.Frontend.Elab.resolve ([] ++ op.toList) with
-            | some n => pure n
-            | none => throw s!"unknown function {unquote f}" : M Node) (Shows · r) := by
-        intro op hop
-        cases op with
-        | none => exact yields_throw
-        | some n =>
-          exact yields_pure (build_shows (builder_builds hg) (operators_right hg)
-            (fun h1 h2 => typed_op hg h1 h2) hcs (hop n rfl) hr)
-      refine Yields.bind (P := (· = [])) ?_ fun bound hb => ?_
-      · rw [filterMapM_none (xs := es)]
-        · exact yields_pure rfl
-        · intro e he
-          have := hi e he
-          cases e <;> first | rfl | contradiction
-      · subst hb
-        rw [h1]
-        refine Yields.bind (P := fun o => ∀ n, o = some n → opNode x cs.toList = some n) ?_ fun op hop => ?_
-        · refine Yields.tryCatch (yields_opCall h2 ?_) fun e => yields_throw
-          rw [no_flat h2]
-          exact yields_throw
-        · refine yields_ite (fun _ => ?_) fun _ => pass hop
-          refine Yields.bind (P := (· = [])) ?_ fun bound hb => ?_
-          · rw [filterMapM_none (xs := es)]
-            · exact yields_pure rfl
-            · intro e he
-              have := hi e he
-              cases e <;> first | rfl | contradiction
-          · subst hb
-            exact pass hop
+    refine yields_operator (A := (List.Forall₂ Shows · rs)) hi (by rw [h1]; exact h2) hall (fun hcs hn => ?_) hk hk'
+    rw [h1] at hn
+    exact build_shows (builder_builds hg) (operators_right hg) (fun h1 h2 => typed_op hg h1 h2) hcs hn hr
 
 /-! ## Operators with indices -/
 
@@ -491,6 +504,133 @@ theorem yields_indexed {f x : String} {is : List String} {r : Read} (hx : symbol
       rw [hn, TelosTuples.indexNode, ite_eq_left (by simpa using hsize)]
       rfl
     · exact yields_throw
+  · rename_i heq _
+    exact absurd (List.cons.inj (Telos.Sexp.expr.inj heq)).1 (by simp)
+  · rename_i h _
+    exact (h _ _ _ rfl HEq.rfl).elim
+
+/-! ## Divisibility -/
+
+/-- `(divisible n x)`, where Telos has read `n` as `d`. -/
+def divides (d : Node) : List Node → Option Node
+  | [c] => combine (.exact 2) .DIVISIBLE [d, c]
+  | _ => none
+
+theorem divides_typed {d : Node} {cs : List Node} {n : Node} (hn : divides d cs = some n) (h : Typed n) :
+    ∀ c ∈ cs, Typed c := by
+  unfold divides at hn
+  split at hn <;> try contradiction
+  have := typed_combine ⟨by simp, by simp, by simp⟩ hn h
+  exact fun c hc => this c (List.mem_cons_of_mem _ hc)
+
+/-- In a logic of reals Telos reads `n` as a real. Then the term has no type. -/
+theorem right_divides (i : Int) (real : Bool) :
+    Right (LogosTheories.unaryTerm (.divisible (.Numeral i)))
+      (divides (if real then realNode (.const (.integer i)) else .const (.integer i))) := by
+  intro cs Ts n T t _ h hT ht
+  unfold divides at h
+  split at h <;> try contradiction
+  rename_i c
+  obtain rfl := Option.some.inj ht
+  rw [combine_plain (fun _ => rfl), combineWith, ite_eq_left (by rfl)] at h
+  obtain rfl := Option.some.inj h
+  cases real with
+  | false =>
+    refine ⟨(spine_eo rfl rfl).trans ?_, fun i hi => absurd hi (by simp)⟩
+    simp only [Bool.false_eq_true, ite_false, List.map_cons, List.map_nil, Node.toEo, Telos.Const.toEo]
+    rfl
+  | true =>
+    rw [ite_eq_left rfl, realNode_integer, type_app ⟨by simp, by simp, by simp⟩] at hT
+    obtain ⟨Us, h1, h2⟩ := Option.bind_eq_some_iff.mp hT
+    obtain _ | ⟨h3, h4⟩ := mapM_types h1
+    rw [Node.checkedType, Node.checkType.eq_def] at h3
+    obtain rfl := Option.some.inj h3
+    obtain _ | ⟨-, h5⟩ := h4
+    cases h5
+    contradiction
+
+set_option maxRecDepth 4000 in
+theorem look_divisible : look "divisible" = [⟨"divisible", 0, .exact 2, .kind .DIVISIBLE⟩] := by rfl
+
+/-- What Telos reads for the numeral `i`. -/
+theorem yields_index (hs : InScope E scope sc l bound) {i : String} {n : Nat} (hn : numeralValue i = some n) :
+    Yields E (Telos.Frontend.Elab.atom E.commands l i)
+      (· = if E.real then realNode (.const (.integer n)) else .const (.integer n)) := by
+  have hc : (numeralValue i).isSome ∨ (SmtLib.literalValue i).isSome := .inl (by rw [hn]; rfl)
+  obtain ⟨-, h1⟩ := constant_plain hc
+  refine (yields_atom_none (by rw [h1, meanings_constant hs (TelosLiterals.numeral_ok hn)]; simp) h1
+    (by rw [look_constant hc]; simp)).mono fun m hm => ?_
+  rcases hm with hm | ⟨m', h2, rfl⟩
+  · unfold opNode at hm
+    rw [look_constant hc] at hm
+    contradiction
+  · rw [TelosLiterals.numeral_ok hn] at h2
+    obtain rfl := Option.some.inj h2
+    rfl
+
+/-- `(divisible n x)`, which is how Telos reads `((_ divisible n) x)`. -/
+theorem yields_divisible (hi : ∀ e ∈ meanings E l "divisible", e.isSort = true) {is : List String} {n : Int}
+    {g : LogosTheories.Builder} {k : Nat} {r : Read} (hg : LogosTheories.Dialect.indexedBuilder "divisible" is = some g)
+    (his : LogosTheories.numerals is = some [n]) (hr : build g rs k = some r) {t : Telos.Sexp}
+    {read : Telos.Frontend.Elab.Scope → (t' : Telos.Sexp) → sizeOf t' < sizeOf (Telos.Sexp.expr (.atom "divisible" :: t :: xs)) →
+      M Node}
+    {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
+    (ht : ∀ h, Yields E (read l t h) (· = if E.real then realNode (.const (.integer n)) else .const (.integer n)))
+    (hargs : List.Forall₂ (fun t r => ∀ ht, Yields E (read l t ht) (Shows · r)) xs rs)
+    (hk : ∀ l t ht, Keeps (read l t ht) := by keeps) (hk' : ∀ u h l b, Keeps (expand u h l b) := by keeps) :
+    Yields E (app E.commands l (.atom "divisible") (t :: xs) read expand) (Shows · r) := by
+  have hc : canon "divisible" = "divisible" := canon_plain (by decide) (by decide)
+  obtain rfl : g = LogosTheories.unaryTerm (.divisible (.Numeral n)) := by
+    change LogosTheories.indexedTerm "divisible" is = some g at hg
+    unfold LogosTheories.indexedTerm at hg
+    rw [show symbolName "divisible" = some "divisible" by decide +kernel, his] at hg
+    simp only [Option.bind_eq_bind, Option.bind_some] at hg
+    split at hg <;> try contradiction
+    exact (Option.some.inj hg).symm
+  refine yields_operator (A := fun cs => List.Forall₂ (fun (c : Node) (P : Node → Prop) => P c) cs
+      ((· = if E.real then realNode (.const (.integer n)) else .const (.integer n)) :: rs.map fun r c => Shows c r))
+    (by rw [hc]; exact hi) (by rw [hc, look_divisible]; simp [isPlain]) (yields_readArgs ?_) ?_ hk hk'
+  · exact .cons (fun _ => ht _) (List.forall₂_map_right_iff.mpr (hargs.imp fun t r h ht => h _))
+  · intro cs m hcs hm
+    obtain _ | @⟨d, _, cs, _, hd, hcs⟩ := hcs
+    subst hd
+    replace hcs := List.forall₂_map_right_iff.mp hcs
+    rw [hc] at hm
+    obtain ⟨e, h1, h2⟩ := Option.bind_eq_some_iff.mp hm
+    rw [look_divisible] at h1
+    obtain rfl := resolve_one' h1
+    refine build_shows (indexed_builds hg) (right_divides n E.real) divides_typed hcs ?_ hr
+    change combine (.exact 2) .DIVISIBLE _ = some m at h2
+    generalize (if E.real then _ else _ : Node) = d at h2 ⊢
+    unfold divides
+    split
+    · exact h2
+    · rename_i hne
+      rw [combine_plain (fun _ => rfl), combineWith] at h2
+      split at h2 <;> try contradiction
+      rename_i hl
+      obtain ⟨c, rfl⟩ := List.length_eq_one_iff.mp (Nat.succ.inj hl)
+      exact absurd rfl (hne c)
+
+/-- Telos has no declaration of `divisible` with an index, and so reads `(divisible i x)` for `((_ divisible i) x)`. -/
+theorem yields_reread {i : Telos.Sexp} {P : Node → Prop}
+    {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t < sizeOf (Telos.Sexp.expr
+      (.expr [.atom "_", .atom "divisible", i] :: xs)) → M Node}
+    {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
+    (hr : ∀ ht, Yields E (read l (.expr (.atom "divisible" :: i :: xs)) ht) P) :
+    Yields E (app E.commands l (.expr [.atom "_", .atom "divisible", i]) xs read expand) P := by
+  unfold Telos.Frontend.Elab.app
+  dsimp only
+  split
+  · contradiction
+  · rename_i heq hread
+    obtain ⟨-, h4⟩ := List.cons.inj (Telos.Sexp.expr.inj heq)
+    obtain ⟨h5, rfl⟩ := List.cons.inj h4
+    obtain rfl := Telos.Sexp.atom.inj h5
+    obtain rfl := eq_of_heq hread
+    rw [canon_plain (by decide) (by decide), opTable_look, look_divisible, ite_eq_right (by simp)]
+    dsimp only
+    exact yields_ite (fun _ => hr _) fun h => absurd (by simp) h
   · rename_i heq _
     exact absurd (List.cons.inj (Telos.Sexp.expr.inj heq)).1 (by simp)
   · rename_i h _

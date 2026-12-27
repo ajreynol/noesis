@@ -224,6 +224,26 @@ uses an instance that was made meanwhile, and never replaces one. So the proof a
 needs a check that each was made once. Telos also declares all names of a block first, so that an
 argument can name a later datatype of the block.
 
+## Telos: a function called `divisible`
+
+**Not yet reported.** Telos `cfd11ed` answers `unsat` for this file, which is `sat`:
+
+```smt2
+(set-logic QF_UFLIA)
+(declare-fun divisible (Int Int) Bool)
+(assert (not (divisible 2 4)))
+(assert ((_ divisible 2) 4))
+(check-sat)
+```
+
+The text may declare a function called `divisible`, as the theory only has `(_ divisible n)`. But
+Telos has no declaration of `divisible` with an index. So `app` in `Telos/Frontend/Elab.lean` reads
+`((_ divisible 2) 4)` as `(divisible 2 4)`, and then finds the function of the text. The same happens
+if the text defines the function. Noesis refuses such files, as the two sides read different terms.
+
+**Request.** Look only for the operator when `(_ f i)` is read in this way, and not for a name that the
+text declares.
+
 ## cvc5: a declared sort with a built-in name
 
 **Reported** as [cvc5#13461](https://github.com/cvc5/cvc5/issues/13461).

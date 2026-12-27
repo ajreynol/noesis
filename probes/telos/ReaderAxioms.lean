@@ -79,6 +79,11 @@ run_cmd do
       (tree ++ " (declare-const x Tree) (assert (= ((_ update val) x 1) ((_ update kids) x nil))) (check-sat)", true),
       ("(declare-datatype P ((p (|a,| Int)))) (declare-const x P) (assert (= (|a,| ((_ update |a,|) x 3)) 3)) (check-sat)", true),
       ("(declare-datatype P ((p (a Int)))) (declare-const x P) (assert (= ((_ update a b) x 3) x)) (check-sat)", false),
+      -- Telos takes the index for an argument, and looks for a function called `divisible` first.
+      ("(declare-const x Int) (assert ((_ divisible 3) (+ x 1))) (assert (not ((_ divisible 2) x))) (check-sat)", true),
+      ("(set-logic LRA) (declare-const x Int) (assert ((_ divisible 3) x)) (check-sat)", true),
+      ("(assert (forall ((x Int)) (let ((y (* 2 x))) ((_ divisible 2) y)))) (check-sat)", true),
+      ("(declare-fun divisible (Int Int) Bool) (declare-const x Int) (assert ((_ divisible 3) x)) (check-sat)", false),
       -- A function may have the name of an operator, if the sorts are simple and there are no datatypes.
       ("(declare-fun is (Int Int) Int) (declare-const x Int) (assert (= (is x 1) x)) (check-sat)", true),
       ("(declare-fun is (Int Real) Bool) (assert (is 1 2.0)) (check-sat)", true),
