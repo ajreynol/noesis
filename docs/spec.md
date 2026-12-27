@@ -959,8 +959,8 @@ With Telos `cfd11ed`, on 2026-12-27:
 
 | result | files |
 | --- | ---: |
-| Telos is proved to read the same terms as Noesis | 2,160 |
-| Noesis and Telos read the same terms | 32 |
+| Telos is proved to read the same terms as Noesis | 2,167 |
+| Noesis and Telos read the same terms | 25 |
 | neither reads the file | 18 |
 | only Noesis refuses the file | 27 |
 
@@ -1075,7 +1075,7 @@ then `solve` compares the terms.
 - **Recursive definitions**, and a declaration of datatypes or a `set-logic` after a `define-sort`.
 - **Annotations elsewhere, or with other keywords.** The body of a quantifier may have `:pattern`,
   `:no-pattern`, `:qid`, `:skolemid` and `:weight`.
-- **Some operators**: `divisible`, `update`, and `is-C` for a test. The standard's `(_ is C)` is covered.
+- **Some operators**: `divisible`, and `is-C` for a test. The standard's `(_ is C)` is covered.
 - **`(as x T)` where `x` is a declared or defined constant or function.** Telos reads `(as x T)` as `x` if
   `x` is declared once, and does not look at `T`. Constructors, as in `(as nil (List Int))` and
   `((as cons (List Int)) 1 y)`, are covered. So are `(as set.empty (Set T))` and `(as seq.empty (Seq T))`.
@@ -1118,7 +1118,7 @@ The proof follows Telos through the text:
   [`TelosSorts.lean`](../probes/telos/TelosSorts.lean) and
   [`TelosBlockCommands.lean`](../probes/telos/TelosBlockCommands.lean): datatypes that are declared
   together get the same sorts, also where they use each other, and so do their constructors,
-  selectors and tests.
+  selectors, tests and updates.
 - [`TelosTables.lean`](../probes/telos/TelosTables.lean),
   [`TelosReaderTables.lean`](../probes/telos/TelosReaderTables.lean),
   [`TelosTermTables.lean`](../probes/telos/TelosTermTables.lean) and
@@ -1127,7 +1127,7 @@ The proof follows Telos through the text:
   [`TelosInstances.lean`](../probes/telos/TelosInstances.lean) has `fits`, and
   [`TelosInference.lean`](../probes/telos/TelosInference.lean) and
   [`TelosGenericBlocks.lean`](../probes/telos/TelosGenericBlocks.lean) prove that Telos then uses the
-  same instance as Noesis for each constructor, selector and test.
+  same instance as Noesis for each constructor, selector, test and update.
 - [`TelosDefinitions.lean`](../probes/telos/TelosDefinitions.lean): a call of a defined function
   gives the body with the arguments in it, on both sides.
 - [`SortDefinitions.lean`](../probes/logos/SortDefinitions.lean) and
@@ -1139,14 +1139,13 @@ The proof follows Telos through the text:
   the terms. In these texts this only writes out the defined sorts, and the assertions come out in
   their order. What it reads after the `check-sat` adds no assertion and changes none.
 
-**Coverage.** The proof covers 2,160 of the 2,192 files above that both read. In 34 of them the text
+**Coverage.** The proof covers 2,167 of the 2,192 files above that both read. In 36 of them the text
 declares a sort or datatype with parameters. This is the first thing that it does not cover in the other
-32:
+25:
 
 | not covered | files |
 | --- | ---: |
 | a declared name that a theory or another declaration has, such as `is` in a text with datatypes | 9 |
-| `(_ update s)` | 7 |
 | `(_ divisible n)` | 4 |
 | something else | 12 |
 
@@ -1356,7 +1355,7 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
      Kairos also accepts mixed arithmetic without giving it a meaning.
    - **Telos.** [This is proved](#teloss-parser) for most texts, also with definitions and with
      datatypes that have parameters. There `solve` no longer compares. Nothing in Telos is in
-     the way of the rest. `(_ update s)` comes next.
+     the way of the rest. `(_ divisible n)` comes next.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

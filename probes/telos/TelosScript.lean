@@ -1538,7 +1538,7 @@ theorem top_nothing : Top (W := W) nothing false [] 0 [] [] [] where
     parts := fun _ k e he => by
       rw [show entries (nothing (W := W)).globals (nothing (W := W)).commands k = [] from no_meanings (W := W) k] at he
       simp at he
-    testers := fun x _ i h => by cases h
+    uses := fun u x _ i h => by cases h
     ascribed := fun x _ y i h => by cases h
     readable := fun x s h => by cases h
     terms := fun k e h => by cases h

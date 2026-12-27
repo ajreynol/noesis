@@ -400,7 +400,7 @@ theorem block_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (St
     obtain ⟨rfl, rfl, rfl⟩ := whole hd' hM ht hC hD
     rw [hC.length] at hy
     refine ⟨t, j, c, hmem.mpr ⟨d, hd', t, ht, mem_globalsOf.mpr ⟨j, c, hj, .inl ⟨rfl, rfl⟩⟩⟩, ?_⟩
-    refine hy.imp_right (·.imp_left fun h => ?_)
+    refine hy.imp_right (·.imp (fun h => ?_) (·.imp_left fun ⟨_, s, _, h, _⟩ => ⟨s, h⟩))
     obtain ⟨k, hk⟩ := List.getElem?_of_mem h
     exact ⟨_, hmem.mpr ⟨d, hd', t, ht, mem_globalsOf.mpr ⟨j, c, hj, .inr ⟨k, hk, rfl⟩⟩⟩⟩
   have hnew : NewNames real (new.reverse ++ items) b' gs.reverse new.reverse := by

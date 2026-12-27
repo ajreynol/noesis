@@ -335,7 +335,8 @@ theorem items_datatypes {block : List Datatype} {sorts : List (String × List (L
       (∀ k s, selectors[k]? = some s → (s, operatorItem (datatypeTerm T) 1 (.selector j k)) ∈ new) ∧
       (SmtLib.testerName name, operatorItem (datatypeTerm T) 1 (.tester j)) ∈ new) ∧
     ∀ y i, (y, i) ∈ new → ∃ d ∈ block, ∃ c j T name selectors, Declares sorts d c j T name selectors ∧
-      (y = name ∨ y ∈ selectors ∨ (∃ s, y = SmtLib.updaterName s) ∨
+      (y = name ∨ y ∈ selectors ∨
+        (∃ k s, selectors[k]? = some s ∧ y = SmtLib.updaterName s ∧ i = operatorItem (datatypeTerm T) 2 (.updater j k)) ∨
         (∃ z, y = SmtLib.ascribedName name z ∧ i = constructorItem (datatypeTerm T) c.fields.length j) ∨
         y = SmtLib.testerName name ∧ i = operatorItem (datatypeTerm T) 1 (.tester j)) := by
   simp only [datatypeItems, hs, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
@@ -377,9 +378,10 @@ theorem items_datatypes {block : List Datatype} {sorts : List (String × List (L
     · exact .inr (.inr (.inr (.inl ⟨x, h7, h8⟩)))
     · exact .inr (.inr (.inr (.inr ⟨h7, h8⟩)))
     · simp only [List.not_mem_nil, or_false] at h7
-      rcases h7 with ⟨h7, -⟩ | ⟨h7, -⟩
-      · exact .inr (.inl (h7 ▸ List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp hs)))
-      · exact .inr (.inr (.inl ⟨s, h7⟩))
+      have hs := List.mk_mem_zipIdx_iff_getElem?.mp hs
+      rcases h7 with ⟨h7, -⟩ | ⟨h7, h8⟩
+      · exact .inr (.inl (h7 ▸ List.mem_of_getElem? hs))
+      · exact .inr (.inr (.inl ⟨k, s, hs, h7, h8⟩))
 
 /-- A name that is declared once has its item. -/
 theorem lookup_mem {γ : Type} {x : String} {c : γ} : ∀ {cs : List (String × γ)}, (cs.map (·.1)).Nodup → (x, c) ∈ cs →

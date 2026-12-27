@@ -170,7 +170,7 @@ theorem yields_instanceOfArg (t k : Nat) (a : Node) :
     · exact yields_throw
   · exact yields_throw
 
-/-! ## Constructors, selectors and testers -/
+/-! ## Constructors, selectors, testers and updaters -/
 
 /-- Instances with one name are the same. -/
 theorem same_instance (hl : W.listed = some is) {s : String} {ds ds' : Telos.DtDecl} {i j : SmtLib.Syntax.Instance} (hi : i ∈ is)
@@ -217,9 +217,9 @@ theorem acts_constructor (h : Family W x t k Ts) (i n : Nat) : Acts W (.pcons t 
   rw [same_instance hl h4 hu h5 h2] at h3
   exact constructors_show h3 hcs hr
 
-/-- An operator with one argument, of the instance that the argument is of. -/
-theorem one_argument (h : Family W x t k Ts) {op : SmtLib.DatatypeOp} (hop : ∀ i, op ≠ .constructor i) {a : Node} {q r : Read}
-    (ha : Shows a q) {n : Nat} (hr : build (instanceTerm Ts op) [q] n = some r) {s : String} {ds ds' : Telos.DtDecl}
+/-- An operator other than a constructor, of the instance that the first argument is of. -/
+theorem first_argument (h : Family W x t k Ts) {op : SmtLib.DatatypeOp} (hop : ∀ i, op ≠ .constructor i) {a : Node} {q r : Read}
+    (ha : Shows a q) {qs : List Read} {n : Nat} (hr : build (instanceTerm Ts op) (q :: qs) n = some r) {s : String} {ds ds' : Telos.DtDecl}
     (hT : a.checkedType = some (.datatype s ds)) {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is)
     {u : SmtLib.Syntax.Instance} (hu : u ∈ is) (h2 : LogosTheories.readSort u.sort = some (TypeNode.datatype s ds').asTy) :
     (TypeNode.datatype s ds').asTy ∈ Ts := by
@@ -286,20 +286,33 @@ theorem acts_selector (h : Family W x t k Ts) (i j : Nat) : Acts W (.psel t k i 
   refine (yields_instanceOfArg t k _).bind fun T hT => (yields_instOp hl T i (some j)).bind fun n hn => ?_
   obtain ⟨s, ds, ds', rfl, rfl, u, hu, h2⟩ := hn
   refine (yields_mkApp _ _).mono fun m hm => hm ▸ ?_
-  exact selectors_show (one_argument h (by simp) ha hr hT hl hu h2) (.cons ha .nil) hr
+  exact selectors_show (first_argument h (by simp) ha hr hT hl hu h2) (.cons ha .nil) hr
 
-theorem tests_constructor (h : Family W x t k Ts) (i : Nat) : Tests W [.pcons t k i] (.function 1 fun _ args =>
+theorem tests_constructor (h : Family W x t k Ts) (i : Nat) : Serves W .tester [.pcons t k i] (.function 1 fun _ args =>
     build (instanceTerm Ts (.tester i)) args (copies (.tester i) args)) := by
   refine ⟨_, _, rfl, rfl, fun E vs cs rs r hlen hcs hr => ?_⟩
   obtain ⟨is, hl, h1⟩ := h.listed
   obtain ⟨q, rfl⟩ := List.length_eq_one_iff.mp hlen
   obtain _ | ⟨ha, hn⟩ := hcs
   cases hn
-  unfold testEntry
+  unfold Use.entry testEntry
   dsimp only
   refine (yields_instanceOfArg t k _).bind fun T hT => (yields_instOp hl T i none).bind fun n hn => ?_
   obtain ⟨s, ds, ds', rfl, rfl, u, hu, h2⟩ := hn
   refine Yields.map ((yields_mkApp _ _).mono fun m hm => ⟨m, rfl, hm ▸ ?_⟩)
-  exact testers_show (one_argument h (by simp) ha hr hT hl hu h2) (.cons ha .nil) hr
+  exact testers_show (first_argument h (by simp) ha hr hT hl hu h2) (.cons ha .nil) hr
+
+theorem updates_selector (h : Family W x t k Ts) (i j : Nat) : Serves W .updater [.psel t k i j] (.function 2 fun _ args =>
+    build (instanceTerm Ts (.updater i j)) args (copies (.updater i j) args)) := by
+  refine ⟨_, _, rfl, rfl, fun E vs cs rs r hlen hcs hr => ?_⟩
+  obtain ⟨is, hl, h1⟩ := h.listed
+  obtain ⟨q, q', rfl⟩ := List.length_eq_two.mp hlen
+  obtain _ | ⟨ha, hn⟩ := hcs
+  unfold Use.entry updateEntry
+  dsimp only
+  refine (yields_instanceOfArg t k _).bind fun T hT => (yields_instOp hl T i (some j)).bind fun n hn' => ?_
+  obtain ⟨s, ds, ds', rfl, rfl, u, hu, h2⟩ := hn'
+  refine Yields.map ((yields_mkApp _ _).mono fun m hm => ⟨m, rfl, hm ▸ ?_⟩)
+  exact updaters_show (first_argument h (by simp) ha hr hT hl hu h2) (.cons ha hn) hr
 
 end Noesis.TelosInference

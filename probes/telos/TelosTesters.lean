@@ -1,9 +1,10 @@
 import TelosApplications
 
 /-!
-# The testers that Telos reads
+# The testers and updaters that Telos reads
 
-`((_ is C) x)` asks whether the constructor `C` made `x`. Telos finds `C` among the declarations.
+`((_ is C) x)` asks whether the constructor `C` made `x`, and `((_ update s) x y)` is `x` with the field `s` changed
+to `y`. Telos finds `C` and `s` among the declarations.
 -/
 
 namespace Noesis.TelosTesters
@@ -26,10 +27,18 @@ attribute [local instance] TelosTheories.style
 
 variable {W : Whole} {E : Env W} {l : Telos.Frontend.Elab.Scope} {xs : List Telos.Sexp} {rs : List Read}
 
-/-- `((_ is C) x)` -/
-theorem yields_tester {f c y : String} {is : List Telos.Sexp} {i : Item} {r : Read} {vs : List LogosTheories.Variable}
-    (hcanon : canon (unquote f) = "is") (hc : NameOk c y) (his : is = [.atom (unquote c)])
-    (hi : Tests W (entries E.globals E.commands (key y)) i) (hr : i.applyTo vs rs = some r)
+/-- What Telos does with the declaration of the index. -/
+def _root_.Noesis.TelosAtoms.Use.head : Use → Telos.Frontend.SmtOps.Head
+  | .tester => .tester
+  | .updater => .updater
+
+set_option maxRecDepth 4000 in
+theorem look_use (u : Use) : look u.word = [⟨u.word, 1, .exact u.arity, u.head⟩] := by cases u <;> rfl
+
+/-- `((_ is C) x)` and `((_ update s) x y)` -/
+theorem yields_use {u : Use} {f c y : String} {is : List Telos.Sexp} {i : Item} {r : Read} {vs : List LogosTheories.Variable}
+    (hcanon : canon (unquote f) = u.word) (hc : NameOk c y) (his : is = [.atom (unquote c)])
+    (hi : Serves W u (entries E.globals E.commands (key y)) i) (hr : i.applyTo vs rs = some r)
     {read : Telos.Frontend.Elab.Scope → (t : Telos.Sexp) → sizeOf t < sizeOf (Telos.Sexp.expr
       (.expr (.atom "_" :: .atom (unquote f) :: is) :: xs)) → M Node}
     {expand : (upto' : Nat) → upto' < E.commands → Telos.Frontend.Elab.Scope → Telos.Sexp → M Node}
@@ -55,7 +64,7 @@ theorem yields_tester {f c y : String} {is : List Telos.Sexp} {i : Item} {r : Re
     obtain ⟨h5, rfl⟩ := List.cons.inj h4
     obtain rfl := Telos.Sexp.atom.inj h5
     obtain rfl := eq_of_heq hread
-    rw [hcanon, opTable_look, look_is, ite_eq_right (by simp)]
+    rw [hcanon, opTable_look, look_use, ite_eq_right (by simp)]
     dsimp only
     refine yields_ite (fun h => absurd h (by simp [hsize])) fun _ => ?_
     refine hall.bind fun cs hcs => ?_
@@ -65,15 +74,24 @@ theorem yields_tester {f c y : String} {is : List Telos.Sexp} {i : Item} {r : Re
       unfold Telos.Frontend.Elab.opApp
       dsimp only
       rw [harray]
-      refine Yields.bind (x := Telos.Frontend.Elab.globalEntries E.commands (canon (unquote c)))
-        (by rw [hc.canon]; exact yields_globalEntries _) fun es hes => ?_
-      rw [hes, h1]
-      refine yields_ite (fun _ => yields_fail) fun _ => ?_
-      refine (yields_filterOne (P := (Shows · r)) ?_).bind fun ns hns => ?_
-      · have := h2 E hlen hcs hr
-        cases e <;> exact this
-      · obtain ⟨n, rfl, hn⟩ := hns
-        exact yields_pure hn
+      have hes : Yields E (Telos.Frontend.Elab.globalEntries E.commands (canon (unquote c))) (· = [e]) := by
+        rw [hc.canon, ← h1]
+        exact yields_globalEntries _
+      have h2 := h2 E hlen hcs hr
+      cases u
+      · refine hes.bind fun es hes => ?_
+        subst hes
+        refine yields_ite (fun _ => yields_fail) fun _ => ?_
+        refine (yields_filterOne (P := (Shows · r)) ?_).bind fun ns hns => ?_
+        · cases e <;> exact h2
+        · obtain ⟨n, rfl, hn⟩ := hns
+          exact yields_pure hn
+      · refine yields_ite (fun _ => yields_fail) fun _ => hes.bind fun es hes => ?_
+        subst hes
+        refine (yields_filterOne (P := (Shows · r)) ?_).bind fun ns hns => ?_
+        · cases e <;> exact h2
+        · obtain ⟨n, rfl, hn⟩ := hns
+          exact yields_pure hn
     · exact yields_throw
   · rename_i heq _
     exact absurd (List.cons.inj (Telos.Sexp.expr.inj heq)).1 (by simp)

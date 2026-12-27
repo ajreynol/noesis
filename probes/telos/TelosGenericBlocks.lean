@@ -490,7 +490,7 @@ theorem stands_selector (h : Family W x t k Ts) (i j : Nat)
 
 theorem tests_symbol (h : Family W x t k Ts) (i : Nat)
     (hm : ps = [] → ∃ T, W.final.instances[(t, k, ([] : List TypeNode))]? = some T) :
-    Tests W [(genericSymbols W t k ps).cons i] (operatorItem (instanceTerm Ts) 1 (.tester i)) := by
+    Serves W .tester [(genericSymbols W t k ps).cons i] (operatorItem (instanceTerm Ts) 1 (.tester i)) := by
   by_cases h0 : ps = []
   · obtain ⟨s, ds, h1, h2⟩ := made_member h (hm h0)
     unfold genericSymbols
@@ -500,6 +500,19 @@ theorem tests_symbol (h : Family W x t k Ts) (i : Nat)
   · unfold genericSymbols
     rw [ite_eq_right (by simpa using h0)]
     exact tests_constructor h i
+
+theorem updates_symbol (h : Family W x t k Ts) (i j : Nat)
+    (hm : ps = [] → ∃ T, W.final.instances[(t, k, ([] : List TypeNode))]? = some T) :
+    Serves W .updater [(genericSymbols W t k ps).sel i j] (operatorItem (instanceTerm Ts) 2 (.updater i j)) := by
+  by_cases h0 : ps = []
+  · obtain ⟨s, ds, h1, h2⟩ := made_member h (hm h0)
+    unfold genericSymbols
+    rw [h0, h1]
+    exact ⟨_, _, rfl, rfl, fun E _ _ _ _ _ hcs hr => Yields.map ((yields_mkApp _ _).mono fun m hm =>
+      ⟨m, rfl, hm ▸ (updaters_show h2 hcs hr :)⟩)⟩
+  · unfold genericSymbols
+    rw [ite_eq_right (by simpa using h0)]
+    exact updates_selector h i j
 
 theorem ascribes_symbol (h : Family W x t k Ts) (hl : W.listed = some is) {u : SmtLib.Syntax.Instance} (hu : u ∈ is) {T : SmtType}
     (h1 : LogosTheories.readSort u.sort = some T) (n i : Nat)
@@ -575,14 +588,22 @@ theorem generic_agrees (hl : W.listed = some is) (hB : NamesOk seen (plain B)) (
     have hd' : (plain B)[i]? = some d := by rw [List.getElem?_map, h1]; rfl
     obtain rfl := name (same h1 c.1 (atom_constructor hc)) h3.name
     refine ⟨i, d, j, c, hd', hc, ?_⟩
-    rcases h4 with h4 | h4 | h4 | ⟨u, hu, -, T, hT, h4, rfl⟩ | ⟨h4, rfl⟩
-    · exact .inl h4
-    · obtain ⟨k, hk⟩ := List.getElem?_of_mem h4
+    have hsel : ∀ {k : Nat} {z : String}, ss[k]? = some z → ∃ s : String × Sexp, c.2[k]? = some s ∧ z = nameOf s.1 := by
+      intro k z hk
       obtain ⟨a, h5, h6⟩ := DatatypeSyntax.forall_get (List.Forall₂.flip (forall_mapM h3.selectors)) hk
       rw [List.getElem?_map] at h5
       obtain ⟨s, h7, rfl⟩ := Option.map_eq_some_iff.mp h5
-      exact .inr (.inl ⟨k, s, h7, name (same h1 s.1 (atom_selector hc h7)) h6⟩)
-    · exact .inr (.inr (.inl h4))
+      exact ⟨s, h7, name (same h1 s.1 (atom_selector hc h7)) h6⟩
+    rcases h4 with h4 | h4 | ⟨k, z, hk, h4, rfl⟩ | ⟨u, hu, -, T, hT, h4, rfl⟩ | ⟨h4, rfl⟩
+    · exact .inl h4
+    · obtain ⟨k, hk⟩ := List.getElem?_of_mem h4
+      exact .inr (.inl ⟨k, (hsel hk).imp fun _ h => h⟩)
+    · obtain ⟨s, h7, rfl⟩ := hsel hk
+      refine .inr (.inr (.inl ⟨k, s, h7, h4, ?_⟩))
+      obtain ⟨ps', h5, h6⟩ := get hd'
+      obtain rfl : ps' = ps := by rw [h1] at h5; exact (Prod.mk.inj (Option.some.inj h5)).1.symm
+      rw [h6]
+      exact updates_symbol (family h1 h3.symbol h3.sorts) j k (hd.made i _ h1)
     · refine .inr (.inr (.inr (.inl ⟨u.name, h4, ?_⟩)))
       obtain ⟨ps', h5, h6⟩ := get hd'
       obtain rfl : ps' = ps := by rw [h1] at h5; exact (Prod.mk.inj (Option.some.inj h5)).1.symm

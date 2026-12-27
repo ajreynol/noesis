@@ -523,7 +523,7 @@ theorem inside_use {names : List String} (h : Inside E scope { items } {} taken)
   names := h.names
   operators := h.operators
   parts := h.parts
-  testers := h.testers
+  uses := h.uses
   ascribed := h.ascribed
   readable := h.readable
   terms := h.terms
@@ -627,7 +627,7 @@ theorem moves_macro (h : Top E real scope n items seen taken) {a x : String} {q 
   have hsame : Same E.commands E (declared E (keyed [(x', e)]) n scope X) :=
     h.same (by simpa using hfr) (by simp)
   refine Moves.steps (E' := declared E (keyed [(x', e)]) n scope X) ?_ (h.extendWith (new := [(x', e)]) n X (by simpa using hfr)
-    (by simp) (fun _ _ => rfl) (fun y _ hy => lookup_other (by simpa using hy)) ?_ (fun y hy j hj => .inl ?_) (fun y hy z j hj => .inl ?_)
+    (by simp) (fun _ _ => rfl) (fun y _ hy => lookup_other (by simpa using hy)) ?_ (fun _ y hy j hj => .inl ?_) (fun y hy z j hj => .inl ?_)
     h.closed h.inside.readable (by simp)
     (fun y hy => by simp [hy]) ?_)
   · refine (moves_bindNew hf).bind fun _ _ => ?_
@@ -637,7 +637,7 @@ theorem moves_macro (h : Top E real scope n items seen taken) {a x : String} {q 
     exact this
   · simp only [List.mem_singleton, forall_eq]
     exact .inr (.inr ⟨rfl, ⟨.inl (okBind_look hb hx), fun _ => rfl⟩, hsc, _, lookup_same, .inr ⟨_, _, _, _, rfl⟩⟩)
-  · rwa [lookup_other (testerName_ne hfr.name)] at hj
+  · rwa [lookup_other (use_ne hfr.name)] at hj
   · rwa [lookup_other (name_ascribed hfr.name).symm] at hj
   · simp only [List.mem_singleton, forall_eq]
     intro u ps re b he

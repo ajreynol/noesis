@@ -76,6 +76,9 @@ run_cmd do
       ("(assert (forall ((x Int)) (exists ((x Bool)) (forall ((x Int)) (= x x))))) (check-sat)", true),
       ("(assert (forall ((x Int)) (let ((y x)) (exists ((x Int)) (= x y))))) (check-sat)", false),
       ("(define-fun f ((x Int)) Bool (exists ((y Int)) (forall ((y Int)) (< x y)))) (assert (f 1)) (check-sat)", false),
+      (tree ++ " (declare-const x Tree) (assert (= ((_ update val) x 1) ((_ update kids) x nil))) (check-sat)", true),
+      ("(declare-datatype P ((p (|a,| Int)))) (declare-const x P) (assert (= (|a,| ((_ update |a,|) x 3)) 3)) (check-sat)", true),
+      ("(declare-datatype P ((p (a Int)))) (declare-const x P) (assert (= ((_ update a b) x 3) x)) (check-sat)", false),
       -- A function may have the name of an operator, if the sorts are simple and there are no datatypes.
       ("(declare-fun is (Int Int) Int) (declare-const x Int) (assert (= (is x 1) x)) (check-sat)", true),
       ("(declare-fun is (Int Real) Bool) (assert (is 1 2.0)) (check-sat)", true),
@@ -117,6 +120,8 @@ run_cmd do
       (list ++ "(declare-const x (Tuple (List Int) (List (Tuple Int Int)))) (assert (= ((_ tuple.select 0) x) (cons 1 nil))) (check-sat)", some 2),
       -- What does not depend on parameters needs no list.
       ("(declare-const x Int) (assert (> x 0)) (check-sat)", some 0),
+      (list ++ "(declare-const x (List Int)) (assert (= ((_ update hd) x 1) ((_ update tl) x x))) (check-sat)", some 1),
+      (nested "(f (P Int)) (g (P (P Int)))" ++ "(assert (= ((_ update x) (g e) (f e)) (g ((_ update g) e (g e))))) (check-sat)", some 4),
       -- Constructors with their sorts.
       (list ++ "(assert (= (cons 1 (as nil (List Int))) (as nil (List Int)))) (check-sat)", some 1),
       (list ++ "(assert (= ((as cons (List Int)) 1 (as nil (List Int))) (as nil (List Int)))) (check-sat)", some 1),

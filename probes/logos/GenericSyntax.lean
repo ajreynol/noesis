@@ -227,7 +227,8 @@ structure InstanceItems (is : List Instance) (rs : List RawGeneric) (new : List 
     (∃ i, (name, i) ∈ new ∧ Plain d c j Ts i) ∧
     ∀ k s, selectors[k]? = some s → (s, operatorItem (instanceTerm Ts) 1 (.selector j k)) ∈ new
   others : ∀ y i, (y, i) ∈ new → ∃ d ∈ rs, ∃ c j x Ts name selectors, Instantiates is d c j x Ts name selectors ∧
-    (y = name ∨ y ∈ selectors ∨ (∃ s, y = SmtLib.updaterName s) ∨
+    (y = name ∨ y ∈ selectors ∨
+      (∃ k s, selectors[k]? = some s ∧ y = SmtLib.updaterName s ∧ i = operatorItem (instanceTerm Ts) 2 (.updater j k)) ∨
       (∃ u ∈ is, u.symbol = x ∧ ∃ T, LogosTheories.sort u.sort = some T ∧ y = SmtLib.ascribedName name u.name ∧
         i = constructorItem (datatypeTerm T) c.2.length j) ∨
       y = SmtLib.testerName name ∧ i = operatorItem (instanceTerm Ts) 1 (.tester j))
@@ -251,7 +252,8 @@ theorem instance_constructor {d : RawGeneric} {e : Datatype × List Instance} (h
     {items : List (String × Item)} (hi : constructorItems (instanceTerm Ts) ((e.2.map (·.name)).zip Ts) c' j = some items) :
     ∃ x name selectors, Instantiates is d c j x Ts name selectors ∧ (∃ i, (name, i) ∈ items ∧ Plain d c j Ts i) ∧
       (∀ k s, selectors[k]? = some s → (s, operatorItem (instanceTerm Ts) 1 (.selector j k)) ∈ items) ∧
-      ∀ y i, (y, i) ∈ items → y = name ∨ y ∈ selectors ∨ (∃ s, y = SmtLib.updaterName s) ∨
+      ∀ y i, (y, i) ∈ items → y = name ∨ y ∈ selectors ∨
+        (∃ k s, selectors[k]? = some s ∧ y = SmtLib.updaterName s ∧ i = operatorItem (instanceTerm Ts) 2 (.updater j k)) ∨
         (∃ u ∈ is, u.symbol = x ∧ ∃ T, LogosTheories.sort u.sort = some T ∧ y = SmtLib.ascribedName name u.name ∧
           i = constructorItem (datatypeTerm T) c.2.length j) ∨
         y = SmtLib.testerName name ∧ i = operatorItem (instanceTerm Ts) 1 (.tester j) := by
@@ -288,9 +290,10 @@ theorem instance_constructor {d : RawGeneric} {e : Datatype × List Instance} (h
       exact ⟨u, h8, by simpa using h9, T, h7, h1.symm, hlen ▸ h2.symm⟩
     · exact .inr (.inr (.inr (.inr ⟨h1, h2⟩)))
     · simp only [List.not_mem_nil, or_false] at h1
-      rcases h1 with ⟨h1, -⟩ | ⟨h1, -⟩
-      · exact .inr (.inl (h1 ▸ List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp hs)))
-      · exact .inr (.inr (.inl ⟨s, h1⟩))
+      have hs := List.mk_mem_zipIdx_iff_getElem?.mp hs
+      rcases h1 with ⟨h1, -⟩ | ⟨h1, h2⟩
+      · exact .inr (.inl (h1 ▸ List.mem_of_getElem? hs))
+      · exact .inr (.inr (.inl ⟨k, s, hs, h1, h2⟩))
 
 theorem items_instances {rs : List RawGeneric} {block : List (Datatype × List Instance)} (h : List.Forall₂ (IsGeneric is) rs block)
     {new : List (String × Item)} (hn : instanceItems block = some new) : InstanceItems is rs new := by

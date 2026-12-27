@@ -96,9 +96,12 @@ def okIndexed (f : String) : Bool :=
   | some x => canon (unquote f) == x && indexedNames.contains x
   | none => false
 
-/-- `(_ is C)` -/
-def okTester (f : String) : List Sexp → Bool
-  | [.atom c] => symbolName f == some "is" && canon (unquote f) == "is" && (symbolName c).isSome && okName c
+/-- `(_ is C)` and `(_ update s)` -/
+def okUse (f : String) : List Sexp → Bool
+  | [.atom c] =>
+    match symbolName f with
+    | some x => canon (unquote f) == x && (x == "is" || x == "update") && (symbolName c).isSome && okName c
+    | none => false
   | _ => false
 
 /-- The sequence and the set without elements. -/
@@ -132,7 +135,7 @@ def okTerm (bound : Bound) : Sexp → Bool
     else if h = "as" then okEmpty args || okAscribed args
     else !specials.contains (unquote h) && okSymbol h && okTerms bound args
   | .expr (.expr (.atom u :: .atom f :: is) :: args) =>
-    (u == "_" && (okIndexed f || okTester f is) || u == "as" && okAscribed (.atom f :: is)) && okTerms bound args
+    (u == "_" && (okIndexed f || okUse f is) || u == "as" && okAscribed (.atom f :: is)) && okTerms bound args
   | _ => false
 
 def okTerms (bound : Bound) : List Sexp → Bool
@@ -532,7 +535,7 @@ theorem Inside.congr {l' : Telos.Frontend.Elab.Scope} (h : Inside E scope sc l b
     names := fun k hk => h.names k (by rwa [hm] at hk)
     operators := fun x hx hi => by rw [hm]; exact h.operators x hx hi
     parts := h.parts
-    testers := h.testers
+    uses := h.uses
     ascribed := h.ascribed
     readable := h.readable
     terms := fun k e he => h.terms k e (by rwa [h1] at he)
@@ -567,10 +570,10 @@ theorem Inside.view {E' : Env W} (h : Inside E scope sc l bound) (hs : Same E.co
       rw [show entries (E'.view E.commands).globals (E'.view E.commands).commands k = entries E.globals E.commands k from
         hs.entries _ (Nat.le_refl _) k] at he
       exact h.parts hf k e he
-    testers := fun x hx i hi => by
+    uses := fun u x hx i hi => by
       rw [show entries (E'.view E.commands).globals (E'.view E.commands).commands (key x) =
         entries E.globals E.commands (key x) from hs.entries _ (Nat.le_refl _) _]
-      exact h.testers x hx i hi
+      exact h.uses u x hx i hi
     ascribed := fun x hx y i hi => by
       rw [show entries (E'.view E.commands).globals (E'.view E.commands).commands (key x) =
         entries E.globals E.commands (key x) from hs.entries _ (Nat.le_refl _) _]
@@ -629,9 +632,9 @@ theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.
       rw [meanings_insert, ite_eq_right fun hk => hxy (key_inj ha.name hy' hk).symm]
       exact h.operators y hy' hy
   parts := h.parts
-  testers y hy j hj := by
-    rw [hs, List.lookup_cons, beq_eq_false_iff_ne.mpr (testerName_ne ha.name)] at hj
-    exact h.testers y hy j hj
+  uses u y hy j hj := by
+    rw [hs, List.lookup_cons, beq_eq_false_iff_ne.mpr (use_ne ha.name)] at hj
+    exact h.uses u y hy j hj
   ascribed y hy z j hj := by
     rw [hs, List.lookup_cons, beq_eq_false_iff_ne.mpr (name_ascribed ha.name).symm] at hj
     exact h.ascribed y hy z j hj
@@ -679,7 +682,7 @@ theorem Inside.binder {x : String} {T : TypeNode} {U : SmtType} {sc' : LogosTheo
     names := fun k hk => h.names k (by rwa [hm] at hk)
     operators := fun y hy h' => by rw [hm]; exact h.operators y hy (by rwa [hi] at h')
     parts := h.parts
-    testers := hi ▸ h.testers
+    uses := hi ▸ h.uses
     ascribed := hi ▸ h.ascribed
     readable := h.readable
     terms := fun k e he => h.terms k e (by rwa [h1] at he)
@@ -720,7 +723,7 @@ theorem Inside.close (h : Inside E scope sc l bound) : Inside E scope sc l bound
   names := h.names
   operators := h.operators
   parts := h.parts
-  testers := h.testers
+  uses := h.uses
   ascribed := h.ascribed
   readable := h.readable
   terms := h.terms
@@ -739,7 +742,7 @@ theorem Inside.outer {items : List (String × Item)} {taken : List String}
   names := h.names
   operators := h.operators
   parts := h.parts
-  testers := h.testers
+  uses := h.uses
   ascribed := h.ascribed
   readable := h.readable
   terms := h.terms

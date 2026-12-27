@@ -4,7 +4,7 @@ import TelosSorts
 # Telos reads the right datatypes
 
 After a command that declares datatypes without parameters, Telos and Noesis have the same for every
-name: the datatypes, their constructors and selectors, and the testers `(_ is C)`.
+name: the datatypes, their constructors and selectors, the testers `(_ is C)` and the updaters `(_ update s)`.
 -/
 
 namespace Noesis.TelosBlockCommands
@@ -259,7 +259,9 @@ structure ItemsOf (B : List RawDatatype) (sorts : List (String × List (List Sor
       (nameOf s.1, operatorItem (datatypeTerm T) 1 (.selector j k)) ∈ new
   others : ∀ y i, (y, i) ∈ new → ∃ (m : Nat) (d : RawDatatype) (j : Nat) (c : RawConstructor) (T : SmtType), B[m]? = some d ∧ d.2[j]? = some c ∧
     LogosTheories.sort (.datatype (nameOf d.1) sorts) = some T ∧
-      (y = nameOf c.1 ∨ (∃ (k : Nat) (s : String × Sexp), c.2[k]? = some s ∧ y = nameOf s.1) ∨ (∃ s, y = updaterName s) ∨
+      (y = nameOf c.1 ∨ (∃ (k : Nat) (s : String × Sexp), c.2[k]? = some s ∧ y = nameOf s.1) ∨
+        (∃ (k : Nat) (s : String × Sexp), c.2[k]? = some s ∧ y = updaterName (nameOf s.1) ∧
+          i = operatorItem (datatypeTerm T) 2 (.updater j k)) ∨
         (∃ z, y = ascribedName (nameOf c.1) z ∧ i = LogosTheories.constructorItem (datatypeTerm T) c.2.length j) ∨
         y = testerName (nameOf c.1) ∧ i = operatorItem (datatypeTerm T) 1 (.tester j))
 
@@ -317,7 +319,10 @@ theorem items_block {ms : SortScope} {block : List Datatype} {sorts : List (Stri
     · obtain ⟨s, hs, rfl⟩ := List.mem_map.mp h
       obtain ⟨k, hk⟩ := List.getElem?_of_mem hs
       exact .inr (.inl ⟨k, s, hk, rfl⟩)
-    · exact .inr (.inr (.inl h))
+    · obtain ⟨k, z, hk, rfl, h13⟩ := h
+      rw [List.getElem?_map] at hk
+      obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.mp hk
+      exact .inr (.inr (.inl ⟨k, s, hs, rfl, h13⟩))
     · exact .inr (.inr (.inr (.inl ⟨z, h, h12 ▸ h13⟩)))
     · exact .inr (.inr (.inr (.inr h)))
 
@@ -336,9 +341,11 @@ structure Agrees (W : Whole) (B : List RawDatatype) (S : Nat → Symbols) (mean 
   selector : ∀ i d, B[i]? = some d → ∀ j c k s, d.2[j]? = some c → c.2[k]? = some s → isPart ((S i).sel j k) = true ∧
     ∃ item, (nameOf s.1, item) ∈ new ∧ Stands W [(S i).sel j k] (some item)
   others : ∀ y item, (y, item) ∈ new → ∃ i d j c, B[i]? = some d ∧ d.2[j]? = some c ∧
-    (y = nameOf c.1 ∨ (∃ (k : Nat) (s : String × Sexp), c.2[k]? = some s ∧ y = nameOf s.1) ∨ (∃ s, y = updaterName s) ∨
+    (y = nameOf c.1 ∨ (∃ (k : Nat) (s : String × Sexp), c.2[k]? = some s ∧ y = nameOf s.1) ∨
+      (∃ (k : Nat) (s : String × Sexp), c.2[k]? = some s ∧ y = updaterName (nameOf s.1) ∧
+        Serves W .updater [(S i).sel j k] item) ∨
       (∃ z, y = ascribedName (nameOf c.1) z ∧ Ascribes W z [(S i).cons j] item) ∨
-        y = testerName (nameOf c.1) ∧ Tests W [(S i).cons j] item)
+        y = testerName (nameOf c.1) ∧ Serves W .tester [(S i).cons j] item)
 
 theorem part_other {e : Entry} (h : isPart e = true) : e.isSort = false ∧ ∀ u ps re b, e ≠ .macro u ps re b := by
   cases e <;> first | contradiction | exact ⟨rfl, fun _ _ _ _ h => by cases h⟩
@@ -381,7 +388,7 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hf : W.flat = f
   have hitem : ∀ {y i}, Name y → (y, i) ∈ new → ∃ e, (y, e) ∈ newIn B order S ∧ e.isSort = false := by
     intro y i hy hm
     obtain ⟨m, d, j, c, hd, hc, h1⟩ := ha.others y i hm
-    rcases h1 with rfl | ⟨k, s, hs, rfl⟩ | ⟨s, rfl⟩ | ⟨z, rfl, -⟩ | ⟨rfl, -⟩
+    rcases h1 with rfl | ⟨k, s, hs, rfl⟩ | ⟨k, s, -, rfl, -⟩ | ⟨z, rfl, -⟩ | ⟨rfl, -⟩
     · exact ⟨_, (mem_newIn ho).mpr ⟨m, d, hd, mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩,
         (part_other (ha.constructor m d hd j c hc).1).1⟩
     · exact ⟨_, (mem_newIn ho).mpr ⟨m, d, hd, mem_newOf.mpr (.inr ⟨j, c, hc, .inr ⟨k, s, hs, rfl, rfl⟩⟩)⟩,
@@ -425,7 +432,7 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hf : W.flat = f
       exact h4
     · cases h3.symm.trans (Option.some.inj hs')
   refine h.extendIn n _ hg (fun d hd => hfresh _ (hin hd)) (fun y hy => ?_) (fun y hn hy => ?_)
-    (fun ⟨y, e⟩ he => ?_) (fun y hy i hl => ?_) (fun y hy z i hl => ?_) (fun y s hs' => ?_) (fun y s hs' => ?_) (fun y => ?_)
+    (fun ⟨y, e⟩ he => ?_) (fun u y hy i hl => ?_) (fun y hy z i hl => ?_) (fun y s hs' => ?_) (fun y s hs' => ?_) (fun y => ?_)
     (fun _ h => h) fun ⟨y, e⟩ hd u ps re b he => ?_
   · rw [hs, ite_eq_right]
     intro h1
@@ -464,9 +471,9 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hf : W.flat = f
       obtain ⟨h2, i, h3, h4⟩ := ha.selector m d hm j c k s hj hk
       have h2 := (part_other h2).1
       exact .inr (.inr ⟨h2, allowed he, hother he h2, i, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, h4⟩)
-  · -- A tester.
+  · -- A tester or an updater.
     rw [lookup_append] at hl
-    cases h1 : new.reverse.lookup (testerName y) with
+    cases h1 : new.reverse.lookup (u.name y) with
     | none =>
       rw [h1] at hl
       exact .inl hl
@@ -475,14 +482,20 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hf : W.flat = f
       obtain rfl := Option.some.inj hl
       obtain ⟨m, d, j, c, hd', hc, h2⟩ := ha.others _ _ (List.mem_reverse.mp (mem_lookup h1))
       have hsame := hB.same d (List.mem_of_getElem? hd')
-      rcases h2 with h2 | ⟨k, s, hs', h2⟩ | ⟨s, h2⟩ | ⟨z, h2, -⟩ | ⟨h2, h3⟩
-      · exact absurd h2 (testerName_ne (hsame _ (atom_constructor hc)).name)
-      · exact absurd h2 (testerName_ne (hsame _ (atom_selector hc hs')).name)
-      · exact (tester_other h2).elim
-      · exact (tester_ascribed h2).elim
-      · obtain rfl := tester_inj h2
-        exact .inr ⟨_, (mem_newIn ho).mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩,
-          (part_other (ha.constructor m d hd' j c hc).1).1, h3⟩
+      rcases h2 with h2 | ⟨k, s, hs', h2⟩ | ⟨k, s, hs', h2, h3⟩ | ⟨z, h2, -⟩ | ⟨h2, h3⟩
+      · exact absurd h2 (use_ne (hsame _ (atom_constructor hc)).name)
+      · exact absurd h2 (use_ne (hsame _ (atom_selector hc hs')).name)
+      · cases u
+        · exact (tester_other h2).elim
+        obtain rfl := updater_inj h2
+        exact .inr ⟨_, (mem_newIn ho).mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inr ⟨k, s, hs', rfl, rfl⟩⟩)⟩,
+          (part_other (ha.selector m d hd' j c k s hc hs').1).1, h3⟩
+      · exact (use_ascribed h2).elim
+      · cases u
+        · obtain rfl := tester_inj h2
+          exact .inr ⟨_, (mem_newIn ho).mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩,
+            (part_other (ha.constructor m d hd' j c hc).1).1, h3⟩
+        · exact (tester_other h2.symm).elim
   · -- A constructor with its sort.
     rw [lookup_append] at hl
     cases h1 : new.reverse.lookup (ascribedName y z) with
@@ -494,7 +507,7 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hf : W.flat = f
       obtain rfl := Option.some.inj hl
       obtain ⟨m, d, j, c, hd', hc, h2⟩ := ha.others _ _ (List.mem_reverse.mp (mem_lookup h1))
       have hsame := hB.same d (List.mem_of_getElem? hd')
-      rcases h2 with h2 | ⟨k, s, hs', h2⟩ | ⟨s, h2⟩ | ⟨z', h2, h3⟩ | ⟨h2, -⟩
+      rcases h2 with h2 | ⟨k, s, hs', h2⟩ | ⟨k, s, -, h2, -⟩ | ⟨z', h2, h3⟩ | ⟨h2, -⟩
       · exact absurd h2.symm (name_ascribed (hsame _ (atom_constructor hc)).name)
       · exact absurd h2.symm (name_ascribed (hsame _ (atom_selector hc hs')).name)
       · exact (ascribed_updater h2).elim
@@ -596,10 +609,13 @@ theorem plain_agrees {sorts : List (String × List (List SortExpr))} {new : List
     exact .inl ⟨_, rfl, rfl, Part.acts (.selector _ _ _) fun _ hcs hr => selector_shows hcs hr⟩
   · obtain ⟨m, d, j, c, T, hd, hc, hs, h2⟩ := hi.others y item hy
     refine ⟨m, d, j, c, hd, hc, ?_⟩
-    rcases h2 with h2 | h2 | h2 | ⟨z, h2, rfl⟩ | ⟨h2, rfl⟩
+    rcases h2 with h2 | h2 | ⟨k, s, hk, h2, rfl⟩ | ⟨z, h2, rfl⟩ | ⟨h2, rfl⟩
     · exact .inl h2
     · exact .inr (.inl h2)
-    · exact .inr (.inr (.inl h2))
+    · refine .inr (.inr (.inl ⟨k, s, hk, h2, ?_⟩))
+      rw [← hsort hd hs]
+      exact ⟨_, _, rfl, rfl, fun E _ _ _ _ _ hcs hr => Yields.map ((yields_mkApp _ _).mono fun m hm =>
+        ⟨m, rfl, hm ▸ (updater_shows hcs hr :)⟩)⟩
     · refine .inr (.inr (.inr (.inl ⟨z, h2, ?_⟩)))
       rw [← hsort hd hs]
       exact ⟨_, rfl, fun E T block _ _ => constructs_item _ _⟩

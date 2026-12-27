@@ -1,11 +1,12 @@
 import TelosTyping
+import TelosTuples
 import DatatypeSyntax
 import TelosProofs.Core.Node.CheckedDatatype
 
 /-!
-# Constructors, selectors and testers
+# Constructors, selectors, testers and updaters
 
-Telos's node for a constructor, a selector or a tester applied to arguments has the term that
+Telos's node for one of these applied to arguments has the term that
 Noesis builds, if the node has a type. The arguments then have the sorts of the fields, so Noesis
 casts none of them.
 -/
@@ -186,6 +187,48 @@ theorem right_tester (i : Nat) : Right (datatypeTerm (TypeNode.datatype s d).asT
     rw [TypeNode.reserved hu]
     rfl
 
+theorem update_type {t : TypeNode} {i j : Nat} {ts : List TypeNode} {T : TypeNode}
+    (h : (Node.Checked.datatypeApp .APPLY_UPDATER (.dtSel t i j) ts).type? = some T) :
+    ∃ v, ts = [t, v] ∧ t.valid = true := by
+  unfold Node.Checked.datatypeApp at h
+  split at h <;> try contradiction
+  rename_i h1
+  split at h <;> try contradiction
+  rename_i h2
+  simp only [Telos.Const.dtSel.injEq] at h1
+  simp only [Bool.and_eq_true, beq_iff_eq] at h2
+  obtain ⟨⟨rfl, h3⟩, -⟩ := h2
+  obtain ⟨rfl, -⟩ := h1
+  exact ⟨_, rfl, h3⟩
+
+theorem right_updater (i j : Nat) : Right (datatypeTerm (TypeNode.datatype s d).asTy (.updater i j))
+    (fun cs => some (part .APPLY_UPDATER (.dtSel (.datatype s d) i j) cs)) := by
+  intro cs Ts n T t ha hn hT ht
+  obtain rfl := Option.some.inj hn
+  obtain ⟨ts, h1, h2⟩ := part_type (by decide) hT
+  obtain rfl := types_eq ha h1
+  obtain ⟨v, rfl, hv⟩ := update_type h2
+  obtain _ | ⟨-, _ | ⟨-, h5⟩⟩ := ha
+  cases h5
+  rename_i a b
+  have hu := (TypeNode.valid_decl hv).1
+  rw [datatype_asTy] at ht
+  simp only [datatypeTerm, LogosTheories.updateTerm, Sorts, Terms, List.map_cons, List.map_nil] at ht
+  split at ht <;> try contradiction
+  rename_i hc
+  obtain rfl := Option.some.inj ht
+  refine ⟨?_, by simp⟩
+  rw [part, toSmt_app]
+  have : (Op.node .APPLY_UPDATER (.const (.dtSel (.datatype s d) i j))).eoShape =
+      .spine (.UOp1 .update (.DtSel (native_string_lit s) d.toEo i j)) (.exactly 2) := by
+    simp [Op.eoShape, Telos.nodeEoShape, Node.toEo, Telos.Const.toEo]
+  rw [this, Telos.AppShape.toEo]
+  simp only [Telos.Arity.accepts, List.map_cons, List.map_nil, List.length_cons, List.length_nil, Nat.zero_add,
+    List.foldl_cons, List.foldl_nil]
+  change __eo_to_smt_updater (native_ite (__eo_to_smt_reserved_datatype_name _) _ _) _ _ = _
+  rw [TypeNode.reserved hu]
+  exact TelosTuples.updater_smt _ _ (List.getElem?_eq_some_iff.mp hc.2).1
+
 /-! ## What Noesis reads -/
 
 variable {cs : List Node} {rs : List Read} {k : Nat} {r : Read}
@@ -204,6 +247,11 @@ theorem tester_shows {i : Nat} (hcs : List.Forall₂ Shows cs rs)
     (hr : build (datatypeTerm (TypeNode.datatype s d).asTy (.tester i)) rs k = some r) :
     Shows (part .APPLY_TESTER (.dtCons (.datatype s d) i) cs) r :=
   build_shows (datatype_builds _ _) (right_tester i) (part_typed (by decide)) hcs rfl hr
+
+theorem updater_shows {i j : Nat} (hcs : List.Forall₂ Shows cs rs)
+    (hr : build (datatypeTerm (TypeNode.datatype s d).asTy (.updater i j)) rs k = some r) :
+    Shows (part .APPLY_UPDATER (.dtSel (.datatype s d) i j) cs) r :=
+  build_shows (datatype_builds _ _) (right_updater i j) (part_typed (by decide)) hcs rfl hr
 
 /-! ## Datatypes with parameters
 
@@ -258,6 +306,16 @@ theorem right_testers (hT : (TypeNode.datatype s d).asTy ∈ Ts) (i : Nat) : Rig
   obtain ⟨rfl, -⟩ := one_type (.inr ⟨rfl, i, rfl⟩) h2
   simp [LogosTheories.usable, Sorts]
 
+theorem right_updaters (hT : (TypeNode.datatype s d).asTy ∈ Ts) (i j : Nat) : Right (LogosTheories.instanceTerm Ts (.updater i j))
+    (fun cs => some (part .APPLY_UPDATER (.dtSel (.datatype s d) i j) cs)) := by
+  intro cs Us n T t ha hn hn' ht
+  refine right_updater i j ha hn hn' (instance_term hT ?_ ht)
+  obtain rfl := Option.some.inj hn
+  obtain ⟨ts, h1, h2⟩ := part_type (by decide) hn'
+  obtain rfl := types_eq ha h1
+  obtain ⟨v, rfl, -⟩ := update_type h2
+  simp [LogosTheories.usable, Sorts]
+
 theorem instance_builds (Ts : List SmtType) (op : SmtLib.DatatypeOp) (M : SmtModel) :
     ∃ m, LogosTheories.Builds M m (LogosTheories.instanceTerm Ts op) :=
   ⟨_, LogosTheories.instance_agrees M Ts op⟩
@@ -276,5 +334,10 @@ theorem testers_show {i : Nat} (hT : (TypeNode.datatype s d).asTy ∈ Ts) (hcs :
     (hr : build (LogosTheories.instanceTerm Ts (.tester i)) rs k = some r) :
     Shows (part .APPLY_TESTER (.dtCons (.datatype s d) i) cs) r :=
   build_shows (instance_builds _ _) (right_testers hT i) (part_typed (by decide)) hcs rfl hr
+
+theorem updaters_show {i j : Nat} (hT : (TypeNode.datatype s d).asTy ∈ Ts) (hcs : List.Forall₂ Shows cs rs)
+    (hr : build (LogosTheories.instanceTerm Ts (.updater i j)) rs k = some r) :
+    Shows (part .APPLY_UPDATER (.dtSel (.datatype s d) i j) cs) r :=
+  build_shows (instance_builds _ _) (right_updaters hT i j) (part_typed (by decide)) hcs rfl hr
 
 end Noesis.TelosDatatypes

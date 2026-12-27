@@ -54,6 +54,9 @@ theorem tester_ascribed {x y z : String} (h : SmtLib.testerName x = SmtLib.ascri
 theorem tester_inj {x y : String} (h : SmtLib.testerName x = SmtLib.testerName y) : x = y :=
   (String.append_right_inj "is|").mp h
 
+theorem updater_inj {x y : String} (h : SmtLib.updaterName x = SmtLib.updaterName y) : x = y :=
+  (String.append_right_inj _).mp h
+
 theorem ascribed_updater {x y z : String} (h : SmtLib.ascribedName x y = SmtLib.updaterName z) : False := by
   have := congrArg (·.toList.head?) h
   simp [SmtLib.ascribedName, SmtLib.updaterName] at this

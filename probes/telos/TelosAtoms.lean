@@ -133,6 +133,48 @@ def testEntry (args : Array Node) : Entry → M (Option Node)
     some <$> Telos.Frontend.Elab.mkApp (.node .APPLY_TESTER (← Telos.Frontend.Elab.instOp T i none)) args
   | _ => pure none
 
+/-- What Telos makes of the declaration `e` of `s` for `(_ update s)`. -/
+def updateEntry (args : Array Node) : Entry → M (Option Node)
+  | .sel _ _ _ op => some <$> Telos.Frontend.Elab.mkApp (.node .APPLY_UPDATER op) args
+  | .psel t k i j => do
+    let T ← Telos.Frontend.Elab.instanceOfArg t k args[0]!
+    some <$> Telos.Frontend.Elab.mkApp (.node .APPLY_UPDATER (← Telos.Frontend.Elab.instOp T i (some j))) args
+  | _ => pure none
+
+/-- What has the name of a declared symbol as an index: `(_ is C)` for a constructor and `(_ update s)` for a
+selector. -/
+inductive Use
+  | tester
+  | updater
+
+def Use.word : Use → String
+  | .tester => "is"
+  | .updater => "update"
+
+def Use.arity : Use → Nat
+  | .tester => 1
+  | .updater => 2
+
+/-- The name that Noesis has for it. -/
+def Use.name : Use → String → String
+  | .tester => SmtLib.testerName
+  | .updater => SmtLib.updaterName
+
+theorem use_ne {u : Use} {x y : String} (hx : Name x) : u.name y ≠ x := by
+  cases u
+  · exact testerName_ne hx
+  · exact (name_updater hx).symm
+
+theorem use_ascribed {u : Use} {x y z : String} (h : u.name x = SmtLib.ascribedName y z) : False := by
+  cases u
+  · exact tester_ascribed h
+  · exact ascribed_updater h.symm
+
+/-- What Telos makes of the declaration `e` of the index. -/
+def Use.entry (args : Array Node) : Use → Entry → M (Option Node)
+  | .tester => testEntry args
+  | .updater => updateEntry args
+
 /-! ### Definitions with parameters
 
 Telos keeps the text of the body, and reads it where the function is applied: after the commands
@@ -220,10 +262,11 @@ def Stands (W : Whole) (es : List Entry) : Option Item → Prop
 def Clash (W : Whole) (x : String) (e : Entry) : Prop :=
   W.flat = true ∧ ∃ k y F, e = .term (.var y F) ∧ Takes k F ∧ clashes (key x) k = true
 
-/-- `(_ is C)` is the tester of the constructor that Telos has for `C`. -/
-def Tests (W : Whole) (es : List Entry) (i : Item) : Prop :=
-  ∃ e f, es = [e] ∧ i = .function 1 f ∧ ∀ (E : Env W) {vs cs rs r}, rs.length = 1 → List.Forall₂ Shows cs rs →
-    f vs rs = some r → Yields E (testEntry cs.toArray e) fun o => ∃ n, o = some n ∧ Shows n r
+/-- `(_ is C)` is the tester of the constructor that Telos has for `C`, and `(_ update s)` the updater of the selector
+that it has for `s`. -/
+def Serves (W : Whole) (u : Use) (es : List Entry) (i : Item) : Prop :=
+  ∃ e f, es = [e] ∧ i = .function u.arity f ∧ ∀ (E : Env W) {vs cs rs r}, rs.length = u.arity → List.Forall₂ Shows cs rs →
+    f vs rs = some r → Yields E (u.entry cs.toArray e) fun o => ∃ n, o = some n ∧ Shows n r
 
 /-- The operator `op` of a constructor, applied to what stands for some arguments, stands for what Noesis's `i`
 gives for them. -/
@@ -292,8 +335,8 @@ structure InScope (E : Env W) (scope : SortScope) (sc : LogosTheories.Scope) (l 
   operators : ∀ x, Name x → sc.items.lookup x ≠ none →
     look (key x) = [] ∨ ∃ e, meanings E l (key x) = [e] ∧ Clash W x e
   parts : W.flat = true → ∀ k, ∀ e ∈ entries E.globals E.commands k, isPart e = false
-  testers : ∀ x, Name x → ∀ i, sc.items.lookup (SmtLib.testerName x) = some i →
-    Tests W (entries E.globals E.commands (key x)) i
+  uses : ∀ u x, Name x → ∀ i, sc.items.lookup (Use.name u x) = some i →
+    Serves W u (entries E.globals E.commands (key x)) i
   ascribed : ∀ x, Name x → ∀ y i, sc.items.lookup (SmtLib.ascribedName x y) = some i →
     Ascribes W y (entries E.globals E.commands (key x)) i
   /-- The sorts of the declared datatypes have a meaning. -/
