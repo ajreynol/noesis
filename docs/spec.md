@@ -948,35 +948,35 @@ may have one argument.
 **Coverage.** This counts how often the terms are proved equal or the comparison succeeds. It does not
 test the theorems: where neither holds, Noesis gives no answer. On 2026-12-26
 [`coverage.py`](../probes/logos/coverage.py) compared the readings on cvc5's `regress0` and
-`regress1` at `94cdee7037`. They have 3,247 problems of up to 300 kB with one query, no `push`,
-`pop` or `reset`, and an expected answer of `sat` or `unsat`. The safe mode of cvc5 1.5.0 accepts
-2,263 of them without the options that a test gives on its command line, and only those count.
+`regress1` at `94cdee7037`. They have 3,213 problems of up to 300 kB with one query, no `push`,
+`pop`, `reset` or `:named`, and an expected answer of `sat` or `unsat`. The safe mode of cvc5 1.5.0 accepts
+2,237 of them without the options that a test gives on its command line, and only those count.
 With Telos `cfd11ed`, on 2026-12-27:
 
 | result | files |
 | --- | ---: |
 | Telos is proved to read the same terms as Noesis | 2,131 |
-| Noesis and Telos read the same terms | 82 |
+| Noesis and Telos read the same terms | 61 |
 | neither reads the file | 18 |
-| only Noesis refuses the file | 32 |
+| only Noesis refuses the file | 27 |
 
 In the second row Noesis compared the terms, because the proof does not cover the file. This measures
 reading. It does not say that Telos decides those problems.
 
-For Kairos, cvc5 1.5.0 in safe mode gave proofs, within three seconds each, of 1,169 of the
-1,259 problems that are `unsat`. **Kairos and Noesis verified 1,052 of them against the
+For Kairos, cvc5 1.5.0 in safe mode gave proofs, within three seconds each, of 1,154 of the
+1,242 problems that are `unsat`. **Kairos and Noesis verified 1,040 of them against the
 original text.**
 
 | result | proofs |
 | --- | ---: |
-| verified | 1,052 |
-| Kairos rejects the proof or cannot read it | 38 |
+| verified | 1,040 |
+| Kairos rejects the proof or cannot read it | 35 |
 | Noesis and Kairos read the problem differently | 31 |
 | the proof uses `trust`, which Kairos does not have | 29 |
 | Noesis refuses the problem | 16 |
 | the check did not finish in 30 seconds | 3 |
 
-- **Rejected.** In 21 of the 38, the problem has an `and` or `or` with one argument, such
+- **Rejected.** In 21 of the 35, the problem has an `and` or `or` with one argument, such
   as `(and p)`, and the proof assumes `p`. In two, cvc5 prints a quoted symbol without
   its quotes. Two use the rule `str-replace-one-pre`, which cvc5 and Logos both changed after
   cvc5 1.5.0.
@@ -986,11 +986,11 @@ original text.**
   `regress0/quantifiers/dd.sparknacl-stream-bv-var-elim.smt2`, a bound variable has the
   name of a sort. Kairos follows Ethos, which supports neither.
 - **Not finished.** Two proofs are over 11 MB, and cvc5 needs about three seconds for one of
-  them, so some runs have 1,168 proofs. The third,
+  them, so some runs have 1,153 proofs. The third,
   `regress0/strings/sub-matching-unsat-24.smt2`, compares strings of 54,456 and 235,278
   characters.
 
-cvc5's own regressions exclude 44 of these 117 failures from checks against the problem
+cvc5's own regressions exclude 41 of these 114 failures from checks against the problem
 ([cvc5 #13333](https://github.com/cvc5/cvc5/pull/13333)). An older cvc5, `a307c0f79e`, uses rules
 that Kairos does not have more often, and derives the equation of a definition by `refl`. Kairos
 rejects that, because to it the defined symbol is a new one.
@@ -1129,13 +1129,12 @@ The proof follows Telos through the text:
   the terms. In these texts this only writes out the defined sorts, and the assertions come out in
   their order. What it reads after the `check-sat` adds no assertion and changes none.
 
-**Coverage.** The proof covers 2,131 of the 2,213 files above that both read. In 34 of them the text
+**Coverage.** The proof covers 2,131 of the 2,192 files above that both read. In 34 of them the text
 declares a sort or datatype with parameters. This is the first thing that it does not cover in the other
-82:
+61:
 
 | not covered | files |
 | --- | ---: |
-| `:named` | 21 |
 | a declared name that a theory or another declaration has, such as `is` or `Set` | 20 |
 | a pattern with a term that the body does not have | 18 |
 | `(_ update s)` | 7 |
@@ -1253,23 +1252,22 @@ The proof has these parts:
 - [`EremosCommands.lean`](../probes/eremos/EremosCommands.lean): so the terms of the whole text are.
 
 **Coverage.** This covers Booleans, integers, reals, bit-vectors, strings, regular expressions, arrays,
-datatypes, declared sorts, functions and quantifiers. On the 2,263 problems above, with Eremos `c5f62ce`:
+datatypes, declared sorts, functions and quantifiers. On the 2,237 problems above, with Eremos `c5f62ce`:
 
 | result | files |
 | --- | ---: |
-| Eremos is proved to read the same terms as Noesis | 1,823 |
-| Noesis and Eremos read the same terms | 1 |
-| neither reads the file | 370 |
-| only Noesis refuses the file | 8 |
+| Eremos is proved to read the same terms as Noesis | 1,807 |
+| neither reads the file | 365 |
+| only Noesis refuses the file | 4 |
 | only Eremos refuses the file | 60 |
 | the terms differ, so Noesis refuses | 1 |
 
-In the second row Noesis compared the terms. That file has a `distinct` with annotations. Of the 370 files,
-195 have a sort with arguments, such as a sequence or a set, and 32 a datatype with parameters. Of the 60, 37
+So the proof covers every file that both read. Of the 365 files,
+191 have a sort with arguments, such as a sequence or a set, and 32 a datatype with parameters. Of the 60, 37
 have a regular expression that depends on a term.
 
-On these 1,824, `solve` with a limit of 20,000 steps **answered 1,567 for the original
-text**: 840 `unsat` and 727 `sat`. It gave `unknown` for 255, and two did not finish
+On these 1,807, `solve` with a limit of 20,000 steps **answered 1,554 for the original
+text**: 834 `unsat` and 720 `sat`. It gave `unknown` for 251, and two did not finish
 within 30 seconds. Four of the `sat` answers are for files that have cvc5 use a smaller alphabet than SMT-LIB's,
 with its option `strings-alpha-card`. Their `unsat` is not an answer for the text. No other answer contradicts
 the one that cvc5's file states.
@@ -1346,7 +1344,7 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
    goes away. The order is by how much is in the way, which is set out in the
    [upstream requests](upstream-requests.md#parsers-that-lean-can-reason-about):
    - **Eremos.** [This is proved](#eremos) for most texts, also with definitions, datatypes and strings, and
-     for 1,823 of the 1,824 regressions that Eremos and Noesis both read. Where the theorem holds, `solve` no
+     for all 1,807 regressions that Eremos and Noesis both read. Where the theorem holds, `solve` no
      longer compares.
    - **Kairos and Logos.** Kairos translates a problem to Eunoia, and Logos's parser, of about
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.

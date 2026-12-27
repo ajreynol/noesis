@@ -12,8 +12,8 @@ where the proof about its parser covers the file. For Kairos it asks cvc5 for pr
 mode and checks them against the original text. It prints tables in Markdown, with a cause for
 each kind of failure.
 
-Only problems that cvc5 accepts in safe mode count, with one query, no `push`, `pop` or `reset`,
-and one expected answer of `sat` or `unsat`. The answer comes from an `; EXPECT:` line, as in cvc5's regressions, or else
+Only problems that cvc5 accepts in safe mode count, with one query, no `push`, `pop`, `reset` or
+`:named`, and one expected answer of `sat` or `unsat`. The answer comes from an `; EXPECT:` line, as in cvc5's regressions, or else
 from `:status`. Options that a cvc5 regression gives on its `COMMAND-LINE` are not used. The answer of a file
 that sets `strings-alpha-card` is not checked, since that option gives cvc5 an alphabet that is not SMT-LIB's.
 """
@@ -43,12 +43,14 @@ SAFE = ['--safe-mode=safe', '--dump-proofs', '--dag-thresh=0', '--proof-print-re
 # Problems
 
 def scan(text):
-    """The names of the commands, and whether an `and` or `or` has one argument."""
-    commands, short, open_lists = [], False, []
+    """The names of the commands, whether an `and` or `or` has one argument, and whether there is
+    a `:named`, which is out of Noesis's scope."""
+    commands, short, named, open_lists = [], False, False, []
     for match in TOKEN.finditer(text):
         token = match[0]
         if token[0] == ';':
             continue
+        named |= token == ':named'
         if token == ')':
             if open_lists:
                 head, size = open_lists.pop()
@@ -62,7 +64,7 @@ def scan(text):
             open_lists[-1][1] += 1
         if token == '(':
             open_lists.append([None, 0])
-    return commands, short
+    return commands, short, named
 
 
 def expected(text):
@@ -88,8 +90,8 @@ def select_problems(directories):
             answer = expected(text)
             if answer is None:
                 continue
-            commands, _ = scan(text)
-            if commands.count('check-sat') == 1 and not {
+            commands, _, named = scan(text)
+            if not named and commands.count('check-sat') == 1 and not {
                     'push', 'pop', 'check-sat-assuming', 'reset', 'reset-assertions'} & set(commands):
                 problems[path] = answer
     return problems
