@@ -65,6 +65,8 @@ private def unsatCases : List (String × String) := [
   ("two instances", lists ++ " (declare-const x (List Int)) (declare-const y (List Bool))
     (assert (= x (cons 1 (as nil (List Int))))) (assert (= y (cons true (as nil (List Bool)))))
     (assert (= (head x) 2)) (assert (head y))"),
+  ("applied constructor of an instance", lists ++ " (declare-const x (List Int))
+    (assert (distinct ((as cons (List Int)) 1 x) (cons 1 x)))"),
   ("instance of an instance", lists ++ " (declare-const x (List (List Int)))
     (assert (= x (cons (cons 1 (as nil (List Int))) (as nil (List (List Int))))))
     (assert (= (head (head x)) 2))"),

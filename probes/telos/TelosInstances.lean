@@ -53,7 +53,7 @@ structure Fit (is : List Instance) (f : State) : Prop where
   count : f.instCount = f.instances.size
   listed : ∀ a As T, Made f a As T → Proper T ∧ ∃ i ∈ is, Name i.symbol ∧ a = canon (unquote ("|" ++ i.symbol ++ "|")) ∧
     i.args.mapM readSort = some (As.map TypeNode.asTy) ∧ readSort i.sort = some T.asTy
-  reads : ∀ i ∈ is, ∃ Us, i.args.mapM readSort = some Us
+  reads : ∀ i ∈ is, (∃ Us, i.args.mapM readSort = some Us) ∧ ∃ U, readSort i.sort = some U
   datatypes : ∀ (k : Nat × Nat × List TypeNode) T, f.instances[k]? = some T → ∃ s ds, T = .datatype s ds
   /-- One symbol makes one sort of the same sorts. -/
   once : ∀ i ∈ is, ∀ j ∈ is, i.symbol = j.symbol → i.args.mapM readSort = j.args.mapM readSort → i = j
@@ -222,7 +222,7 @@ theorem fits_ok {is : List Instance} {f : State} (h : fits is f = true) : Fit is
       subst ha
       exact has_ok he this
   · obtain ⟨e, -, h8⟩ := (entries_mem he).2 i hi
-    exact ⟨_, (entry_reads h8).2.1⟩
+    exact ⟨⟨_, (entry_reads h8).2.1⟩, _, (entry_reads h8).2.2⟩
   · have := List.all_eq_true.mp h0 _ (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hT)
     dsimp only at this
     split at this <;> first | contradiction | exact ⟨_, _, rfl⟩

@@ -194,37 +194,6 @@ theorem step_term {t : Telos.Sexp} {P : Node → Prop} (hc : E.now = E.commands)
 
 /-! ## The scripts that the theorem covers -/
 
-/-- What Telos rewrites in a term does not occur here. -/
-def still : Sexp → Bool
-  | .atom a => unquote a == a && a != "as" && !a.startsWith "is-"
-  | .expr xs => stillAll xs
-where
-  stillAll : List Sexp → Bool
-    | [] => true
-    | x :: xs => still x && stillAll xs
-
-/-- `(! t …)` occurs only as the body of a quantifier, `(as c S)` only for a sequence or set without
-elements, `(is-C t)` not at all, and what is not a name does not become one. Telos rewrites the first
-three elsewhere before it reads a term. -/
-def clean : Sexp → Bool
-  | .atom _ => true
-  | .expr xs => (cleanHead xs && cleanAll xs) || cleanNotes xs
-where
-  cleanHead : List Sexp → Bool
-    | [] => true
-    | .atom h :: ys => (h == "as" && ascribed ys) || (unquote h != "as" && unquote h != "!" && !h.startsWith "is-")
-    | .expr ys :: _ => match conv (.expr ys) with | .atom _ => false | _ => true
-  ascribed : List Sexp → Bool
-    | [.atom f, .expr ys] => empties.contains f && still (.expr ys)
-    | _ => false
-  cleanNotes : List Sexp → Bool
-    | [.atom q, .expr (.expr v :: vs), .expr (.atom "!" :: t :: as)] =>
-      (q == "forall" || q == "exists") && clean (.expr (.expr v :: vs)) && clean t && cleanAll as
-    | _ => false
-  cleanAll : List Sexp → Bool
-    | [] => true
-    | x :: xs => clean x && cleanAll xs
-
 /-- Whether the theorem covers a block with parameters, and the names declared after it. -/
 def okGenerics (generic : Bool) (seen taken : List String) (B : List RawGeneric) : Option (List String × List String) :=
   if generic && B.any (fun d => !d.1.isEmpty) && okNames seen (plain B) then some (blockNames (plain B) ++ seen, taken) else none
@@ -233,15 +202,15 @@ def okGenerics (generic : Bool) (seen taken : List String) (B : List RawGeneric)
 that the bodies of the definitions with parameters bind. `generic` says whether there are sorts that take sorts. -/
 def okCommand (generic : Bool) (seen taken : List String) : Sexp → Option (List String × List String)
   | .expr [.atom "declare-const", .atom a, y] =>
-    if okSort y && clean y then (okNew seen a).map fun x => (x :: seen, taken) else none
+    if okSort y then (okNew seen a).map fun x => (x :: seen, taken) else none
   | .expr [.atom "declare-fun", .atom a, .expr ys, y] =>
-    if okSorts ys && okSort y && clean (.expr ys) && clean y && same (conv (.expr ys)) (.expr (ys.map conv)) then
+    if okSorts ys && okSort y && same (conv (.expr ys)) (.expr (ys.map conv)) then
       (okNew seen a).map fun x => (x :: seen, taken) else none
   | .expr [.atom "define-const", .atom a, y, t] | .expr [.atom "define-fun", .atom a, .expr [], y, t] =>
-    if okSort y && okResult y && okTerm taken t && clean y && clean t then
+    if okSort y && okResult y && okTerm taken t then
       (okNew seen a).map fun x => (x :: seen, taken) else none
   | .expr [.atom "define-fun", .atom a, .expr (q :: qs), y, t] =>
-    if okParams (q :: qs) && okSort y && okResult y && okTerm taken t && clean (.expr (q :: qs)) && clean y && clean t then
+    if okParams (q :: qs) && okSort y && okResult y && okTerm taken t then
       (okNew seen a).map fun x => (x :: seen, quantified t ++ taken) else none
   | .expr [.atom "declare-sort", .atom a, .atom k] =>
     if (generic || k == "0") && (numeralValue k).isSome then
@@ -250,25 +219,25 @@ def okCommand (generic : Bool) (seen taken : List String) : Sexp → Option (Lis
   | .expr [.atom "declare-datatype", .atom a, .expr cs] =>
     match rawConstructors cs with
     | some cs' =>
-      if same (conv (.expr cs)) (bodySexp (toTelos (a, cs'))) && clean (.expr cs) then
+      if same (conv (.expr cs)) (bodySexp (toTelos (a, cs'))) then
         (okBlock seen [(a, cs')]).map (·, taken) else none
     | none => (rawBody a (.expr cs)).bind fun d =>
-      if same (conv (.expr cs)) (genericSexp d) && clean (.expr cs) then okGenerics generic seen taken [d] else none
+      if same (conv (.expr cs)) (genericSexp d) then okGenerics generic seen taken [d] else none
   | .expr [.atom "declare-datatypes", .expr ds, .expr bodies] =>
     match rawBodies ds bodies with
     | some B =>
       if same (conv (.expr ds)) (.expr ((telosNames B).map fun x => .expr [.atom x, .atom "0"])) &&
-          same (conv (.expr bodies)) (.expr ((B.map toTelos).map bodySexp)) && clean (.expr ds) && clean (.expr bodies) then
+          same (conv (.expr bodies)) (.expr ((B.map toTelos).map bodySexp)) then
         (okBlock seen B).map (·, taken)
       else none
     | none => (rawFamily ds bodies).bind fun B =>
-      if same (conv (.expr ds)) (.expr (B.map headSexp)) && same (conv (.expr bodies)) (.expr (B.map genericSexp)) &&
-          clean (.expr ds) && clean (.expr bodies) then okGenerics generic seen taken B
+      if same (conv (.expr ds)) (.expr (B.map headSexp)) && same (conv (.expr bodies)) (.expr (B.map genericSexp)) then
+        okGenerics generic seen taken B
       else none
   | .expr [.atom "set-logic", .atom l] =>
     if seen.isEmpty && SmtLib.Syntax.realLogic l == telosReal (unquote l) then some (seen, taken) else none
   | .expr (.atom "set-option" :: _) | .expr (.atom "set-info" :: _) => some (seen, taken)
-  | .expr [.atom "assert", y] => if okTerm taken y && clean y then some (seen, taken) else none
+  | .expr [.atom "assert", y] => if okTerm taken y then some (seen, taken) else none
   | _ => none
 
 /-- The commands before the `check-sat` are covered. There may be any after it. -/
@@ -287,46 +256,42 @@ def before : List Sexp → List Sexp
 
 /-- The commands that `okCommand` accepts. -/
 inductive Covered (generic : Bool) (seen taken : List String) : Sexp → List String → List String → Prop
-  | const {a x : String} {y : Sexp} (h : okNew seen a = some x) (h1 : okSort y = true) (h2 : clean y = true) :
+  | const {a x : String} {y : Sexp} (h : okNew seen a = some x) (h1 : okSort y = true) :
       Covered generic seen taken (.expr [.atom "declare-const", .atom a, y]) (x :: seen) taken
   | func {a x : String} {ys : List Sexp} {y : Sexp} (h : okNew seen a = some x) (h1 : okSorts ys = true)
-      (h2 : okSort y = true) (h3 : clean (.expr ys) = true) (h4 : clean y = true)
-      (h5 : conv (.expr ys) = .expr (ys.map conv)) :
+      (h2 : okSort y = true) (h3 : conv (.expr ys) = .expr (ys.map conv)) :
       Covered generic seen taken (.expr [.atom "declare-fun", .atom a, .expr ys, y]) (x :: seen) taken
   | defConst {a x : String} {y t : Sexp} (h : okNew seen a = some x) (h1 : okSort y = true) (h2 : okResult y = true)
-      (h3 : okTerm taken t = true) (h4 : clean y = true) (h5 : clean t = true) :
+      (h3 : okTerm taken t = true) :
       Covered generic seen taken (.expr [.atom "define-const", .atom a, y, t]) (x :: seen) taken
   | define {a x : String} {y t : Sexp} (h : okNew seen a = some x) (h1 : okSort y = true) (h2 : okResult y = true)
-      (h3 : okTerm taken t = true) (h4 : clean y = true) (h5 : clean t = true) :
+      (h3 : okTerm taken t = true) :
       Covered generic seen taken (.expr [.atom "define-fun", .atom a, .expr [], y, t]) (x :: seen) taken
   | defineFun {a x : String} {q : Sexp} {qs : List Sexp} {y t : Sexp} (h : okNew seen a = some x)
-      (h0 : okParams (q :: qs) = true) (h1 : okSort y = true) (h2 : okResult y = true) (h3 : okTerm taken t = true)
-      (h4 : clean (.expr (q :: qs)) = true) (h5 : clean y = true) (h6 : clean t = true) :
+      (h0 : okParams (q :: qs) = true) (h1 : okSort y = true) (h2 : okResult y = true) (h3 : okTerm taken t = true) :
       Covered generic seen taken (.expr [.atom "define-fun", .atom a, .expr (q :: qs), y, t]) (x :: seen) (quantified t ++ taken)
   | sort {a x k : String} {m : Nat} (h : okNew seen a = some x) (h1 : x ∉ theorySorts) (h2 : numeralValue k = some m)
       (h3 : generic = true ∨ k = "0") :
       Covered generic seen taken (.expr [.atom "declare-sort", .atom a, .atom k]) (x :: seen) taken
   | datatype {a : String} {cs : List Sexp} {cs' : List RawConstructor} (h : BlockOk seen [(a, cs')])
-      (h1 : rawConstructors cs = some cs') (h2 : conv (.expr cs) = bodySexp (toTelos (a, cs')))
-      (h3 : clean (.expr cs) = true) :
+      (h1 : rawConstructors cs = some cs') (h2 : conv (.expr cs) = bodySexp (toTelos (a, cs'))) :
       Covered generic seen taken (.expr [.atom "declare-datatype", .atom a, .expr cs]) (blockNames [(a, cs')] ++ seen) taken
   | datatypes {ds bodies : List Sexp} {B : List RawDatatype} (h : BlockOk seen B) (h1 : rawBodies ds bodies = some B)
       (h2 : conv (.expr ds) = .expr ((telosNames B).map fun x => .expr [.atom x, .atom "0"]))
-      (h3 : conv (.expr bodies) = .expr ((B.map toTelos).map bodySexp)) (h4 : clean (.expr ds) = true)
-      (h5 : clean (.expr bodies) = true) :
+      (h3 : conv (.expr bodies) = .expr ((B.map toTelos).map bodySexp)) :
       Covered generic seen taken (.expr [.atom "declare-datatypes", .expr ds, .expr bodies]) (blockNames B ++ seen) taken
   | family {a : String} {cs : List Sexp} {d : RawGeneric} (hg : generic = true) (h : NamesOk seen (plain [d])) (h0 : d.1 ≠ [])
-      (h1 : rawBody a (.expr cs) = some d) (h2 : conv (.expr cs) = genericSexp d) (h3 : clean (.expr cs) = true) :
+      (h1 : rawBody a (.expr cs) = some d) (h2 : conv (.expr cs) = genericSexp d) :
       Covered generic seen taken (.expr [.atom "declare-datatype", .atom a, .expr cs]) (blockNames (plain [d]) ++ seen) taken
   | families {ds bodies : List Sexp} {B : List RawGeneric} (hg : generic = true) (h : NamesOk seen (plain B)) (h0 : ∃ d ∈ B, d.1 ≠ [])
       (h1 : rawFamily ds bodies = some B) (h2 : conv (.expr ds) = .expr (B.map headSexp))
-      (h3 : conv (.expr bodies) = .expr (B.map genericSexp)) (h4 : clean (.expr ds) = true) (h5 : clean (.expr bodies) = true) :
+      (h3 : conv (.expr bodies) = .expr (B.map genericSexp)) :
       Covered generic seen taken (.expr [.atom "declare-datatypes", .expr ds, .expr bodies]) (blockNames (plain B) ++ seen) taken
   | logic {l : String} (h : SmtLib.Syntax.realLogic l = telosReal (unquote l)) (h1 : seen = []) :
       Covered generic seen taken (.expr [.atom "set-logic", .atom l]) seen taken
   | option {c : String} {xs : List Sexp} (h : c = "set-option" ∨ c = "set-info") :
       Covered generic seen taken (.expr (.atom c :: xs)) seen taken
-  | assertion {y : Sexp} (h1 : okTerm taken y = true) (h2 : clean y = true) :
+  | assertion {y : Sexp} (h1 : okTerm taken y = true) :
       Covered generic seen taken (.expr [.atom "assert", y]) seen taken
 
 theorem okGenerics_ok {generic : Bool} {B : List RawGeneric} {seen' taken' : List String}
@@ -346,34 +311,33 @@ theorem okCommand_ok {generic : Bool} {x : Sexp} {seen' taken' : List String} (h
   split at h
   · split at h <;> try contradiction
     rename_i hok
-    simp only [Bool.and_eq_true] at hok
     obtain ⟨x, hx, he⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj he
-    exact .const hx hok.1 hok.2
+    exact .const hx hok
   · split at h <;> try contradiction
     rename_i hok
     simp only [Bool.and_eq_true] at hok
     obtain ⟨x, hx, he⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj he
-    exact .func hx hok.1.1.1.1 hok.1.1.1.2 hok.1.1.2 hok.1.2 (same_eq hok.2)
+    exact .func hx hok.1.1 hok.1.2 (same_eq hok.2)
   · split at h <;> try contradiction
     rename_i hok
     simp only [Bool.and_eq_true] at hok
     obtain ⟨x, hx, he⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj he
-    exact .defConst hx hok.1.1.1.1 hok.1.1.1.2 hok.1.1.2 hok.1.2 hok.2
+    exact .defConst hx hok.1.1 hok.1.2 hok.2
   · split at h <;> try contradiction
     rename_i hok
     simp only [Bool.and_eq_true] at hok
     obtain ⟨x, hx, he⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj he
-    exact .define hx hok.1.1.1.1 hok.1.1.1.2 hok.1.1.2 hok.1.2 hok.2
+    exact .define hx hok.1.1 hok.1.2 hok.2
   · split at h <;> try contradiction
     rename_i hok
     simp only [Bool.and_eq_true] at hok
     obtain ⟨x, hx, he⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj he
-    exact .defineFun hx hok.1.1.1.1.1.1 hok.1.1.1.1.1.2 hok.1.1.1.1.2 hok.1.1.1.2 hok.1.1.2 hok.1.2 hok.2
+    exact .defineFun hx hok.1.1.1 hok.1.1.2 hok.1.2 hok.2
   · split at h <;> try contradiction
     rename_i hk
     rw [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hk
@@ -387,17 +351,15 @@ theorem okCommand_ok {generic : Bool} {x : Sexp} {seen' taken' : List String} (h
     · rename_i cs' h1
       split at h <;> try contradiction
       rename_i hok
-      rw [Bool.and_eq_true] at hok
       obtain ⟨_, h0, he⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj he
       obtain ⟨hB, rfl⟩ := okBlock_ok h0
-      exact .datatype hB h1 (same_eq hok.1) hok.2
+      exact .datatype hB h1 (same_eq hok)
     · obtain ⟨d, h1, h⟩ := Option.bind_eq_some_iff.mp h
       split at h <;> try contradiction
       rename_i hok
-      rw [Bool.and_eq_true] at hok
       obtain ⟨hg, hB, ⟨d', hd, h0⟩, rfl, rfl⟩ := okGenerics_ok h
-      exact .family hg hB (List.mem_singleton.mp hd ▸ h0) h1 (same_eq hok.1) hok.2
+      exact .family hg hB (List.mem_singleton.mp hd ▸ h0) h1 (same_eq hok)
   · split at h
     · rename_i B h1
       split at h <;> try contradiction
@@ -406,13 +368,13 @@ theorem okCommand_ok {generic : Bool} {x : Sexp} {seen' taken' : List String} (h
       obtain ⟨_, h0, he⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj he
       obtain ⟨hB, rfl⟩ := okBlock_ok h0
-      exact .datatypes hB h1 (same_eq hok.1.1.1) (same_eq hok.1.1.2) hok.1.2 hok.2
+      exact .datatypes hB h1 (same_eq hok.1) (same_eq hok.2)
     · obtain ⟨B, h1, h⟩ := Option.bind_eq_some_iff.mp h
       split at h <;> try contradiction
       rename_i hok
       simp only [Bool.and_eq_true] at hok
       obtain ⟨hg, hB, h0, rfl, rfl⟩ := okGenerics_ok h
-      exact .families hg hB h0 h1 (same_eq hok.1.1.1) (same_eq hok.1.1.2) hok.1.2 hok.2
+      exact .families hg hB h0 h1 (same_eq hok.1) (same_eq hok.2)
   · split at h <;> try contradiction
     rename_i hok
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
@@ -424,9 +386,8 @@ theorem okCommand_ok {generic : Bool} {x : Sexp} {seen' taken' : List String} (h
     exact .option (.inr rfl)
   · split at h <;> try contradiction
     rename_i hok
-    rw [Bool.and_eq_true] at hok
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
-    exact .assertion hok.1 hok.2
+    exact .assertion hok
   · contradiction
 
 /-! ## The inputs of a script, and what is read -/
@@ -591,7 +552,7 @@ theorem reads_inputs {generic : Bool} {is : List SmtLib.Syntax.Instance} (hl : L
             ∃ rs, out'.toList = out.toList ++ rs ∧ Right ((before xs).flatMap kindOf) rs p'.assertions :=
         fun hp ht => ih hok hrest hp ht
       cases okCommand_ok hc with
-      | const h h1 h2 =>
+      | const h h1 =>
         rename_i a x y
         obtain ⟨h4, h5, h6, h7⟩ := okNew_ok h
         simp only [SmtLib.Syntax.command, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -606,7 +567,7 @@ theorem reads_inputs {generic : Bool} {is : List SmtLib.Syntax.Instance} (hl : L
         refine ⟨_, rfl, (next hp' ht' _).mono ?_⟩
         rintro _ out' ⟨rs, h8, h9⟩
         exact ⟨.ok m :: rs, by simp [h8], .decl h9⟩
-      | func h h1 h2 h3 h4 h5 =>
+      | func h h1 h2 h5 =>
         rename_i a x ys y
         obtain ⟨h6, h7, h8, h9⟩ := okNew_ok h
         simp only [SmtLib.Syntax.command, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -621,7 +582,7 @@ theorem reads_inputs {generic : Bool} {is : List SmtLib.Syntax.Instance} (hl : L
         refine ⟨_, rfl, (next hp' ht' _).mono ?_⟩
         rintro _ out' ⟨rs, h8, h9⟩
         exact ⟨.ok m :: rs, by simp [h8], .decl h9⟩
-      | defConst h h1 h2 h3 h4 h5 =>
+      | defConst h h1 h2 h3 =>
         rename_i a x y t
         simp only [SmtLib.Syntax.command, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
           Option.some.injEq] at hxc
@@ -633,7 +594,7 @@ theorem reads_inputs {generic : Bool} {is : List SmtLib.Syntax.Instance} (hl : L
         refine reach_loop (step_cmd hm out) ?_
         rintro E' r ⟨ht', o, rfl, rfl⟩
         exact ⟨_, rfl, next hp' ht' _⟩
-      | define h h1 h2 h3 h4 h5 =>
+      | define h h1 h2 h3 =>
         rename_i a x y t
         simp only [SmtLib.Syntax.command, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
           Option.some.injEq, List.mapM_nil] at hxc
@@ -645,7 +606,7 @@ theorem reads_inputs {generic : Bool} {is : List SmtLib.Syntax.Instance} (hl : L
         refine reach_loop (step_cmd hm out) ?_
         rintro E' r ⟨ht', o, rfl, rfl⟩
         exact ⟨_, rfl, next hp' ht' _⟩
-      | defineFun h h0 h1 h2 h3 h4 h5 h6 =>
+      | defineFun h h0 h1 h2 h3 =>
         rename_i a x q qs y t
         simp only [SmtLib.Syntax.command, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
           Option.some.injEq] at hxc
@@ -691,21 +652,21 @@ theorem reads_inputs {generic : Bool} {is : List SmtLib.Syntax.Instance} (hl : L
             refine reach_loop (step_cmd (moves_family hl ht h4 h5 h7 h1 hk) out) ?_
             rintro E' r ⟨ht', o, rfl, rfl⟩
             exact ⟨_, rfl, next hp' ht' _⟩
-      | datatype hB h1 h2 h3 =>
+      | datatype hB h1 h2 =>
         rename_i a cs' rs
         obtain ⟨sorts, new, hr, hp'⟩ := block_read hB (by rw [rawBlock, h1]; rfl) hxc hp
         rw [conv_command _ (by simp [declaring]), List.map_cons, List.map_cons, List.map_nil, conv, h2]
         refine reach_loop (step_cmd (moves_datatype ht hB hr) out) ?_
         rintro E' r ⟨ht', o, rfl, rfl⟩
         exact ⟨_, rfl, next hp' ht' _⟩
-      | datatypes hB h1 h2 h3 h4 h5 =>
+      | datatypes hB h1 h2 h3 =>
         rename_i ds bodies B
         obtain ⟨sorts, new, hr, hp'⟩ := block_read hB (by rw [rawBlock]; exact h1) hxc hp
         rw [conv_command _ (by simp [declaring]), List.map_cons, List.map_cons, List.map_nil, h2, h3]
         refine reach_loop (step_cmd (moves_datatypes ht hB hr) out) ?_
         rintro E' r ⟨ht', o, rfl, rfl⟩
         exact ⟨_, rfl, next hp' ht' _⟩
-      | family hg hB h0 h1 h2 h3 =>
+      | family hg hB h0 h1 h2 =>
         rename_i a cs' d
         subst hg
         obtain ⟨new, hi, hd, hp'⟩ := generics_read hB (by rw [rawGenerics, h1]; rfl) hxc ⟨d, .head _, h0⟩ hp
@@ -713,7 +674,7 @@ theorem reads_inputs {generic : Bool} {is : List SmtLib.Syntax.Instance} (hl : L
         refine reach_loop (step_cmd (moves_generic ht hl hB h0 hi hd) out) ?_
         rintro E' r ⟨ht', o, rfl, rfl⟩
         exact ⟨_, rfl, next hp' ht' _⟩
-      | families hg hB h0 h1 h2 h3 h4 h5 =>
+      | families hg hB h0 h1 h2 h3 =>
         rename_i ds bodies B
         subst hg
         obtain ⟨new, hi, hd, hp'⟩ := generics_read hB (by rw [rawGenerics]; exact h1) hxc h0 hp
@@ -737,7 +698,7 @@ theorem reads_inputs {generic : Bool} {is : List SmtLib.Syntax.Instance} (hl : L
         rw [h1, h2]
         rcases option_command h hxc with ⟨k, v, rfl⟩ | ⟨k, v, rfl⟩ <;>
           exact next (reads_skip rfl rfl (fun _ => rfl) (fun _ => rfl) hp) ht out
-      | assertion h1 h2 =>
+      | assertion h1 =>
         rename_i y
         obtain ⟨F, hF, rfl⟩ := Option.map_eq_some_iff.mp (show SmtLib.Syntax.Command.assertion <$> SmtLib.Syntax.term y = some c from hxc)
         obtain ⟨F', q, p', he, hq, hs, hp', heq⟩ := reads_assertion hp

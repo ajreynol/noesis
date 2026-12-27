@@ -41,7 +41,15 @@ run_cmd do
       ("(declare-const s (Set Int)) (assert (distinct s (as set.empty (Set Int)))) (check-sat)", true),
       ("(define-sort S () (Set Int)) (declare-const s S) (assert (= s (as set.empty S))) (check-sat)", true),
       ("(declare-const s (Seq Int)) (assert (= s (as seq.empty (Seq Int)))) (check-sat)", true),
-      ("(declare-datatype E ((a) (b))) (declare-const x E) (assert (= x (as a E))) (check-sat)", false),
+      ("(declare-datatype E ((a) (b))) (declare-const x E) (assert (= x (as a E))) (check-sat)", true),
+      ("(declare-datatype E ((a) (b))) (define-sort F () E) (declare-const x F) (assert (= x (as |a| F))) (check-sat)", true),
+      ("(declare-datatype P ((p (q Int)))) (assert (= (q ((as p P) 1)) 1)) (check-sat)", true),
+      -- The local `a` hides the constructor.
+      ("(declare-datatype E ((a) (b))) (assert (let ((a b)) (= (as a E) b))) (check-sat)", true),
+      ("(declare-datatype E ((a) (b))) (assert (forall ((a E)) (= (as a E) a))) (check-sat)", true),
+      -- Telos reads this as `x`, and does not look at the sort.
+      ("(declare-const x Int) (assert (= (as x Int) 1)) (check-sat)", false),
+      ("(assert (as true Bool)) (check-sat)", false),
       ("(define-sort P (X) (Array X X)) (declare-const a (P Int)) (assert (= a a)) (check-sat)", false),
       (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :pattern ((f x))))) (check-sat)", true),
       (f ++ "(assert (exists ((x Int)) (! (> (f x) x) :qid q :pattern ((f x) x) :pattern ((> (f x) x))))) (check-sat)", true),
@@ -72,8 +80,13 @@ run_cmd do
       ("(declare-datatype E (par (X Y) ((l (x X)) (r (y Y))))) (declare-const e (E Int Bool)) (assert (= (x e) 1)) (check-sat)", some 1),
       -- What does not depend on parameters needs no list.
       ("(declare-const x Int) (assert (> x 0)) (check-sat)", some 0),
+      -- Constructors with their sorts.
+      (list ++ "(assert (= (cons 1 (as nil (List Int))) (as nil (List Int)))) (check-sat)", some 1),
+      (list ++ "(assert (= ((as cons (List Int)) 1 (as nil (List Int))) (as nil (List Int)))) (check-sat)", some 1),
+      (list ++ "(assert (= (cons (as nil (List Int)) (as nil (List (List Int)))) (as nil (List (List Int))))) (check-sat)", some 2),
+      (list ++ "(assert (forall ((nil (List Int))) (= (as nil (List Int)) nil))) (check-sat)", some 1),
+      ("(declare-datatype E (par (X) ((a) (b (i Int))))) (assert (= (as a (E Bool)) ((as b (E Bool)) 1))) (check-sat)", some 1),
       -- These are not covered.
-      (list ++ "(assert (= (cons 1 (as nil (List Int))) (as nil (List Int)))) (check-sat)", none),
       (list ++ "(define-sort L () (List Int)) (declare-const x L) (assert (= x x)) (check-sat)", none),
       ("(declare-datatype P (par (X X) ((p (q X))))) (assert true) (check-sat)", none),
       (list ++ "(declare-const x (List Int)) (declare-const cons Int) (assert (= x x)) (check-sat)", none)] do

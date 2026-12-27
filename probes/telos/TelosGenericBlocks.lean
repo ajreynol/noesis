@@ -326,7 +326,7 @@ theorem made_member (h : Family W x t k Ts) (hm : ∃ T, W.final.instances[(t, k
   exact ⟨s, ds, by unfold madeSort; rw [hT]; rfl, h.mem hT⟩
 
 theorem part_symbols (ps : List String) (i j : Nat) :
-    isPart ((genericSymbols W t k ps).cons i) = true ∧ isPart ((genericSymbols W t k ps).sel i j) = true := by
+    isPart ((genericSymbols W t k ps).cons i) = true ∧ isSelector ((genericSymbols W t k ps).sel i j) = true := by
   unfold genericSymbols
   split <;> exact ⟨rfl, rfl⟩
 
@@ -374,6 +374,24 @@ theorem tests_symbol (h : Family W x t k Ts) (i : Nat)
   · unfold genericSymbols
     rw [ite_eq_right (by simpa using h0)]
     exact tests_constructor h i
+
+theorem ascribes_symbol (h : Family W x t k Ts) (hl : W.listed = some is) {u : SmtLib.Syntax.Instance} (hu : u ∈ is) {T : SmtType}
+    (h1 : LogosTheories.readSort u.sort = some T) (n i : Nat)
+    (hm : ps = [] → ∃ T, W.final.instances[(t, k, ([] : List TypeNode))]? = some T) :
+    Ascribes W u.name [(genericSymbols W t k ps).cons i] (LogosTheories.constructorItem (LogosTheories.datatypeTerm T) n i) := by
+  by_cases h0 : ps = []
+  · obtain ⟨s, ds, h2, h3⟩ := made_member h (hm h0)
+    obtain ⟨is', hl', h4⟩ := h.listed
+    obtain rfl := Option.some.inj (hl.symm.trans hl')
+    obtain ⟨v, hv, -, h5⟩ := h4.get h3
+    unfold genericSymbols
+    rw [h0, h2]
+    refine ⟨_, rfl, fun E T' block h6 h7 => ?_⟩
+    subst h7
+    exact constructs_instance hl hu hv h1 h5 h6 n i
+  · unfold genericSymbols
+    rw [ite_eq_right (by simpa using h0)]
+    exact ascribes_constructor hl hu h1 t k n i
 
 /-- What Noesis has for a block with parameters is what Telos has at the end. -/
 theorem generic_agrees (hl : W.listed = some is) (hB : NamesOk seen (plain B)) (hd : Declared W B t) {new : List (String × Item)}
@@ -424,14 +442,14 @@ theorem generic_agrees (hl : W.listed = some is) (hB : NamesOk seen (plain B)) (
     obtain ⟨z, h5, h6⟩ := DatatypeSyntax.forall_get (forall_mapM h3.selectors) (i := k) (by rw [List.getElem?_map, hs]; rfl)
     obtain rfl := name (same h1 s.1 (atom_selector hc hs)) h6
     rw [h2]
-    exact ⟨(part_symbols ps j k).2, _, h4 k _ h5, stands_selector (family h1 h3.symbol h3.sorts) j k (hd.made i _ h1)⟩
+    exact ⟨selector_part (part_symbols ps j k).2, _, h4 k _ h5, stands_selector (family h1 h3.symbol h3.sorts) j k (hd.made i _ h1)⟩
   · obtain ⟨⟨ps, d⟩, hdB, c, j, x, Ts, y', ss, h3, h4⟩ := hi.others y item hy
     obtain ⟨i, h1⟩ := List.getElem?_of_mem hdB
     have hc : d.2[j]? = some c := h3.constructor
     have hd' : (plain B)[i]? = some d := by rw [List.getElem?_map, h1]; rfl
     obtain rfl := name (same h1 c.1 (atom_constructor hc)) h3.name
     refine ⟨i, d, j, c, hd', hc, ?_⟩
-    rcases h4 with h4 | h4 | h4 | ⟨u, -, -, T, -, h4, -⟩ | ⟨h4, rfl⟩
+    rcases h4 with h4 | h4 | h4 | ⟨u, hu, -, T, hT, h4, rfl⟩ | ⟨h4, rfl⟩
     · exact .inl h4
     · obtain ⟨k, hk⟩ := List.getElem?_of_mem h4
       obtain ⟨a, h5, h6⟩ := DatatypeSyntax.forall_get (List.Forall₂.flip (forall_mapM h3.selectors)) hk
@@ -439,7 +457,11 @@ theorem generic_agrees (hl : W.listed = some is) (hB : NamesOk seen (plain B)) (
       obtain ⟨s, h7, rfl⟩ := Option.map_eq_some_iff.mp h5
       exact .inr (.inl ⟨k, s, h7, name (same h1 s.1 (atom_selector hc h7)) h6⟩)
     · exact .inr (.inr (.inl h4))
-    · exact .inr (.inr (.inr (.inl ⟨_, _, h4⟩)))
+    · refine .inr (.inr (.inr (.inl ⟨u.name, h4, ?_⟩)))
+      obtain ⟨ps', h5, h6⟩ := get hd'
+      obtain rfl : ps' = ps := by rw [h1] at h5; exact (Prod.mk.inj (Option.some.inj h5)).1.symm
+      rw [h6]
+      exact ascribes_symbol (family h1 h3.symbol h3.sorts) hl hu (sort_read hT) _ j (hd.made i _ h1)
     · refine .inr (.inr (.inr (.inr ⟨h4, ?_⟩)))
       obtain ⟨ps', h5, h6⟩ := get hd'
       obtain rfl : ps' = ps := by rw [h1] at h5; exact (Prod.mk.inj (Option.some.inj h5)).1.symm

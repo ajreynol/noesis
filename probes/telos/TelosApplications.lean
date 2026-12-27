@@ -224,7 +224,7 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
         simp only [LogosTheories.Item.applyTo] at hr
         split at hr <;> try contradiction
         rename_i hlen
-        exact ⟨e, h1, .inr h2, fun hcs => h3 E _ hlen hcs hr⟩
+        exact ⟨e, h1, .inr (selector_part h2), fun hcs => h3 E _ hlen hcs hr⟩
       | constructor v n g =>
         obtain ⟨e, h1, h2, h3, -⟩ := hi
         simp only [LogosTheories.Item.applyTo] at hr

@@ -231,9 +231,9 @@ structure SortsAgree (W : Whole) (g : String → Option Entry) (scope : SortScop
         ((∃ e, g (key x) = some e ∧ Makes W x e) ∨ g (key x) = none ∧ x ∉ theorySorts)
   bool : scope.lookup "Bool" = none ∧ g "Bool" = none
 
-/-- No name in scope is a sort. -/
+/-- The local names in scope stand for terms. -/
 def Terms (l : Telos.Frontend.Elab.Scope) : Prop :=
-  ∀ k e, l.bindings.find? k = some e → e.isSort = false
+  ∀ k e, l.bindings.find? k = some e → ∃ n, e = .term n
 
 /-- `g` is how Telos finds the sort of a name. -/
 def Finds (E : Env W) (l : Telos.Frontend.Elab.Scope) (g : String → Option Entry) : Prop :=
@@ -359,7 +359,9 @@ theorem find_sort {l : Telos.Frontend.Elab.Scope} (hl : Terms l) (a : String) :
   have : (l.bindings.find? (canon a)).filter Entry.isSort = none := by
     cases h : l.bindings.find? (canon a) with
     | none => rfl
-    | some e => simp [hl _ _ h]
+    | some e =>
+      obtain ⟨n, rfl⟩ := hl _ _ h
+      rfl
   rw [this, hes]
   rfl
 
@@ -779,7 +781,7 @@ theorem yields_made {nest : Nat} {l : Telos.Frontend.Elab.Scope} (hl : Finds E l
     Yields E (Telos.Frontend.Elab.readSortIn nest E.commands l (.expr (.atom (unquote f) :: y :: ys)))
       fun T => T.asTy = T' ∧ Plain T := by
   obtain ⟨is, h1, ⟨i, h2, h3, h4, h5⟩, h6⟩ := hm
-  obtain ⟨Us, h7⟩ := (W.fits is h1).reads i h2
+  obtain ⟨Us, h7⟩ := ((W.fits is h1).reads i h2).1
   have hargs := yields_args (h Us (h4 ▸ h7))
   have made : ∀ {As : List TypeNode} {T : TypeNode}, As.map TypeNode.asTy = Us → Made W.final (key (unquote f)) As T →
       T.asTy = T' ∧ Plain T :=

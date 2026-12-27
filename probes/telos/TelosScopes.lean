@@ -109,6 +109,14 @@ def okEmpty : List Sexp → Bool
   | [.atom f, .expr ys] => empties.contains f && key f == f && okSort (.expr ys)
   | _ => false
 
+/-- `(as c S)` for the constructor `c` of the datatype `S`. -/
+def okAscribed : List Sexp → Bool
+  | [.atom f, y] =>
+    match symbolName f with
+    | some x => okName f && !empties.contains x && okSort y
+    | none => false
+  | _ => false
+
 mutual
 
 /-- `p` is a part of a term that is read where the term is: it is not below a `let` or a quantifier. -/
@@ -148,10 +156,10 @@ def okTerm (bound : List String) : Sexp → Bool
     if h = "let" then okLet bound args
     else if h = "forall" ∨ h = "exists" then okQuantifier bound args
     else if h = "_" then okConstant args
-    else if h = "as" then okEmpty args
+    else if h = "as" then okEmpty args || okAscribed args
     else !specials.contains (unquote h) && okSymbol h && okTerms bound args
   | .expr (.expr (.atom u :: .atom f :: is) :: args) =>
-    u == "_" && (okIndexed f || okTester f is) && okTerms bound args
+    (u == "_" && (okIndexed f || okTester f is) || u == "as" && okAscribed (.atom f :: is)) && okTerms bound args
   | _ => false
 
 def okTerms (bound : List String) : List Sexp → Bool
@@ -464,6 +472,8 @@ theorem Inside.congr {l' : Telos.Frontend.Elab.Scope} (h : Inside E scope sc l b
     names := fun k hk => h.names k (by rwa [hm] at hk)
     operators := h.operators
     testers := h.testers
+    ascribed := h.ascribed
+    readable := h.readable
     terms := fun k e he => h.terms k e (by rwa [h1] at he)
     binders := fun v hv => h.binders v (by rwa [h2] at hv)
     vars := h.vars
@@ -495,6 +505,11 @@ theorem Inside.view {E' : Env W} (h : Inside E scope sc l bound) (hs : Same E.co
       rw [show entries (E'.view E.commands).globals (E'.view E.commands).commands (key x) =
         entries E.globals E.commands (key x) from hs.entries _ (Nat.le_refl _) _]
       exact h.testers x hx i hi
+    ascribed := fun x hx y i hi => by
+      rw [show entries (E'.view E.commands).globals (E'.view E.commands).commands (key x) =
+        entries E.globals E.commands (key x) from hs.entries _ (Nat.le_refl _) _]
+      exact h.ascribed x hx y i hi
+    readable := h.readable
     terms := h.terms
     binders := h.binders
     vars := h.vars
@@ -547,12 +562,16 @@ theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.
   testers y hy j hj := by
     rw [hs, List.lookup_cons, beq_eq_false_iff_ne.mpr (testerName_ne ha.name)] at hj
     exact h.testers y hy j hj
+  ascribed y hy z j hj := by
+    rw [hs, List.lookup_cons, beq_eq_false_iff_ne.mpr (name_ascribed ha.name).symm] at hj
+    exact h.ascribed y hy z j hj
+  readable := h.readable
   terms k e he := by
     unfold Telos.Frontend.Elab.Scope.insert at he
     dsimp only at he
     rw [find_insert] at he
     split at he
-    · obtain rfl := Option.some.inj he; rfl
+    · exact ⟨n, (Option.some.inj he).symm⟩
     · exact h.terms k e he
   binders := h.binders
   vars := hv ▸ h.vars
@@ -588,6 +607,8 @@ theorem Inside.binder {x : String} {T : TypeNode} {U : SmtType} {sc' : LogosTheo
     names := fun k hk => h.names k (by rwa [hm] at hk)
     operators := hi ▸ h.operators
     testers := hi ▸ h.testers
+    ascribed := hi ▸ h.ascribed
+    readable := h.readable
     terms := fun k e he => h.terms k e (by rwa [h1] at he)
     binders := fun v hv => by
       rcases hkeys v hv with rfl | hv

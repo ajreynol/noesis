@@ -260,7 +260,8 @@ structure ItemsOf (B : List RawDatatype) (sorts : List (String × List (List Sor
   others : ∀ y i, (y, i) ∈ new → ∃ (m : Nat) (d : RawDatatype) (j : Nat) (c : RawConstructor) (T : SmtType), B[m]? = some d ∧ d.2[j]? = some c ∧
     LogosTheories.sort (.datatype (nameOf d.1) sorts) = some T ∧
       (y = nameOf c.1 ∨ (∃ (k : Nat) (s : String × Sexp), c.2[k]? = some s ∧ y = nameOf s.1) ∨ (∃ s, y = updaterName s) ∨
-        (∃ w z, y = ascribedName w z) ∨ y = testerName (nameOf c.1) ∧ i = operatorItem (datatypeTerm T) 1 (.tester j))
+        (∃ z, y = ascribedName (nameOf c.1) z ∧ i = LogosTheories.constructorItem (datatypeTerm T) c.2.length j) ∨
+        y = testerName (nameOf c.1) ∧ i = operatorItem (datatypeTerm T) 1 (.tester j))
 
 theorem forall_get' {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β} (h : List.Forall₂ R xs ys) {i : Nat}
     {y : β} (hy : ys[i]? = some y) : ∃ x, xs[i]? = some x ∧ R x y := forall_get h.flip hy
@@ -309,15 +310,15 @@ theorem items_block {ms : SortScope} {block : List Datatype} {sorts : List (Stri
     obtain ⟨m, hm⟩ := List.getElem?_of_mem hd'
     obtain ⟨d, hd, h7⟩ := forall_get' h1 hm
     obtain ⟨c, hj, h8⟩ := forall_get' h7.2.2 h9.constructor
-    obtain ⟨h11, rfl, rfl, -⟩ := whole (List.mem_of_getElem? hd) h7 hj h8 h9
+    obtain ⟨h11, rfl, rfl, h12⟩ := whole (List.mem_of_getElem? hd) h7 hj h8 h9
     refine ⟨m, d, j, c, T, hd, hj, h11, ?_⟩
-    rcases h10 with h | h | h | ⟨z, h, -⟩ | h
+    rcases h10 with h | h | h | ⟨z, h, h13⟩ | h
     · exact .inl h
     · obtain ⟨s, hs, rfl⟩ := List.mem_map.mp h
       obtain ⟨k, hk⟩ := List.getElem?_of_mem hs
       exact .inr (.inl ⟨k, s, hk, rfl⟩)
     · exact .inr (.inr (.inl h))
-    · exact .inr (.inr (.inr (.inl ⟨_, z, h⟩)))
+    · exact .inr (.inr (.inr (.inl ⟨z, h, h12 ▸ h13⟩)))
     · exact .inr (.inr (.inr (.inr h)))
 
 /-! ## Both together -/
@@ -326,7 +327,8 @@ theorem items_block {ms : SortScope} {block : List Datatype} {sorts : List (Stri
 structure Agrees (W : Whole) (B : List RawDatatype) (S : Nat → Symbols) (mean : String → SmtLib.Syntax.SortDef)
     (new : List (String × Item)) : Prop where
   sort : ∀ i d, B[i]? = some d →
-    (∃ T s, (S i).sort = .sort T ∧ mean (nameOf d.1) = .defined [] s ∧ IsSort T s ∧ ∃ y block, s = .datatype y block) ∨
+    (∃ T s, (S i).sort = .sort T ∧ mean (nameOf d.1) = .defined [] s ∧ IsSort T s ∧ (∃ y block, s = .datatype y block) ∧
+      ∃ U, LogosTheories.readSort s = some U) ∨
       ∃ is, W.listed = some is ∧ mean (nameOf d.1) = .instances (is.filter (·.symbol = nameOf d.1)) ∧
         Makes W (nameOf d.1) (S i).sort
   constructor : ∀ i d, B[i]? = some d → ∀ j c, d.2[j]? = some c → isPart ((S i).cons j) = true ∧
@@ -335,7 +337,8 @@ structure Agrees (W : Whole) (B : List RawDatatype) (S : Nat → Symbols) (mean 
     ∃ item, (nameOf s.1, item) ∈ new ∧ Stands W [(S i).sel j k] (some item)
   others : ∀ y item, (y, item) ∈ new → ∃ i d j c, B[i]? = some d ∧ d.2[j]? = some c ∧
     (y = nameOf c.1 ∨ (∃ (k : Nat) (s : String × Sexp), c.2[k]? = some s ∧ y = nameOf s.1) ∨ (∃ s, y = updaterName s) ∨
-      (∃ w z, y = ascribedName w z) ∨ y = testerName (nameOf c.1) ∧ Tests W [(S i).cons j] item)
+      (∃ z, y = ascribedName (nameOf c.1) z ∧ Ascribes W z [(S i).cons j] item) ∨
+        y = testerName (nameOf c.1) ∧ Tests W [(S i).cons j] item)
 
 theorem part_other {e : Entry} (h : isPart e = true) : e.isSort = false ∧ ∀ u ps re b, e ≠ .macro u ps re b := by
   cases e <;> first | contradiction | exact ⟨rfl, fun _ _ _ _ h => by cases h⟩
@@ -345,6 +348,11 @@ theorem newIn_unique (ho : order.Perm (List.range B.length)) (h : NamesOk seen B
     (h1 : (x, e) ∈ newIn B order S) (h2 : (x, e') ∈ newIn B order S) : e = e' := by
   have hd := (newIn_names ho S).nodup_iff.mpr h.nodup
   exact Option.some.inj ((lookup_mem hd h1).symm.trans (lookup_mem hd h2))
+
+theorem ascribed_both {x x' y y' : String} (hx : Name x) (hx' : Name x') (h : ascribedName x y = ascribedName x' y') :
+    x = x' ∧ y = y' := by
+  obtain rfl := ascribed_inj hx hx' h
+  exact ⟨rfl, (String.append_right_inj _).mp h⟩
 
 /-- `scope'` is the scope after a block. -/
 def After (B : List RawDatatype) (mean : String → SmtLib.Syntax.SortDef) (scope scope' : SortScope) : Prop :=
@@ -367,7 +375,7 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk se
   have hitem : ∀ {y i}, Name y → (y, i) ∈ new → ∃ e, (y, e) ∈ newIn B order S ∧ e.isSort = false := by
     intro y i hy hm
     obtain ⟨m, d, j, c, hd, hc, h1⟩ := ha.others y i hm
-    rcases h1 with rfl | ⟨k, s, hs, rfl⟩ | ⟨s, rfl⟩ | ⟨w, z, rfl⟩ | ⟨rfl, -⟩
+    rcases h1 with rfl | ⟨k, s, hs, rfl⟩ | ⟨s, rfl⟩ | ⟨z, rfl, -⟩ | ⟨rfl, -⟩
     · exact ⟨_, (mem_newIn ho).mpr ⟨m, d, hd, mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩,
         (part_other (ha.constructor m d hd j c hc).1).1⟩
     · exact ⟨_, (mem_newIn ho).mpr ⟨m, d, hd, mem_newOf.mpr (.inr ⟨j, c, hc, .inr ⟨k, s, hs, rfl, rfl⟩⟩)⟩,
@@ -402,8 +410,16 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk se
     obtain ⟨i, d, hi, -, h1⟩ := hsortName hy
     rw [newIn_unique ho hB he h1, hsortEntry hi] at hf
     contradiction
+  have hmeans : ∀ {y s}, y ∈ sortNames B → some (mean y) = some (.defined [] s) → (∃ x block, s = .datatype x block) ∧
+      ∃ U, LogosTheories.readSort s = some U := by
+    intro y s hy hs'
+    obtain ⟨i, d, hi, rfl, -⟩ := hsortName hy
+    rcases ha.sort i d hi with ⟨T, s', -, h3, -, h4⟩ | ⟨is, -, h3, -⟩
+    · obtain ⟨-, rfl⟩ := SmtLib.Syntax.SortDef.defined.inj (h3.symm.trans (Option.some.inj hs'))
+      exact h4
+    · cases h3.symm.trans (Option.some.inj hs')
   refine h.extend n (fun d hd => hfresh _ (hin hd)) (hperm.nodup_iff.mpr hB.nodup) (fun y hy => ?_) (fun y hn hy => ?_)
-    (fun ⟨y, e⟩ he => ?_) (fun y hy i hl => ?_) (fun y s hs' => ?_) (fun y => ?_)
+    (fun ⟨y, e⟩ he => ?_) (fun y hy i hl => ?_) (fun y hy z i hl => ?_) (fun y s hs' => ?_) (fun y s hs' => ?_) (fun y => ?_)
     fun ⟨y, e⟩ hd u ps re b he => ?_
   · rw [hs, ite_eq_right]
     intro h1
@@ -453,22 +469,39 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk se
       obtain rfl := Option.some.inj hl
       obtain ⟨m, d, j, c, hd', hc, h2⟩ := ha.others _ _ (List.mem_reverse.mp (mem_lookup h1))
       have hsame := hB.same d (List.mem_of_getElem? hd')
-      rcases h2 with h2 | ⟨k, s, hs', h2⟩ | ⟨s, h2⟩ | ⟨w, z, h2⟩ | ⟨h2, h3⟩
+      rcases h2 with h2 | ⟨k, s, hs', h2⟩ | ⟨s, h2⟩ | ⟨z, h2, -⟩ | ⟨h2, h3⟩
       · exact absurd h2 (testerName_ne (hsame _ (atom_constructor hc)).name)
       · exact absurd h2 (testerName_ne (hsame _ (atom_selector hc hs')).name)
       · exact (tester_other h2).elim
       · exact (tester_ascribed h2).elim
       · obtain rfl := tester_inj h2
         exact .inr ⟨_, (mem_newIn ho).mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩, h3⟩
+  · -- A constructor with its sort.
+    rw [lookup_append] at hl
+    cases h1 : new.reverse.lookup (ascribedName y z) with
+    | none =>
+      rw [h1] at hl
+      exact .inl hl
+    | some i' =>
+      rw [h1] at hl
+      obtain rfl := Option.some.inj hl
+      obtain ⟨m, d, j, c, hd', hc, h2⟩ := ha.others _ _ (List.mem_reverse.mp (mem_lookup h1))
+      have hsame := hB.same d (List.mem_of_getElem? hd')
+      rcases h2 with h2 | ⟨k, s, hs', h2⟩ | ⟨s, h2⟩ | ⟨z', h2, h3⟩ | ⟨h2, -⟩
+      · exact absurd h2.symm (name_ascribed (hsame _ (atom_constructor hc)).name)
+      · exact absurd h2.symm (name_ascribed (hsame _ (atom_selector hc hs')).name)
+      · exact (ascribed_updater h2).elim
+      · obtain ⟨rfl, rfl⟩ := ascribed_both hy (hsame _ (atom_constructor hc)).name h2
+        exact .inr ⟨_, (mem_newIn ho).mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩, h3⟩
+      · exact (tester_ascribed h2.symm).elim
   · rw [hs] at hs'
     split at hs'
-    · rename_i hy
-      obtain ⟨i, d, hi, rfl, -⟩ := hsortName hy
-      rcases ha.sort i d hi with ⟨T, s', -, h3, -, h4⟩ | ⟨is, -, h3, -⟩
-      · obtain ⟨-, rfl⟩ := SmtLib.Syntax.SortDef.defined.inj (h3.symm.trans (Option.some.inj hs'))
-        exact h4
-      · cases h3.symm.trans (Option.some.inj hs')
+    · exact (hmeans ‹_› hs').1
     · exact h.closed y s hs'
+  · rw [hs] at hs'
+    split at hs'
+    · exact (hmeans ‹_› hs').2
+    · exact h.inside.readable y s hs'
   · rw [List.mem_append, hmem]
   · -- A block defines no functions.
     obtain ⟨m, d, hm, h1⟩ := (mem_newIn ho).mp hd
@@ -531,7 +564,8 @@ theorem plain_agrees {sorts : List (String × List (List SortExpr))} {new : List
   -- The sort of a datatype for Telos is the one for Noesis.
   have hsort : ∀ {i d T}, B[i]? = some d → LogosTheories.sort (.datatype (nameOf d.1) sorts) = some T →
       (telosSort B fields i).asTy = T := fun hi h => (hT _ _ hi _ (sort_read h)).1
-  refine ⟨fun i d hd => .inl ⟨_, _, rfl, rfl, hT i d hd, _, _, rfl⟩, fun i d hd j c hc => ⟨rfl, ?_⟩,
+  refine ⟨fun i d hd => .inl ⟨_, _, rfl, rfl, hT i d hd, ⟨_, _, rfl⟩,
+      (hi.sort d (List.mem_of_getElem? hd)).imp fun _ h => sort_read h⟩, fun i d hd j c hc => ⟨rfl, ?_⟩,
     fun i d hd j c k s hc hs => ⟨rfl, ?_⟩, fun y item hy => ?_⟩
   · obtain ⟨T, h2, h3⟩ := hi.constructor d (List.mem_of_getElem? hd) j c hc
     refine ⟨_, h3, ?_⟩
@@ -546,11 +580,13 @@ theorem plain_agrees {sorts : List (String × List (List SortExpr))} {new : List
     exact .inl ⟨_, rfl, rfl, Part.acts (.selector _ _ _) fun _ hcs hr => selector_shows hcs hr⟩
   · obtain ⟨m, d, j, c, T, hd, hc, hs, h2⟩ := hi.others y item hy
     refine ⟨m, d, j, c, hd, hc, ?_⟩
-    rcases h2 with h2 | h2 | h2 | h2 | ⟨h2, rfl⟩
+    rcases h2 with h2 | h2 | h2 | ⟨z, h2, rfl⟩ | ⟨h2, rfl⟩
     · exact .inl h2
     · exact .inr (.inl h2)
     · exact .inr (.inr (.inl h2))
-    · exact .inr (.inr (.inr (.inl h2)))
+    · refine .inr (.inr (.inr (.inl ⟨z, h2, ?_⟩)))
+      rw [← hsort hd hs]
+      exact ⟨_, rfl, fun E T block _ _ => constructs_item _ _⟩
     · refine .inr (.inr (.inr (.inr ⟨h2, ?_⟩)))
       rw [← hsort hd hs]
       exact ⟨_, _, rfl, rfl, fun E _ _ _ _ _ hcs hr => Yields.map ((yields_mkApp _ _).mono fun m hm =>

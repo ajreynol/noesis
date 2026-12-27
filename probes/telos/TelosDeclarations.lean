@@ -278,7 +278,10 @@ theorem Top.extendWith (h : Top E real scope n items seen taken) {new : List (St
     (hb : ∀ d ∈ new, Brings W scope' items' d.1 d.2)
     (ht : ∀ y, Name y → ∀ i, items'.lookup (SmtLib.testerName y) = some i →
       items.lookup (SmtLib.testerName y) = some i ∨ ∃ e, (y, e) ∈ new ∧ Tests W [e] i)
+    (ha : ∀ y, Name y → ∀ z i, items'.lookup (SmtLib.ascribedName y z) = some i →
+      items.lookup (SmtLib.ascribedName y z) = some i ∨ ∃ e, (y, e) ∈ new ∧ Ascribes W z [e] i)
     (hc : ∀ x s, scope'.lookup x = some (.defined [] s) → ∃ y block, s = .datatype y block)
+    (hr : ∀ x s, scope'.lookup x = some (.defined [] s) → ∃ T, LogosTheories.readSort s = some T)
     (hseen : ∀ y, y ∈ seen' ↔ y ∈ new.map (·.1) ∨ y ∈ seen) (htaken : ∀ y ∈ taken, y ∈ taken')
     (hq : ∀ d ∈ new, ∀ u ps re b, d.2 = .macro u ps re b → ∃ k f names, items'.lookup d.1 = some (.function k f) ∧
       Macro (declared E (keyed new) m scope' X) u ps re b k f names ∧ ∀ y ∈ names, y ∈ taken') :
@@ -324,7 +327,7 @@ theorem Top.extendWith (h : Top E real scope n items seen taken) {new : List (St
     intro k
     unfold meanings
     rw [show ({} : Telos.Frontend.Elab.Scope).bindings.find? k = none from find_empty k]
-  refine ⟨{ sorts := ⟨fun y hy => ?_, ?_⟩, items := fun y hy => ?_, names := fun k hk => ?_, operators := fun y hy hy' => ?_, testers := fun y hy i hy' => ?_, terms := h.inside.terms, binders := fun v hv => by simp at hv, vars := fun v hv => by simp at hv, macros := fun y hy u ps re b he => ?_, cached := fun x s k => ?_, words := fun w hw => ?_ },
+  refine ⟨{ sorts := ⟨fun y hy => ?_, ?_⟩, items := fun y hy => ?_, names := fun k hk => ?_, operators := fun y hy hy' => ?_, testers := fun y hy i hy' => ?_, ascribed := fun y hy z i hy' => ?_, readable := hr, terms := h.inside.terms, binders := fun v hv => by simp at hv, vars := fun v hv => by simp at hv, macros := fun y hy u ps re b he => ?_, cached := fun x s k => ?_, words := fun w hw => ?_ },
     rfl, h.real, rfl, fun k ds hk => ?_, fun y hy => ?_, fun y hy hy' => ?_, fun y hy => ?_, hc, fun u hu x s k => ?_, fun u hu ks k => ?_⟩
   · by_cases hn : y ∈ new.map (·.1)
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hn
@@ -399,6 +402,19 @@ theorem Top.extendWith (h : Top E real scope n items seen taken) {new : List (St
         contradiction
     · rw [hit _ he]
       exact h3
+  · change Ascribes W z (TelosState.entries _ (E.commands + 1) _) i
+    rcases ha y hy z i hy' with h3 | ⟨e, he, h3⟩
+    · have h4 := h.inside.ascribed y hy z i h3
+      rw [miss]
+      · exact h4
+      · refine other y hy fun hn => ?_
+        obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hn
+        obtain ⟨e, h5, -⟩ := h4
+        unfold TelosState.entries at h5
+        rw [h.fresh hy (hf d hd).unseen] at h5
+        contradiction
+    · rw [hit _ he]
+      exact h3
   · -- A definition is as it was, or the new one.
     have none : ∀ names, Apart names [] ∧ ApartKeys names ({} : Telos.Frontend.Elab.Scope).binders :=
       fun names => ⟨⟨[], by simp, by simp⟩, ⟨[], by simp, fun v hv => by simp at hv⟩⟩
@@ -454,10 +470,13 @@ theorem Top.extend (h : Top E real scope n items seen taken) {new : List (String
     (hb : ∀ d ∈ new, Brings W scope' items' d.1 d.2)
     (ht : ∀ y, Name y → ∀ i, items'.lookup (SmtLib.testerName y) = some i →
       items.lookup (SmtLib.testerName y) = some i ∨ ∃ e, (y, e) ∈ new ∧ Tests W [e] i)
+    (ha : ∀ y, Name y → ∀ z i, items'.lookup (SmtLib.ascribedName y z) = some i →
+      items.lookup (SmtLib.ascribedName y z) = some i ∨ ∃ e, (y, e) ∈ new ∧ Ascribes W z [e] i)
     (hc : ∀ x s, scope'.lookup x = some (.defined [] s) → ∃ y block, s = .datatype y block)
+    (hr : ∀ x s, scope'.lookup x = some (.defined [] s) → ∃ T, LogosTheories.readSort s = some T)
     (hseen : ∀ y, y ∈ seen' ↔ y ∈ new.map (·.1) ∨ y ∈ seen) (hq : ∀ d ∈ new, ∀ u ps re b, d.2 ≠ .macro u ps re b) :
     Top (declared E (keyed new) m scope') real scope' m items' seen' taken :=
-  h.extendWith m _ hf hd hs hi hb ht hc hseen (fun _ h => h) fun d hd u ps re b he => absurd he (hq d hd u ps re b)
+  h.extendWith m _ hf hd hs hi hb ht ha hc hr hseen (fun _ h => h) fun d hd u ps re b he => absurd he (hq d hd u ps re b)
 
 theorem okBind_fresh {a x : String} (hb : okBind a = true) (hx : symbolName a = some x) (hn : x ∉ seen) :
     Fresh seen x := by
@@ -481,11 +500,12 @@ theorem Top.symbol (h : Top E real scope n items seen taken) {a x : String} {m :
     by_contra hc
     exact hn (h.sorts _ hc)
   refine h.extend (new := [(x, .term m)]) n ?_ (by simp) (fun _ _ => rfl) (fun y _ hy => lookup_other (by simpa using hy))
-    ?_ (fun y hy j hj => .inl ?_) h.closed (by simp) (by simp)
+    ?_ (fun y hy j hj => .inl ?_) (fun y hy z j hj => .inl ?_) h.closed h.inside.readable (by simp) (by simp)
   · simpa using hf
   · simp only [List.mem_singleton, forall_eq]
     exact .inr (.inr ⟨rfl, hs, i, lookup_same, hi⟩)
   · rwa [lookup_other (testerName_ne hf.name)] at hj
+  · rwa [lookup_other (name_ascribed hf.name).symm] at hj
 
 /-- A declared sort. -/
 theorem Top.sort (h : Top E real scope n items seen taken) {a x : String} (hb : okBind a = true)
@@ -497,7 +517,7 @@ theorem Top.sort (h : Top E real scope n items seen taken) {a x : String} (hb : 
     by_contra hc
     exact hn (h.sorts _ hc)
   refine ⟨h.extend (new := [(x, .sort (.sort (n + 1)))]) (n + 1) ?_ (by simp) (fun y hy => lookup_other (by simpa using hy))
-    (fun _ _ _ => rfl) ?_ (fun y hy j hj => .inl hj) (fun y s hy => ?_) (by simp) (by simp), fun y d hy => ?_, fun y hy => ?_⟩
+    (fun _ _ _ => rfl) ?_ (fun y hy j hj => .inl hj) (fun y hy z j hj => .inl hj) (fun y s hy => ?_) (fun y s hy => ?_) (by simp) (by simp), fun y d hy => ?_, fun y hy => ?_⟩
   · simpa using hf
   · simp only [List.mem_singleton, forall_eq]
     refine .inl ⟨_, rfl, ?_, ht, .inl ⟨n, lookup_same, rfl⟩⟩
@@ -509,6 +529,12 @@ theorem Top.sort (h : Top E real scope n items seen taken) {a x : String} (hb : 
       simp at hy
     · rw [lookup_other hxy] at hy
       exact h.closed y s hy
+  · by_cases hxy : y = x
+    · subst hxy
+      rw [lookup_same] at hy
+      simp at hy
+    · rw [lookup_other hxy] at hy
+      exact h.inside.readable y s hy
   · rw [lookup_other]
     · exact hy
     · rintro rfl
@@ -532,7 +558,7 @@ theorem Top.family {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) 
     by_contra hc
     exact hn (h.sorts _ hc)
   refine ⟨h.extend (new := [(x, e)]) n ?_ (by simp) (fun y hy => lookup_other (by simpa using hy))
-    (fun _ _ _ => rfl) ?_ (fun y hy j hj => .inl hj) (fun y s hy => ?_) (by simp) ?_, fun y d hy => ?_, fun y hy => ?_⟩
+    (fun _ _ _ => rfl) ?_ (fun y hy j hj => .inl hj) (fun y hy z j hj => .inl hj) (fun y s hy => ?_) (fun y s hy => ?_) (by simp) ?_, fun y d hy => ?_, fun y hy => ?_⟩
   · simpa using hf
   · simp only [List.mem_singleton, forall_eq]
     refine .inr (.inl ⟨is, hl, lookup_same, he, ?_, ht⟩)
@@ -544,6 +570,12 @@ theorem Top.family {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) 
       simp at hy
     · rw [lookup_other hxy] at hy
       exact h.closed y s hy
+  · by_cases hxy : y = x
+    · subst hxy
+      rw [lookup_same] at hy
+      simp at hy
+    · rw [lookup_other hxy] at hy
+      exact h.inside.readable y s hy
   · simp only [List.mem_singleton, forall_eq]
     rintro u ps re b rfl
     exact absurd he.isSort (by simp [Entry.isSort])
@@ -580,7 +612,7 @@ theorem Top.logic (h : Top E real scope n items [] taken) (r : Bool) :
     unfold sortOf
     dsimp only
     rw [he]
-  refine ⟨{ sorts := ⟨fun x hx => ?_, h.inside.sorts.bool.1, ?_⟩, items := fun x hx => ?_, names := fun k hk => ?_, operators := h.inside.operators, testers := fun x hx i hi => ?_, terms := h.inside.terms, binders := h.inside.binders, vars := h.inside.vars, macros := fun x hx u ps re b he => ?_, cached := fun x s k => h.later _ (Nat.le_succ _) x s k, words := fun w hw => ?_ },
+  refine ⟨{ sorts := ⟨fun x hx => ?_, h.inside.sorts.bool.1, ?_⟩, items := fun x hx => ?_, names := fun k hk => ?_, operators := h.inside.operators, testers := fun x hx i hi => ?_, ascribed := fun x hx y i hi => ?_, readable := h.inside.readable, terms := h.inside.terms, binders := h.inside.binders, vars := h.inside.vars, macros := fun x hx u ps re b he => ?_, cached := fun x s k => h.later _ (Nat.le_succ _) x s k, words := fun w hw => ?_ },
     rfl, rfl, h.count, fun k ds hk => ?_, h.sorts, h.symbols, h.names, h.closed,
     fun u hu => h.later u (Nat.le_of_succ_le hu), fun u hu => h.unused u (Nat.le_of_succ_le hu)⟩
   · rw [hs]; exact h.inside.sorts.sorts x hx
@@ -590,6 +622,9 @@ theorem Top.logic (h : Top E real scope n items [] taken) (r : Bool) :
   · change Tests W (TelosState.entries E.globals (E.commands + 1) _) i
     rw [he]
     exact h.inside.testers x hx i hi
+  · change Ascribes W y (TelosState.entries E.globals (E.commands + 1) _) i
+    rw [he]
+    exact h.inside.ascribed x hx y i hi
   · rw [hm] at he
     have hf : E.globals.find? (key x) = none := by
       cases hf : E.globals.find? (key x) with

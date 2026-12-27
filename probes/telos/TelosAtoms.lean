@@ -108,6 +108,14 @@ def isPart : Entry → Bool
   | .cons .. | .sel .. | .pcons .. | .psel .. => true
   | _ => false
 
+/-- An entry for a selector. -/
+def isSelector : Entry → Bool
+  | .sel .. | .psel .. => true
+  | _ => false
+
+theorem selector_part {e : Entry} (h : isSelector e = true) : isPart e = true := by
+  cases e <;> first | rfl | contradiction
+
 /-- If Telos applies `e` to what stands for `n` arguments, then it gets what stands for what `f` gives. -/
 def Acts (W : Whole) (e : Entry) (n : Nat) (f : List LogosTheories.Variable → List Read → Option Read) : Prop :=
   ∀ (E : Env W) (name : String) {vs cs rs r}, rs.length = n → List.Forall₂ Shows cs rs → f vs rs = some r →
@@ -200,7 +208,7 @@ def Stands (W : Whole) (es : List Entry) : Option Item → Prop
   | none => ∀ e ∈ es, e.isSort = true
   | some (.value r) => ∃ n, es = [.term n] ∧ (Symbol n ∨ ∀ A B, r.sort ≠ .FunType A B) ∧ Shows n r
   | some (.term r) => ∃ n, es = [.term n] ∧ Shows n r
-  | some (.function n f) => (∃ e, es = [e] ∧ isPart e = true ∧ Acts W e n f) ∨ ∃ u ps re b, es = [.macro u ps re b]
+  | some (.function n f) => (∃ e, es = [e] ∧ isSelector e = true ∧ Acts W e n f) ∨ ∃ u ps re b, es = [.macro u ps re b]
   | some (.constructor v n f) => ∃ e, es = [e] ∧ isPart e = true ∧ Acts W e n f ∧ ∀ r, v = some r →
       ∀ (E : Env W) name, Yields E (Telos.Frontend.Elab.applyEntry name e #[]) (Shows · r)
 
@@ -208,6 +216,38 @@ def Stands (W : Whole) (es : List Entry) : Option Item → Prop
 def Tests (W : Whole) (es : List Entry) (i : Item) : Prop :=
   ∃ e f, es = [e] ∧ i = .function 1 f ∧ ∀ (E : Env W) {vs cs rs r}, rs.length = 1 → List.Forall₂ Shows cs rs →
     f vs rs = some r → Yields E (testEntry cs.toArray e) fun o => ∃ n, o = some n ∧ Shows n r
+
+/-- The operator `op` of a constructor, applied to what stands for some arguments, stands for what Noesis's `i`
+gives for them. -/
+def Constructs (op : Node) (i : Item) : Prop :=
+  ∀ vs cs rs r, List.Forall₂ Shows cs rs → i.applyTo vs rs = some r → Shows (.app (.node .APPLY_CONSTRUCTOR op) cs.toArray) r
+
+theorem constructs_build {op : Node} {g : SmtLib.DatatypeOp → LogosTheories.Builder} {n j : Nat}
+    (h : ∀ {cs rs k r}, List.Forall₂ Shows cs rs → build (g (.constructor j)) rs k = some r →
+      Shows (.app (.node .APPLY_CONSTRUCTOR op) cs.toArray) r) : Constructs op (LogosTheories.constructorItem g n j) := by
+  intro vs cs rs r hcs hr
+  unfold LogosTheories.constructorItem at hr
+  split at hr
+  · rename_i r' h1
+    split at h1 <;> try contradiction
+    cases rs with
+    | nil => exact h hcs (h1.trans hr)
+    | cons => contradiction
+  · simp only [LogosTheories.operatorItem, LogosTheories.Item.applyTo] at hr
+    split at hr <;> try contradiction
+    exact h hcs hr
+
+theorem constructs_item {s : String} {d : Telos.DtDecl} (n j : Nat) : Constructs (.const (.dtCons (.datatype s d) j))
+    (LogosTheories.constructorItem (LogosTheories.datatypeTerm (TypeNode.datatype s d).asTy) n j) :=
+  constructs_build fun hcs hr => constructor_shows hcs hr
+
+/-- Noesis's `i` is the constructor that Telos has for `(as C S)`, where `S` is the datatype or the instance with
+the name `y`. -/
+def Ascribes (W : Whole) (y : String) (es : List Entry) (i : Item) : Prop :=
+  ∃ e, es = [e] ∧ ∀ (E : Env W) T block, LogosTheories.readSort (.datatype y block) = some T.asTy → match e with
+    | .cons T' _ op => T' = T → Constructs op i
+    | .pcons _ _ j => Yields E (Telos.Frontend.Elab.instOp T j none) (Constructs · i)
+    | _ => True
 
 /-- The scopes that the two read a term in. `bound` has the names that the enclosing quantifiers
 bind. -/
@@ -219,6 +259,10 @@ structure InScope (E : Env W) (scope : SortScope) (sc : LogosTheories.Scope) (l 
   operators : ∀ x, Name x → sc.items.lookup x ≠ none → look (key x) = []
   testers : ∀ x, Name x → ∀ i, sc.items.lookup (SmtLib.testerName x) = some i →
     Tests W (entries E.globals E.commands (key x)) i
+  ascribed : ∀ x, Name x → ∀ y i, sc.items.lookup (SmtLib.ascribedName x y) = some i →
+    Ascribes W y (entries E.globals E.commands (key x)) i
+  /-- The sorts of the declared datatypes have a meaning. -/
+  readable : ∀ x s, scope.lookup x = some (.defined [] s) → ∃ T, LogosTheories.readSort s = some T
   terms : Terms l
   binders : ∀ v, l.binders.contains v = true → ∃ x ∈ bound, ∃ T, v = ⟨.boundVar x T⟩
   vars : ∀ v ∈ sc.binders, ∃ x ∈ bound, v.1 = native_string_lit x

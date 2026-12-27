@@ -242,6 +242,40 @@ theorem one_argument (h : Family W x t k Ts) {op : SmtLib.DatatypeOp} (hop : ∀
   obtain ⟨i', h8, -, h9⟩ := h1.get h4
   rwa [same_instance hl h8 hu h9 h2] at h4
 
+/-- If an instance has the name of what Telos has read, then its constructors are those of Telos. -/
+theorem constructs_instance (hl : W.listed = some is) {u v : SmtLib.Syntax.Instance} (hu : u ∈ is) (hv : v ∈ is) {T : SmtType}
+    (h1 : LogosTheories.readSort u.sort = some T) {s : String} {ds ds' : Telos.DtDecl}
+    (h2 : LogosTheories.readSort v.sort = some (TypeNode.datatype s ds).asTy)
+    {block : List (String × List (List SmtLib.Syntax.SortExpr))}
+    (h3 : LogosTheories.readSort (.datatype u.name block) = some (TypeNode.datatype s ds').asTy) (n j : Nat) :
+    Constructs (.const (.dtCons (.datatype s ds) j)) (LogosTheories.constructorItem (LogosTheories.datatypeTerm T) n j) := by
+  unfold SmtLib.Syntax.Instance.sort at h1
+  split at h1
+  · obtain rfl := Option.some.inj h1
+    exact constructs_build fun _ hr => by contradiction
+  · rename_i hb
+    obtain ⟨rows, -, h4⟩ := DatatypeSyntax.read_datatype h3
+    obtain ⟨rows', -, h5⟩ := DatatypeSyntax.read_datatype h1
+    rw [datatype_asTy] at h4
+    obtain ⟨h6, -⟩ := SmtType.Datatype.inj h4
+    have h7 : LogosTheories.readSort u.sort = some T := by
+      unfold SmtLib.Syntax.Instance.sort
+      rw [ite_eq_right hb]
+      exact h1
+    rw [h5, ← h6] at h7
+    rw [datatype_asTy] at h2
+    have h8 := (W.fits is hl).names u hu v hv _ _ _ h7 h2
+    have h9 : T = (TypeNode.datatype s ds).asTy := by rw [h5, ← h6, h8, datatype_asTy]
+    rw [h9]
+    exact constructs_item n j
+
+theorem ascribes_constructor (hl : W.listed = some is) {u : SmtLib.Syntax.Instance} (hu : u ∈ is) {T : SmtType}
+    (h1 : LogosTheories.readSort u.sort = some T) (t k n j : Nat) :
+    Ascribes W u.name [.pcons t k j] (LogosTheories.constructorItem (LogosTheories.datatypeTerm T) n j) := by
+  refine ⟨_, rfl, fun E T' block h2 => (yields_instOp hl T' j none).mono fun op hop => ?_⟩
+  obtain ⟨s, ds, ds', rfl, rfl, v, hv, h3⟩ := hop
+  exact constructs_instance hl hu hv h1 h3 h2 n j
+
 theorem acts_selector (h : Family W x t k Ts) (i j : Nat) : Acts W (.psel t k i j) 1 fun _ args =>
     build (instanceTerm Ts (.selector i j)) args (copies (.selector i j) args) := by
   intro E name vs cs rs r hlen hcs hr
