@@ -768,6 +768,10 @@ theorem readExpr_agrees (L : Link N sig) : ∀ (s : Expr) {Δ : Locals}
     quant_agrees L "forall" true L.forall_eq h hr fun h' hr' => readExpr_agrees L body h' hr'
   | .existsE vars body, Δ, ρ, I, σ, t, h, hr =>
     quant_agrees L "exists" false L.exists_eq h hr fun h' hr' => readExpr_agrees L body h' hr'
+  | .note body _, Δ, ρ, I, σ, t, h, hr => by
+    rw [readExpr] at h
+    rw [SmtLib.denote]
+    exact readExpr_agrees L body h hr
   | .app _ [], _, _, _, _, _, h, _ | .indexed .., _, _, _, _, _, h, _
   | .qualified .., _, _, _, _, _, h, _ => by simp [readExpr] at h
   | .app f (arg :: args), Δ, ρ, I, σ, t, h, hr => by

@@ -173,6 +173,9 @@ inductive Expr where
   | letE (bindings : List (String × Expr)) (body : Expr)
   | forallE (vars : List SortedVar) (body : Expr)
   | existsE (vars : List SortedVar) (body : Expr)
+  /-- `(! t …)`, with the terms of each `:pattern` and `:no-pattern`. They only advise a solver, so the
+  value is that of `t`. -/
+  | note (body : Expr) (patterns : List Expr)
   deriving Repr
 
 /-- A constructor, and its selectors with the sorts of the fields. -/
@@ -284,7 +287,8 @@ def term : Sexp → Option Expr
     return .forallE (← (v :: vs).mapM sortedVar) (← term body)
   | .expr [.atom "exists", .expr (v :: vs), body] => do
     return .existsE (← (v :: vs).mapM sortedVar) (← term body)
-  | .expr (.atom "!" :: body :: .atom k :: _) => if k.startsWith ":" then term body else none
+  | .expr (.atom "!" :: body :: .atom k :: as) => do
+    if k.startsWith ":" then return .note (← term body) (← patterns (.atom k :: as)) else none
   | .expr (.atom "_" :: .atom f :: i :: is) => do
     return .indexed (← symbol f) (← (i :: is).mapM index) []
   | .expr [.atom "as", .atom f, s] => do return .qualified (← symbol f) (← sort s) []
@@ -303,6 +307,13 @@ def bindings : List Sexp → Option (List (String × Expr))
   | [] => some []
   | .expr [.atom x, e] :: bs => do return (← symbol x, ← term e) :: (← bindings bs)
   | _ => none
+
+/-- The terms in annotations. -/
+def patterns : List Sexp → Option (List Expr)
+  | .atom ":pattern" :: .expr ps :: as => do return (← terms ps) ++ (← patterns as)
+  | .atom ":no-pattern" :: p :: as => do return (← term p) :: (← patterns as)
+  | _ :: as => patterns as
+  | [] => some []
 
 end
 
@@ -516,6 +527,7 @@ def Expr.expand (scope : SortScope) : Expr → Option Expr
   | .letE bs body => do return .letE (← expandBindings scope bs) (← body.expand scope)
   | .forallE vars body => do return .forallE (← expandVars scope vars) (← body.expand scope)
   | .existsE vars body => do return .existsE (← expandVars scope vars) (← body.expand scope)
+  | .note body ps => do return .note (← body.expand scope) (← expandAll scope ps)
 
 def Expr.expandAll (scope : SortScope) : List Expr → Option (List Expr)
   | [] => some []
@@ -699,6 +711,7 @@ def Expr.numerals (real : Bool) : Expr → Expr
   | .letE bs body => .letE (numeralsBindings real bs) (body.numerals real)
   | .forallE vars body => .forallE vars (body.numerals real)
   | .existsE vars body => .existsE vars (body.numerals real)
+  | .note body ps => .note (body.numerals real) (numeralsAll real ps)
 
 def Expr.numeralsAll (real : Bool) : List Expr → List Expr
   | [] => []
@@ -734,6 +747,7 @@ theorem Expr.numerals_false : ∀ e : Expr, e.numerals false = e
   | .letE bs body => by
     simp [Expr.numerals, numeralsBindings_false bs, numerals_false body]
   | .forallE _ body | .existsE _ body => by simp [Expr.numerals, numerals_false body]
+  | .note body ps => by simp [Expr.numerals, numerals_false body, numeralsAll_false ps]
 
 theorem Expr.numeralsAll_false : ∀ es : List Expr, numeralsAll false es = es
   | [] => rfl

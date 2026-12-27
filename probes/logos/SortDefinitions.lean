@@ -72,7 +72,7 @@ def plain : Sexp → Bool
   | .atom _ => true
   | .expr [.atom "let", .expr bs, t] => plainBindings bs && plain t
   | .expr [.atom "forall", .expr _, t] | .expr [.atom "exists", .expr _, t] => plain t
-  | .expr (.atom "!" :: t :: .atom _ :: _) => plain t
+  | .expr (.atom "!" :: t :: .atom k :: as) => plain t && plainNotes (.atom k :: as)
   | .expr (.atom "_" :: is) => is.all isAtom
   | .expr [.atom "as", .atom _, _] => true
   | .expr (.expr (.atom "_" :: is) :: xs) => is.all isAtom && plainAll xs
@@ -87,6 +87,13 @@ def plainBindings : List Sexp → Bool
   | [] => true
   | .expr [.atom _, t] :: bs => plain t && plainBindings bs
   | _ => false
+
+/-- The terms in annotations. -/
+def plainNotes : List Sexp → Bool
+  | .atom ":pattern" :: .expr ps :: as => plainAll ps && plainNotes as
+  | .atom ":no-pattern" :: p :: as => plain p && plainNotes as
+  | _ :: as => plainNotes as
+  | [] => true
 
 end
 
@@ -315,6 +322,41 @@ def KeepsTerm (A S : SortScope) (F G : Expr) : Prop :=
 def KeepsTerms (A S : SortScope) (Fs Gs : List Expr) : Prop :=
   ∀ real Fs', Expr.expandAll A (Expr.numeralsAll real Fs) = some Fs' → Expr.expandAll S (Expr.numeralsAll real Gs) = some Fs'
 
+theorem expandAll_append {Fs Gs Hs : List Expr} :
+    Expr.expandAll A (Fs ++ Gs) = some Hs ↔ ∃ Fs' Gs', Expr.expandAll A Fs = some Fs' ∧ Expr.expandAll A Gs = some Gs' ∧
+      Hs = Fs' ++ Gs' := by
+  induction Fs generalizing Hs with
+  | nil => simp [Expr.expandAll, eq_comm]
+  | cons F Fs ih =>
+    simp only [List.cons_append, Expr.expandAll, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, ih]
+    constructor
+    · rintro ⟨F', h1, _, ⟨Fs', Gs', h2, h3, rfl⟩, rfl⟩
+      exact ⟨F' :: Fs', Gs', ⟨F', h1, Fs', h2, rfl⟩, h3, rfl⟩
+    · rintro ⟨_, Gs', ⟨F', h1, Fs', h2, rfl⟩, h3, rfl⟩
+      exact ⟨F', h1, _, ⟨Fs', Gs', h2, h3, rfl⟩, rfl⟩
+
+theorem numeralsAll_append {real : Bool} : ∀ {Fs Gs : List Expr},
+    Expr.numeralsAll real (Fs ++ Gs) = Expr.numeralsAll real Fs ++ Expr.numeralsAll real Gs
+  | [], _ => rfl
+  | F :: Fs, Gs => by rw [List.cons_append, Expr.numeralsAll, numeralsAll_append, Expr.numeralsAll, List.cons_append]
+
+theorem size_append (Fs Gs : List Expr) : sizeOf Fs ≤ sizeOf (Fs ++ Gs) ∧ sizeOf Gs ≤ sizeOf (Fs ++ Gs) := by
+  induction Fs with
+  | nil =>
+    have : 1 ≤ sizeOf Gs := by cases Gs <;> simp; omega
+    simpa
+  | cons F Fs ih =>
+    simp only [List.cons_append, List.cons.sizeOf_spec]
+    omega
+
+theorem keeps_append {Fs Fs' Gs Gs' : List Expr} (h : KeepsTerms A S Fs Gs) (h' : KeepsTerms A S Fs' Gs') :
+    KeepsTerms A S (Fs ++ Fs') (Gs ++ Gs') := by
+  intro real Hs hs
+  rw [numeralsAll_append, expandAll_append] at hs ⊢
+  obtain ⟨F1, F2, h1, h2, rfl⟩ := hs
+  exact ⟨F1, F2, h _ _ h1, h' _ _ h2, rfl⟩
+
 def KeepsBindings (A S : SortScope) (bs cs : List (String × Expr)) : Prop :=
   ∀ real bs', Expr.expandBindings A (Expr.numeralsBindings real bs) = some bs' →
     Expr.expandBindings S (Expr.numeralsBindings real cs) = some bs'
@@ -362,6 +404,33 @@ theorem inline_other {q : Sexp} {xs : List Sexp} (h : q ≠ .atom "forall" ∧ q
     obtain ⟨rfl, -⟩ := List.cons.inj heq1
     rw [ite_eq_right (by rintro (rfl | rfl) <;> simp at h), heq2]
   · rfl
+
+/-- Neither is a list of terms. -/
+theorem inline_terms : ∀ {xs : List Sexp} {es : List Expr}, terms xs = some es →
+    inlineTerm ds (.expr xs) = .expr (inlineTerms ds xs)
+  | [], _, _ => by rw [inlineTerm, inlineTerms]; rfl
+  | q :: xs, es, h => by
+    simp only [terms, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨e, h, -⟩ := h
+    have word : ∀ w ∈ ["forall", "exists", "as"], term (.atom w) = none := by decide +kernel
+    rw [inline_other, inlineTerms]
+    refine ⟨?_, ?_, ?_⟩ <;> (rintro rfl; rw [word _ (by simp)] at h; contradiction)
+
+theorem inline_atom {x : Sexp} {a : String} (h : inlineTerm ds x = .atom a) : x = .atom a := by
+  cases x with
+  | atom b => rwa [inlineTerm] at h
+  | expr xs =>
+    rw [inlineTerm] at h
+    unfold rebuild at h
+    split at h
+    · contradiction
+    · split at h <;> contradiction
+    · contradiction
+
+theorem inline_list {x : Sexp} {ys : List Sexp} (h : inlineTerm ds x = .expr ys) : ∃ xs, x = .expr xs := by
+  cases x with
+  | atom b => rw [inlineTerm] at h; contradiction
+  | expr xs => exact ⟨xs, rfl⟩
 
 theorem inline_quantifier {q : String} {vs : List Sexp} {t : Sexp} (h : q = "forall" ∨ q = "exists") :
     inlineTerm ds (.expr [.atom q, .expr vs, t]) = .expr [.atom q, .expr (vs.map (inlineVar ds)), inlineTerm ds t] := by
@@ -488,16 +557,23 @@ theorem term_inline (h : Alias ds A S) : ∀ {x : Sexp} {F : Expr}, plain x = tr
         exact ⟨bs', h4 _ h7, G1, h6 _ _ h8, rfl⟩
     · -- An annotation
       rename_i body k rest heq
-      have hsize : sizeOf body < sizeOf (Sexp.expr xs) := by
-        rw [heq]
-        simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec]
-        omega
       rw [heq, plain] at hp
       rw [heq]
       split at hF <;> try contradiction
       rename_i hk
-      obtain ⟨G, h1, h2⟩ := term_inline h hp hF
-      exact ⟨G, by rw [inline_other (by simp), inlineTerm, inlineTerms, inlineTerms, inlineTerm, term, ite_eq_left hk, h1], h2⟩
+      rw [Bool.and_eq_true] at hp
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hF
+      obtain ⟨F, h7, ps, h8, rfl⟩ := hF
+      obtain ⟨G, h1, h2⟩ := term_inline h hp.1 h7
+      obtain ⟨Gs, h3, h4⟩ := notes_inline h hp.2 h8
+      refine ⟨.note G Gs, ?_, fun real F' h' => ?_⟩
+      · rw [inlineTerms, inlineTerm] at h3
+        rw [inline_other (by simp), inlineTerm, inlineTerms, inlineTerms, inlineTerm, term, ite_eq_left hk, h1, h3]
+        rfl
+      · simp only [Expr.numerals, Expr.expand, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+          Option.some.injEq] at h' ⊢
+        obtain ⟨G1, h5, ps', h6, rfl⟩ := h'
+        exact ⟨G1, h2 _ _ h5, ps', h4 _ _ h6, rfl⟩
     · -- `(_ f i …)`
       rename_i f i is heq
       obtain rfl := Sexp.expr.inj heq
@@ -556,10 +632,7 @@ theorem term_inline (h : Alias ds A S) : ∀ {x : Sexp} {F : Expr}, plain x = tr
         obtain ⟨bs', h7, rfl⟩ := h'
         exact ⟨bs', h5 _ _ h7, rfl⟩
 termination_by x F => (sizeOf F, sizeOf x)
-decreasing_by
-  all_goals first
-    | (apply Prod.Lex.left; decreasing_tactic)
-    | exact Prod.Lex.right _ hsize
+decreasing_by all_goals (apply Prod.Lex.left; decreasing_tactic)
 
 theorem terms_inline (h : Alias ds A S) : ∀ {xs : List Sexp} {Fs : List Expr}, plainAll xs = true → terms xs = some Fs →
     ∃ Gs, terms (inlineTerms ds xs) = some Gs ∧ KeepsTerms A S Fs Gs
@@ -602,6 +675,85 @@ theorem bindings_inline (h : Alias ds A S) : ∀ {bs : List Sexp} {es : List (St
     obtain ⟨F', h8, Fs', h9, rfl⟩ := h'
     exact ⟨F', h5 _ _ h8, Fs', h7 _ _ h9, rfl⟩
 termination_by bs es => (sizeOf es, sizeOf bs)
+
+theorem notes_inline (h : Alias ds A S) : ∀ {as : List Sexp} {Fs : List Expr}, plainNotes as = true → patterns as = some Fs →
+    ∃ Gs, patterns (inlineTerms ds as) = some Gs ∧ KeepsTerms A S Fs Gs
+  | [], Fs, _, hF => by
+    obtain rfl := Option.some.inj hF
+    exact ⟨[], rfl, fun _ _ h => h⟩
+  | a :: as, Fs, hp, hF => by
+    unfold patterns at hF
+    split at hF
+    · rename_i qs as' heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+      rw [plainNotes, Bool.and_eq_true] at hp
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hF
+      obtain ⟨es, h1, fs, h2, hF⟩ := hF
+      have hsize := hF ▸ size_append es fs
+      obtain ⟨Gs, h3, h4⟩ := terms_inline h hp.1 h1
+      obtain ⟨Hs, h5, h6⟩ := notes_inline h hp.2 h2
+      subst hF
+      refine ⟨Gs ++ Hs, ?_, keeps_append h4 h6⟩
+      rw [inlineTerms, inlineTerms, inlineTerm, inline_terms h1, patterns, h3, h5]
+      rfl
+    · rename_i q as' heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+      rw [plainNotes, Bool.and_eq_true] at hp
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hF
+      obtain ⟨e, h1, fs, h2, rfl⟩ := hF
+      obtain ⟨G, h3, h4⟩ := term_inline h hp.1 h1
+      obtain ⟨Hs, h5, h6⟩ := notes_inline h hp.2 h2
+      refine ⟨G :: Hs, by rw [inlineTerms, inlineTerms, inlineTerm, patterns, h3, h5]; rfl, fun real Fs' h' => ?_⟩
+      simp only [Expr.numeralsAll, Expr.expandAll, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+        Option.some.injEq] at h' ⊢
+      obtain ⟨F', h7, Fs', h8, rfl⟩ := h'
+      exact ⟨F', h4 _ _ h7, Fs', h6 _ _ h8, rfl⟩
+    · -- Neither text has a pattern here.
+      rename_i h1 h2 heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+      have hp : plainNotes as = true := by
+        unfold plainNotes at hp
+        split at hp
+        · rename_i heq
+          exact (h1 _ _ (List.cons.inj heq).1 (List.cons.inj heq).2).elim
+        · rename_i heq
+          exact (h2 _ _ (List.cons.inj heq).1 (List.cons.inj heq).2).elim
+        · rename_i heq
+          obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+          exact hp
+        · contradiction
+      obtain ⟨Gs, h3, h4⟩ := notes_inline h hp hF
+      refine ⟨Gs, ?_, h4⟩
+      rw [inlineTerms, ← h3]
+      conv_lhs => unfold patterns
+      split
+      · rename_i heq
+        obtain ⟨h5, h6⟩ := List.cons.inj heq
+        cases as with
+        | nil => simp [inlineTerms] at h6
+        | cons b bs =>
+          rw [inlineTerms] at h6
+          obtain ⟨qs, rfl⟩ := inline_list (List.cons.inj h6).1
+          exact (h1 _ _ (inline_atom h5) rfl).elim
+      · rename_i heq
+        obtain ⟨h5, h6⟩ := List.cons.inj heq
+        cases as with
+        | nil => simp [inlineTerms] at h6
+        | cons b bs => exact (h2 _ _ (inline_atom h5) rfl).elim
+      · rename_i heq
+        rw [(List.cons.inj heq).2]
+      · contradiction
+    · contradiction
+termination_by as Fs => (sizeOf Fs, sizeOf as)
+decreasing_by
+  all_goals first
+    | decreasing_tactic
+    | (refine Prod.lex_def.mpr ((Nat.lt_or_eq_of_le ?_).imp id fun h => ⟨h, ?_⟩)
+       · exact hsize.1
+       · subst_vars; simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec]; omega)
+    | (refine Prod.lex_def.mpr ((Nat.lt_or_eq_of_le ?_).imp id fun h => ⟨h, ?_⟩)
+       · exact hsize.2
+       · subst_vars; simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec]; omega)
 
 end
 

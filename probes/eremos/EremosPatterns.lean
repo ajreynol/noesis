@@ -7,7 +7,7 @@ import EremosExpressions
 # Reading any term
 
 Whatever term Eremos reads, the names still agree with Noesis's afterwards, and only nodes are
-added. We need this for the patterns of quantifiers, which Noesis skips.
+added. We need this for the patterns of quantifiers, which are no part of an assertion.
 
 Eremos reads the body of a function anew for each call, and remembers what it gives. We show that this is
 right where the names in the body stand for the same, which the functions defined earlier are used for.

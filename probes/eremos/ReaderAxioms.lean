@@ -41,7 +41,7 @@ run_cmd do
       -- Eremos does not know that this logic has no integers.
       ("(set-logic QF_NRAT) (assert (= (+ 1 2) 4)) (check-sat)", false),
       ("(declare-sort U 0) (declare-const a U) (assert (distinct a a)) (check-sat)", true),
-      ("(declare-sort U 0) (declare-const a U) (assert (! (distinct a a) :weight 3)) (check-sat)", false),
+      ("(declare-sort U 0) (declare-const a U) (assert (! (distinct a a a) :weight 3)) (check-sat)", true),
       ("(declare-sort U 0) (declare-const a U) (assert (! (= a a) :weight 3)) (check-sat)", true),
       ("(declare-const x Int) (assert (= (as x Int) 1)) (check-sat)", true),
       ("(define-fun r () RegLan (re.+ (re.range \"a\" \"c\"))) (declare-const x String) (assert (str.in_re (str.++ x (_ char #x61)) r)) (check-sat)", true),

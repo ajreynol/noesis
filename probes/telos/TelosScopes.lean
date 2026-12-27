@@ -117,33 +117,6 @@ def okAscribed : List Sexp → Bool
     | none => false
   | _ => false
 
-mutual
-
-/-- `p` is a part of a term that is read where the term is: it is not below a `let` or a quantifier. -/
-def occurs (p : Sexp) : Sexp → Bool
-  | .atom a => p = .atom a
-  | .expr (.atom h :: xs) => p = .expr (.atom h :: xs) || (!["let", "forall", "exists", "_", "as"].contains h && occursIn p xs)
-  | .expr (.expr ys :: xs) => p = .expr (.expr ys :: xs) || occursIn p xs
-  | .expr [] => false
-
-def occursIn (p : Sexp) : List Sexp → Bool
-  | [] => false
-  | x :: xs => occurs p x || occursIn p xs
-
-end
-
-/-- The annotations of a quantifier with the body `t`. Telos reads the terms in them, which Noesis does
-not, so they must occur in `t`. -/
-def okNotes (t : Sexp) : List Sexp → Bool
-  | [] => true
-  | .atom k :: v :: as =>
-    (match v with
-      | .expr ps => if k = ":pattern" then same (conv (.expr ps)) (.expr (ps.map conv)) && ps.all (occurs · t)
-        else if k = ":no-pattern" then occurs (.expr ps) t else false
-      | .atom a => if k = ":no-pattern" then occurs (.atom a) t else [":qid", ":skolemid", ":weight"].contains k) &&
-    okNotes t as
-  | _ => false
-
 /-- Words that Telos reads in a way of their own at the start of a term. -/
 def specials : List String := ["_", "as", "let", "forall", "exists", "lambda", "!"]
 
@@ -178,12 +151,23 @@ def okBindings (bound : Bound) : List Sexp → Bool
 def okQuantifier (bound : Bound) : List Sexp → Bool
   | [.expr vs, .expr (.atom "!" :: t :: as)] =>
     match okVars bound vs with
-    | some bound' => okTerm bound' t && okNotes t as
+    | some bound' => okTerm bound' t && okNotes bound' as
     | none => false
   | [.expr vs, t] =>
     match okVars bound vs with
     | some bound' => okTerm bound' t
     | none => false
+  | _ => false
+
+/-- Annotations of the body of a quantifier. Both read the terms in them. -/
+def okNotes (bound : Bound) : List Sexp → Bool
+  | [] => true
+  | .atom k :: .expr ps :: as =>
+    (if k = ":pattern" then same (conv (.expr ps)) (.expr (ps.map conv)) && okTerms bound ps
+      else k == ":no-pattern" && okTerm bound (.expr ps)) && okNotes bound as
+  | .atom k :: .atom a :: as =>
+    (if k = ":no-pattern" then okTerm bound (.atom a)
+      else [":qid", ":skolemid", ":weight"].contains k && ![":pattern", ":no-pattern"].contains a) && okNotes bound as
   | _ => false
 
 end
@@ -319,6 +303,55 @@ theorem okBindings_more : ∀ {bs : List Sexp},
           fun y hy => (hm y hy).imp_right fun h b hc => h b (by simp [hc])⟩
     · contradiction
 
+theorem okNotes_more : ∀ {as : List Sexp}, (∀ x, sizeOf x < sizeOf as → More x) → okNotes bound as = true →
+    (∀ y ∈ more.all, y ∈ bound.all ∨ ∀ x ∈ as, y ∉ quantified x) → okNotes more as = true
+  | [], _, _, _ => rfl
+  | [_], _, hok, _ => by simp [okNotes] at hok
+  | a :: v :: as, h, hok, hm => by
+    have hrest : okNotes bound as = true → okNotes more as = true := fun hok =>
+      okNotes_more (fun x hx => h x (by simp only [List.cons.sizeOf_spec]; omega)) hok
+        fun y hy => (hm y hy).imp_right fun h x hx => h x (by simp [hx])
+    have hv : okTerm bound v = true → okTerm more v = true := fun hok =>
+      h v (by simp only [List.cons.sizeOf_spec]; omega) hb hb' hok fun y hy => (hm y hy).imp_right fun h => h v (by simp)
+    unfold okNotes at hok
+    split at hok
+    · contradiction
+    · rename_i k ps as' heq
+      obtain ⟨rfl, h1⟩ := List.cons.inj heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj h1
+      rw [Bool.and_eq_true] at hok
+      rw [okNotes, Bool.and_eq_true]
+      refine ⟨?_, hrest hok.2⟩
+      have hok := hok.1
+      split at hok
+      · rename_i hk
+        rw [ite_eq_left hk]
+        rw [Bool.and_eq_true] at hok ⊢
+        refine ⟨hok.1, okTerms_more hb hb' (fun x hx => h x ?_) hok.2 fun y hy => (hm y hy).imp_right fun h x hx h' =>
+          h (.expr ps) (by simp) (quantified_mem hx y h')⟩
+        have := List.sizeOf_lt_of_mem hx
+        simp only [List.cons.sizeOf_spec, Sexp.expr.sizeOf_spec]
+        omega
+      · rename_i hk
+        rw [ite_eq_right hk]
+        rw [Bool.and_eq_true] at hok ⊢
+        exact ⟨hok.1, hv hok.2⟩
+    · rename_i k a as' heq
+      obtain ⟨rfl, h1⟩ := List.cons.inj heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj h1
+      rw [Bool.and_eq_true] at hok
+      rw [okNotes, Bool.and_eq_true]
+      refine ⟨?_, hrest hok.2⟩
+      have hok := hok.1
+      split at hok
+      · rename_i hk
+        rw [ite_eq_left hk]
+        exact hv hok
+      · rename_i hk
+        rw [ite_eq_right hk]
+        exact hok
+    · contradiction
+
 end
 
 theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
@@ -381,11 +414,13 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
             obtain ⟨more', h3, h4⟩ := hvars rfl hv
             rw [Bool.and_eq_true] at hok
             rw [okQuantifier, h3]
-            simp only [hok.2, Bool.and_true]
-            refine ih t ?_ ((okVars_keeps hv).1.trans hb) ((okVars_keeps h3).1.trans hb') hok.1 fun y hy => (h4 y hy).imp_right fun h5 h6 => h5 (quantified_mem (by simp) y h6)
-            have := hsize (.expr (.atom "!" :: t :: as)) (by simp)
-            simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at this
-            omega
+            have hs := hsize (.expr (.atom "!" :: t :: as)) (by simp)
+            simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at hs
+            have hb := (okVars_keeps hv).1.trans hb
+            have hb' := (okVars_keeps h3).1.trans hb'
+            exact Bool.and_eq_true_iff.mpr ⟨ih t (by omega) hb hb' hok.1 fun y hy => (h4 y hy).imp_right fun h5 h6 =>
+              h5 (quantified_mem (by simp) y h6), okNotes_more hb hb' (fun x hx => ih x (by omega)) hok.2 fun y hy =>
+                (h4 y hy).imp_right fun h5 x hx h6 => h5 (quantified_mem (by simp [hx]) y h6)⟩
           · rename_i vs t hne
             split at hok <;> try contradiction
             rename_i bound' hv
@@ -424,6 +459,14 @@ theorem okTerm_below : ∀ (n : Nat) (t : Sexp), sizeOf t < n → More t
         exact ⟨hok.1, okTerms_more hb hb' (fun x hx => ih x (hsize x hx)) hok.2 hin⟩
 
 theorem okTerm_more (t : Sexp) : More t := okTerm_below _ t (Nat.lt_succ_self _)
+
+theorem okTerms_mem {bound : Bound} : ∀ {xs : List Sexp}, okTerms bound xs = true → ∀ x ∈ xs, okTerm bound x = true
+  | [], _, x, hx => by simp at hx
+  | y :: ys, h, x, hx => by
+    rw [okTerms, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact h.1
+    · exact okTerms_mem h.2 x hx
 
 theorem clear_inj {s t : Sexp} (hs : clear s = true) (ht : clear t = true)
     (h : sexpText (conv s) = sexpText (conv t)) : conv s = conv t := by

@@ -219,6 +219,7 @@ def readExpr (sig : Scope) (Δ : Locals) : Expr → Option Term
     let vs ← sortedVars sig vars
     let t ← readExpr sig (Δ.bindVars vs) body
     quantTerm sig "exists" vs t
+  | .note body _ => readExpr sig Δ body
   | .app f (arg :: args) => do
     let x ← SmtLib.symbolName f
     let ts ← readExprs sig Δ (arg :: args)

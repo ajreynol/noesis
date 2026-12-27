@@ -325,6 +325,9 @@ symbols, each a value of its declared sort, makes every assertion true.
 - **`:named` gives no name.** `(! t :named n)` is `t`, and `n` is not in scope
   afterwards. This is a choice: a text that uses `n` has no meaning, so no answer
   for it holds here.
+- **A pattern changes no value.** `(! t :pattern (p))` is `t`. The grammar reads `p` as a term, and its
+  sorts must be declared. The readers that solvers are compared with also refuse a `p` that is not
+  well sorted.
 - **An assertion may have no value** under an interpretation that gives a
   symbol a value outside its sort, and the file keeps its meaning.
   `Unsatisfiable` asks for values only under interpretations that give every
@@ -941,7 +944,8 @@ compares functions or quantifies over them. The check therefore refuses a proble
 definitions in which some function is not applied to all of its arguments.
 
 The reader refuses a text that is not well sorted, including in a definition
-that is never used. It accepts two things that SMT-LIB does not but cvc5 does.
+that is never used, and in a `:pattern` or `:no-pattern`, although these do not
+change what a formula means. It accepts two things that SMT-LIB does not but cvc5 does.
 An integer is read as a real where a real is needed, and `and`, `or`, `+` and `*`
 may have one argument.
 
@@ -955,8 +959,8 @@ With Telos `cfd11ed`, on 2026-12-27:
 
 | result | files |
 | --- | ---: |
-| Telos is proved to read the same terms as Noesis | 2,131 |
-| Noesis and Telos read the same terms | 61 |
+| Telos is proved to read the same terms as Noesis | 2,149 |
+| Noesis and Telos read the same terms | 43 |
 | neither reads the file | 18 |
 | only Noesis refuses the file | 27 |
 
@@ -1031,8 +1035,8 @@ the check.
 The Kairos runs need the compiled Mathlib module `Mathlib.Analysis.Real.Cardinality`, which
 Kairos itself does not use. Mathlib's cache has it.
 
-The [Telos tests](../probes/telos/TheoryTests.lean) cover 49 `unsat` answers,
-11 `sat` answers, 27 refusals, ten deliberate mismatches and the size limit. The
+The [Telos tests](../probes/telos/TheoryTests.lean) cover 50 `unsat` answers,
+11 `sat` answers, 28 refusals, ten deliberate mismatches and the size limit. The
 [Kairos tests](../probes/kairos/TheoryTests.lean) cover 19 cvc5 proofs, one proof with a numeral in a logic of reals, ten
 deliberate mismatches and three refusals. Both fail if a theorem depends on an
 axiom other than `propext`, `Classical.choice` and `Quot.sound`.
@@ -1069,9 +1073,8 @@ then `solve` compares the terms.
 - **Defined sorts with parameters**, and a `define-sort` in a text that declares a sort with
   parameters.
 - **Recursive definitions**, and a declaration of datatypes or a `set-logic` after a `define-sort`.
-- **Annotations other than a quantifier's patterns.** The body of a quantifier may have `:pattern`,
-  `:no-pattern`, `:qid`, `:skolemid` and `:weight`. Noesis's grammar drops them, but Telos reads the
-  terms in a pattern, so these must also occur in the body, outside a `let` or another quantifier.
+- **Annotations elsewhere, or with other keywords.** The body of a quantifier may have `:pattern`,
+  `:no-pattern`, `:qid`, `:skolemid` and `:weight`.
 - **Some operators**: `divisible`, `update`, and `is-C` for a test. The standard's `(_ is C)` is covered.
 - **`(as x T)` where `x` is a declared or defined constant or function.** Telos reads `(as x T)` as `x` if
   `x` is declared once, and does not look at `T`. Constructors, as in `(as nil (List Int))` and
@@ -1129,14 +1132,13 @@ The proof follows Telos through the text:
   the terms. In these texts this only writes out the defined sorts, and the assertions come out in
   their order. What it reads after the `check-sat` adds no assertion and changes none.
 
-**Coverage.** The proof covers 2,131 of the 2,192 files above that both read. In 34 of them the text
+**Coverage.** The proof covers 2,149 of the 2,192 files above that both read. In 34 of them the text
 declares a sort or datatype with parameters. This is the first thing that it does not cover in the other
-61:
+43:
 
 | not covered | files |
 | --- | ---: |
 | a declared name that a theory or another declaration has, such as `is` or `Set` | 20 |
-| a pattern with a term that the body does not have | 18 |
 | `(_ update s)` | 7 |
 | `(_ divisible n)` | 4 |
 | something else | 12 |
@@ -1210,10 +1212,6 @@ answer holds without a comparison, however large the terms are. `okScript` leave
   Eremos knows these logics by the end of the name, and cvc5 and Noesis by any part of it. They
   agree on the logics of SMT-LIB, but not on some that only cvc5 has, such as `QF_NRAT`, where Eremos
   reads `1` as an integer. `solve` then compares, and refuses the file if that changes a term.
-- **`(assert (! (distinct a b c) …))`.** Eremos keeps a `distinct` of three or more terms of a
-  declared sort whole if it is all of an assertion, but inside of a term only from ten on. With
-  annotations it follows the second rule, and Noesis the first, since it drops the annotations. The
-  two terms mean the same. `solve` compares them, and refuses the file if they differ.
 - **`:named` with the name `re.none`, `re.all` or `re.allchar`.** For Eremos the name then
   [stands for the term that has it](upstream-requests.md#eremos-names-of-the-theory-of-strings). Noesis reads no
   names from `:named`, so for it the name is still the regular expression.
@@ -1237,8 +1235,8 @@ The proof has these parts:
   [`EremosPatterns.lean`](../probes/eremos/EremosPatterns.lean): Eremos reads the body of a function
   again for new arguments, with the names that were known at its definition, and remembers what it
   gave. It uses this later in other scopes with as many bound variables. The result
-  is right there too, since it does not depend on what else is left to read. Eremos also reads the patterns
-  of a quantifier, which Noesis skips. This only adds terms that no assertion uses.
+  is right there too, since it does not depend on what else is left to read. Reading the patterns
+  of a quantifier only adds terms that no assertion uses.
 - [`EremosBlocks.lean`](../probes/eremos/EremosBlocks.lean) and
   [`EremosBlockCommands.lean`](../probes/eremos/EremosBlockCommands.lean): where both read a block of
   datatypes, they read the same constructors and fields, put the datatypes in the same order, and so
@@ -1275,7 +1273,7 @@ the one that cvc5's file states.
 In the file that differs, a datatype's name needs bars, which Eremos drops.
 
 **Reproduction.** Build Eremos's verification project, its reader and two more modules of Logos.
-The [tests](../probes/eremos/TheoryTests.lean) cover 83 `unsat` answers, 15
+The [tests](../probes/eremos/TheoryTests.lean) cover 84 `unsat` answers, 16
 `sat` answers, 22 texts that must be refused, and the axioms of the theorems.
 
 ```sh
@@ -1351,7 +1349,7 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
      Kairos also accepts mixed arithmetic without giving it a meaning.
    - **Telos.** [This is proved](#teloss-parser) for most texts, also with definitions and with
      datatypes that have parameters. There `solve` no longer compares. Nothing in Telos is in
-     the way of the rest. Patterns with terms that the body does not have come next.
+     the way of the rest. Declared names that a theory also has, such as `is`, come next.
 2. **Depend less on Logos's semantics.** Define more theories in Noesis, as
    [`BoolInt`](../Noesis/SmtLib/BoolInt.lean) does, and prove that Logos's
    operators agree. Functions with arguments and reals come first.

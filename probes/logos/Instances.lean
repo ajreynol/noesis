@@ -382,6 +382,7 @@ partial def sortsOfExpr : Expr → List SortExpr
   | .qualified _ s args => s :: args.flatMap sortsOfExpr
   | .letE bs body => bs.flatMap (sortsOfExpr ·.2) ++ sortsOfExpr body
   | .forallE vars body | .existsE vars body => vars.map (·.2) ++ sortsOfExpr body
+  | .note body ps => sortsOfExpr body ++ ps.flatMap sortsOfExpr
 
 def need (ss : List SortExpr) : SearchM Unit := do for s in ss do discard <| resolve [] s
 

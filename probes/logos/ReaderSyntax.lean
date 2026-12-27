@@ -186,15 +186,64 @@ theorem term_quantifier {exist : Bool} {ys : List Sexp} {y : Sexp} {F : Expr}
     obtain ⟨vs, h1, G, h2, rfl⟩ := h
     exact ⟨vs, G, rfl, h1, h2⟩
 
+/-- The terms in annotations. -/
+def noted : List Sexp → List Sexp
+  | .atom ":pattern" :: .expr ps :: as => ps ++ noted as
+  | .atom ":no-pattern" :: p :: as => p :: noted as
+  | _ :: as => noted as
+  | [] => []
+
+theorem terms_append : ∀ {xs ys : List Sexp} {es fs : List Expr}, terms xs = some es → terms ys = some fs →
+    terms (xs ++ ys) = some (es ++ fs)
+  | [], _, _, _, h1, h2 => by
+    obtain rfl := Option.some.inj h1
+    exact h2
+  | x :: xs, _, _, _, h1, h2 => by
+    simp only [terms, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h1
+    obtain ⟨e, h3, es, h4, rfl⟩ := h1
+    simp [terms, h3, terms_append h4 h2]
+
+theorem patterns_noted : ∀ {as : List Sexp} {ps : List Expr}, SmtLib.Syntax.patterns as = some ps → terms (noted as) = some ps
+  | [], _, h => h
+  | a :: as, ps, h => by
+    unfold SmtLib.Syntax.patterns at h
+    unfold noted
+    split at h
+    · rename_i heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+      obtain ⟨es, h1, fs, h2, rfl⟩ := h
+      exact terms_append h1 (patterns_noted h2)
+    · rename_i heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+      obtain ⟨e, h1, fs, h2, rfl⟩ := h
+      simp [terms, h1, patterns_noted h2]
+    · rename_i h1 h2 heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+      split
+      · rename_i heq
+        exact (h1 _ _ (List.cons.inj heq).1 (List.cons.inj heq).2).elim
+      · rename_i heq
+        exact (h2 _ _ (List.cons.inj heq).1 (List.cons.inj heq).2).elim
+      · rename_i heq
+        obtain ⟨rfl, rfl⟩ := List.cons.inj heq
+        exact patterns_noted h
+      · contradiction
+    · contradiction
+termination_by as => sizeOf as
+
 theorem term_note {y : Sexp} {ys : List Sexp} {F : Expr} (h : term (.expr (.atom "!" :: y :: ys)) =
     some F) :
-    term y = some F := by
+    ∃ G ps, F = .note G ps ∧ term y = some G ∧ terms (noted ys) = some ps := by
   unfold term at h
   split at h <;> rename_i heq <;> simp only [Sexp.expr.injEq, List.cons.injEq, Sexp.atom.injEq,
     reduceCtorEq, String.reduceEq, false_and] at heq
   · obtain ⟨-, rfl, rfl⟩ := heq
     split at h
-    · exact h
+    · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+      obtain ⟨G, h1, ps, h2, rfl⟩ := h
+      exact ⟨G, ps, rfl, h1, patterns_noted h2⟩
     · contradiction
   · obtain ⟨rfl, -, -⟩ := heq
     simp only [word_name "!" (by simp), Option.bind_eq_bind, Option.bind_none] at h
@@ -378,6 +427,15 @@ theorem expands_let {bs : List (String × Expr)} {e F' : Expr}
     exact ⟨bs', e', rfl, expands_bindings (.inl h1), .inl h2⟩
   · exact ⟨_, _, rfl, expands_bindings (.inr ⟨hs, rfl⟩), .inr ⟨hs, rfl⟩⟩
 
+theorem expands_note {e F' : Expr} {ps : List Expr} (h : ExpandsTerm real scope (.note e ps) F') :
+    ∃ e' ps', F' = .note e' ps' ∧ ExpandsTerm real scope e e' ∧ ExpandsTerms real scope ps ps' := by
+  rcases h with h | ⟨hs, rfl⟩
+  · simp only [Expr.numerals, Expr.expand, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at h
+    obtain ⟨e', h1, ps', h2, rfl⟩ := h
+    exact ⟨e', ps', rfl, .inl h1, expands_all (.inl h2)⟩
+  · exact ⟨_, _, rfl, .inr ⟨hs, rfl⟩, expands_all (.inr ⟨hs, rfl⟩)⟩
+
 theorem expands_quantifier {exist : Bool} {vs : List SortedVar} {e F' : Expr}
     (h : ExpandsTerm real scope (if exist then .existsE vs e else .forallE vs e) F') :
     ∃ vs' e', F' = (if exist then .existsE vs' e' else .forallE vs' e') ∧ ExpandsVars scope vs vs' ∧
@@ -425,6 +483,18 @@ theorem means_all {sc : Scope} : ∀ {xs : List Sexp} {es es' : List Expr} {rs :
         Option.some.injEq] at h3
       obtain ⟨r, hr, rs, hrs, rfl⟩ := h3
       exact .cons ⟨F, _, hF, h4, hr⟩ (means_all hFs h5 hrs)
+
+/-- What an annotated term and the terms in its annotations mean. -/
+theorem means_note {sc : Scope} {y : Sexp} {ys : List Sexp} {r : Read}
+    (h : Means real scope sc (.expr (.atom "!" :: y :: ys)) r) :
+    Means real scope sc y r ∧ ∃ rs, List.Forall₂ (Means real scope sc) (noted ys) rs := by
+  obtain ⟨F, F', h1, h2, h3⟩ := h
+  obtain ⟨G, ps, rfl, h4, h5⟩ := term_note h1
+  obtain ⟨G', ps', rfl, h6, h7⟩ := expands_note h2
+  simp only [LogosTheories.read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h3
+  obtain ⟨r', h8, rs, h9, h3⟩ := h3
+  obtain rfl := Option.some.inj h3
+  exact ⟨⟨G, G', h4, h6, h8⟩, rs, means_all h5 h7 h9⟩
 
 /-- What `readAtom` makes of an atom that is neither a numeral nor a symbol. -/
 theorem read_literal {sc : Scope} {a : String} {r : Read} (h1 : numeralValue a = none)

@@ -58,9 +58,11 @@ run_cmd do
       (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :no-pattern (f x) :weight 3 :skolemid s))) (check-sat)", true),
       (f ++ "(define-sort I () Int) (assert (forall ((x I)) (! (> (f x) 0) :pattern ((f x))))) (check-sat)", true),
       (f ++ "(define-fun p () Bool (forall ((x Int)) (! (> (f x) 0) :pattern ((f x))))) (assert p) (check-sat)", true),
-      -- Noesis does not read the pattern, so it must occur in the body.
-      (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :pattern ((f (f x)))))) (check-sat)", false),
-      (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :pattern (f x)))) (check-sat)", false),
+      -- The body does not have all of these terms.
+      (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :pattern ((f (f x)) (>= x 5)) :no-pattern (+ x 1)))) (check-sat)", true),
+      (f ++ "(assert (forall ((x Int)) (! (> x 0) :pattern ((let ((y x)) (f y)) (exists ((z Int)) (= (f z) x)))))) (check-sat)", true),
+      (f ++ "(define-fun p ((y Int)) Bool (forall ((x Int)) (! (> x y) :pattern ((f y) (f x))))) (assert (p 1)) (check-sat)", true),
+      ("(declare-datatype L ((nil) (cons (hd Int) (tl L)))) (assert (forall ((x L)) (! (= x x) :pattern ((cons 1 (as nil L)))))) (check-sat)", true),
       (f ++ "(assert (forall ((x Int)) (! (> (f x) 0) :named n))) (check-sat)", false),
       (f ++ "(assert (! (> (f 1) 0) :pattern ((f 1)))) (check-sat)", false),
       ("(declare-const t (Tuple Int Bool)) (assert (= t (tuple 1 true))) (assert (= ((_ tuple.select 0) t) 2)) (check-sat)", true),

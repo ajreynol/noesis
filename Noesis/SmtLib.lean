@@ -232,6 +232,7 @@ noncomputable def denote : Env M → Syntax.Expr → Option M.Val
     quantify M true (fun ρ' => denote ρ' body) ρ vars
   | ρ, .existsE vars body =>
     quantify M false (fun ρ' => denote ρ' body) ρ vars
+  | ρ, .note body _ => denote ρ body
   | ρ, .app f args => do
     let values ← denoteList ρ args
     applyName M ρ f values

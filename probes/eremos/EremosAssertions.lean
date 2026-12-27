@@ -4,7 +4,7 @@ import EremosReader
 # Eremos reads the right terms
 
 **Where Noesis reads a term and Eremos does too, it is the same term.** The proof is by induction
-over the text. The same follows for assertions, except for a `distinct` with annotations.
+over the text. The same follows for assertions.
 -/
 
 namespace Noesis.EremosNodes
@@ -49,10 +49,10 @@ theorem Within.named {b : Builder} {s : String} {j : Item} (h : Within real scop
     ⟨h.count, h.sameSorts, h.theorySorts⟩ rfl rfl rfl rfl rfl (.refl _) (fun _ _ _ h => h) (Nat.le_refl _)
     fun x ps r t k hx => by have := (one hx).2; cases j <;> cases this
 
-/-- A quantifier's patterns do not matter to Noesis. -/
-theorem split_term {x : Sexp} {t' : Eremos.Sexp} {ps : List (List Eremos.Sexp)} {F : Expr}
-    (h : Eremos.Reader.splitPatterns (ofSexp x) = (t', ps)) (hF : SmtLib.Syntax.term x = some F) :
-    ∃ y, ofSexp y = t' ∧ SmtLib.Syntax.term y = some F ∧ sizeOf y ≤ sizeOf x ∧ (ProperNames x → ProperNames y) := by
+/-- A quantifier's patterns do not change what its body means. -/
+theorem split_term {x : Sexp} {t' : Eremos.Sexp} {ps : List (List Eremos.Sexp)} {sc : Scope} {r : Read}
+    (h : Eremos.Reader.splitPatterns (ofSexp x) = (t', ps)) (hF : Means real scope sc x r) :
+    ∃ y, ofSexp y = t' ∧ Means real scope sc y r ∧ sizeOf y ≤ sizeOf x ∧ (ProperNames x → ProperNames y) := by
   unfold Eremos.Reader.splitPatterns at h
   split at h
   · rename_i t as hx
@@ -65,7 +65,7 @@ theorem split_term {x : Sexp} {t' : Eremos.Sexp} {ps : List (List Eremos.Sexp)} 
       obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
       obtain ⟨y, us, rfl, hy, hus⟩ := ofSexps_cons hus
       obtain rfl := ofSexp_reserved hu
-      exact ⟨y, hy, term_note hF, by simp; omega, fun h => h.mem (by simp)⟩
+      exact ⟨y, hy, (means_note hF).1, by simp; omega, fun h => h.mem (by simp)⟩
   · obtain ⟨rfl, -⟩ := Prod.mk.inj h
     exact ⟨x, rfl, hF, Nat.le_refl _, id⟩
 
@@ -288,14 +288,14 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : ProperNames x) : 
     obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
     obtain ⟨y, us, rfl, rfl, hus⟩ := ofSexps_cons hus
     obtain rfl := ofSexp_reserved hu
-    exact ih y (by simp; omega) (hbar.mem (by simp)) ha hs ⟨F, F', term_note hF, he, hr⟩ h
+    exact ih y (by simp; omega) (hbar.mem (by simp)) ha hs (means_note ⟨F, F', hF, he, hr⟩).1 h
   | @named _ as s hl hd hmem hshown =>
     obtain ⟨us, rfl, hus⟩ := ofSexp_list ht
     obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
     obtain ⟨y, us, rfl, rfl, has⟩ := ofSexps_cons hus
     obtain rfl := ofSexp_reserved hu
     obtain ⟨j, b2, h, hg, hj⟩ :=
-      ih y (by simp; omega) (hbar.mem (by simp)) ha hs ⟨F, F', term_note hF, he, hr⟩ h
+      ih y (by simp; omega) (hbar.mem (by simp)) ha hs (means_note ⟨F, F', hF, he, hr⟩).1 h
     obtain ⟨h1, h2, h3⟩ := run_name h
     have hname : Name s := by
       rw [← has, ofSexps_eq] at hmem
@@ -332,12 +332,12 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : ProperNames x) : 
       rcases hsort with ⟨h, -⟩ | h
       · exact absurd h hn
       · exact h
-    obtain ⟨z, rfl, hz, hzs, hzb⟩ := split_term hp hG
+    obtain ⟨z, rfl, hz, hzs, hzb⟩ := split_term hp ⟨G, G', hG, hG', h1⟩
     obtain ⟨-, -, hd'⟩ := binds_goes hx ha (hs.held ha.good)
     dsimp only at h
     rw [List.append_assoc] at h
     obtain ⟨j, b2, h, hg2, hj⟩ := ih z (by simp; omega) (hzb (hbar.mem (by simp))) hg.1 hs'
-      ⟨G, G', hz, hG', h1⟩ h
+      hz h
     have hs2 := hs'.adds hg.1.good hg2.2
     have hlen : xs.length ≠ 0 := by simpa using hn
     obtain ⟨is, b3, h3, hg3, hk, hvalid⟩ := reads_all (.inl (by omega)) (fun t _ => reads_any hw t) hg2.1
@@ -510,26 +510,16 @@ theorem Goes.agree {b b' : Builder} (h : Goes real scope n ⟨items, b.scopes.si
   have := h.1
   rwa [← h.2.scopes] at this
 
-/-- `(! (distinct a b c) …)`. If this is a whole assertion, Eremos reads the `distinct` as it does
-one inside of a term. Noesis forgets the `!`, so it reads the `distinct` as an assertion. The terms
-differ then. -/
-def NotedDistinct (x : Sexp) : Prop :=
-  ∃ y ys f args, x = .expr (.atom "!" :: y :: ys) ∧ SmtLib.Syntax.term y = some (.app f args) ∧
-    symbolName f = some "distinct"
-
 /-- Where a term is an application. -/
 theorem app_text {x : Sexp} {f : String} {es : List Expr}
     (h : SmtLib.Syntax.term x = some (.app f es)) :
-    (∃ ys, x = .expr (.atom f :: ys) ∧ SmtLib.Syntax.terms ys = some es) ∨
-      ∃ y ys, x = .expr (.atom "!" :: y :: ys) ∧ SmtLib.Syntax.term y = some (.app f es) := by
+    ∃ ys, x = .expr (.atom f :: ys) ∧ SmtLib.Syntax.terms ys = some es := by
   unfold SmtLib.Syntax.term at h
   split at h
   all_goals first
     | contradiction
     | (split at h
-       · first
-         | exact .inr ⟨_, _, rfl, h⟩
-         | (cases h)
+       · simp [Option.bind_eq_some_iff] at h
        · contradiction)
     | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
          reduceCtorEq, and_false, exists_false] at h
@@ -538,7 +528,7 @@ theorem app_text {x : Sexp} {f : String} {es : List Expr}
          Expr.app.injEq] at h
        obtain ⟨_, h1, _, h2, rfl, rfl⟩ := h
        obtain rfl := (symbol_ok h1).1
-       exact .inl ⟨_, rfl, h2⟩)
+       exact ⟨_, rfl, h2⟩)
 
 theorem app_expanded {f : String} {es' : List Expr} {F : Expr}
     (h : ExpandsTerm real scope F (.app f es')) :
@@ -554,6 +544,7 @@ theorem app_expanded {f : String} {es' : List Expr} {F : Expr}
   | letE => obtain ⟨_, _, h, -⟩ := expands_let h; cases h
   | forallE => obtain ⟨_, _, h, -⟩ := expands_quantifier (exist := false) h; cases h
   | existsE => obtain ⟨_, _, h, -⟩ := expands_quantifier (exist := true) h; cases h
+  | note => obtain ⟨_, _, h, -⟩ := expands_note h; cases h
 
 theorem readAll_length {sc : Scope} : ∀ {es : List Expr} {rs : List Read}, LogosTheories.readAll sc
     es = some rs →
@@ -594,7 +585,7 @@ theorem shows_typed {b : Builder} {is : List Item} {rs : List Read}
 /-- **An assertion that both read has the same term.** -/
 theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a : Nat}
     (ha : Agree real scope n items b) (hbar : ProperNames x)
-    (hd : ¬NotedDistinct x) (hF : SmtLib.Syntax.term x = some F) (he : ExpandsTerm real scope F F')
+    (hF : SmtLib.Syntax.term x = some F) (he : ExpandsTerm real scope F F')
     (hr : LogosTheories.readAssertion { items } F' = some r)
     (h : Eremos.Reader.readAssertion (ofSexp x) b = .ok (a, b')) :
     Agree real scope n items b' ∧ Adds b b' ∧ a < b'.nodes.size ∧ term b'.nodes a = r.term := by
@@ -680,18 +671,17 @@ theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a :
             · subst hds
               have : rs.length < 3 := by
                 obtain ⟨es, rfl, hle⟩ := app_expanded he
-                rcases app_text hF with ⟨ys, rfl, hes⟩ | ⟨y, ys, rfl, hy⟩
-                · rw [readAll_length hrs, ← hle, terms_length hes]
-                  apply Classical.byContradiction
-                  intro hlt
-                  rcases ys with _ | ⟨y1, _ | ⟨y2, _ | ⟨y3, ys⟩⟩⟩ <;> simp at hlt
-                  have hat : atomOf f.toList = .symbol "distinct" := by
-                    rcases atomOf_symbol hname with h | ⟨h, rfl⟩
-                    · exact h
-                    · simp [atomOf, Eremos.Sexp.reservedWords, Lexer.isDigit, Lexer.inRange] at h
-                  exact hne (ofSexp y1) (ofSexp y2) (ofSexp y3) (ofSexps ys)
-                    (by simp only [ofSexp, ofSexps, hat])
-                · exact absurd ⟨y, ys, f, es, rfl, hy, hname⟩ hd
+                obtain ⟨ys, rfl, hes⟩ := app_text hF
+                rw [readAll_length hrs, ← hle, terms_length hes]
+                apply Classical.byContradiction
+                intro hlt
+                rcases ys with _ | ⟨y1, _ | ⟨y2, _ | ⟨y3, ys⟩⟩⟩ <;> simp at hlt
+                have hat : atomOf f.toList = .symbol "distinct" := by
+                  rcases atomOf_symbol hname with h | ⟨h, rfl⟩
+                  · exact h
+                  · simp [atomOf, Eremos.Sexp.reservedWords, Lexer.isDigit, Lexer.inRange] at h
+                exact hne (ofSexp y1) (ofSexp y2) (ofSexp y3) (ofSexps ys)
+                  (by simp only [ofSexp, ofSexps, hat])
               exact (build_distinct (by omega) (by omega)).trans (build_distinct this (by omega)).symm
             · simp only [LogosTheories.Scope.builder, List.isEmpty_nil, ite_true,
                 LogosTheories.Dialect.outerBuilder, LogosTheories.Dialect.assertedBuilder,

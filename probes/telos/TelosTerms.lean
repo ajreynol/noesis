@@ -324,23 +324,6 @@ theorem app_head {h : String} (hh : unquote h ∉ specials) : h ∉ ["let", "for
   simp only [specials, List.mem_cons, List.not_mem_nil, or_false] at hm hh
   tauto
 
-theorem okTerms_mem {bound : Bound} : ∀ {xs : List Sexp}, okTerms bound xs = true → ∀ x ∈ xs, okTerm bound x = true
-  | [], _, x, hx => by simp at hx
-  | y :: ys, h, x, hx => by
-    rw [okTerms, Bool.and_eq_true] at h
-    rcases List.mem_cons.mp hx with rfl | hx
-    · exact h.1
-    · exact okTerms_mem h.2 x hx
-
-theorem occursIn_mem {p : Sexp} : ∀ {xs : List Sexp}, occursIn p xs = true → ∃ x ∈ xs, occurs p x = true
-  | [], h => by simp [occursIn] at h
-  | x :: xs, h => by
-    rw [occursIn, Bool.or_eq_true] at h
-    rcases h with h | h
-    · exact ⟨x, by simp, h⟩
-    · obtain ⟨y, hy, h⟩ := occursIn_mem h
-      exact ⟨y, by simp [hy], h⟩
-
 theorem all_mem {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β} (h : List.Forall₂ R xs ys) : ∀ x ∈ xs, ∃ y, R x y := by
   induction h with
   | nil => simp
@@ -349,63 +332,6 @@ theorem all_mem {α β : Type} {R : α → β → Prop} {xs : List α} {ys : Lis
     rcases List.mem_cons.mp hx with rfl | hx
     · exact ⟨_, h1⟩
     · exact ih x hx
-
-/-- **What occurs in a term has a meaning where the term has one**, and is covered too. -/
-theorem occurs_means {real : Bool} {p : Sexp} : ∀ (n : Nat) (t : Sexp), sizeOf t < n → occurs p t = true → okTerm bound t = true →
-    ∀ {r : Read}, Means real scope sc t r → okTerm bound p = true ∧ sizeOf p ≤ sizeOf t ∧ ∃ rp, Means real scope sc p rp
-  | 0, _, hn => absurd hn (Nat.not_lt_zero _)
-  | n + 1, t, hn => by
-    intro hp hok r hr
-    -- It is enough that it occurs in an argument.
-    have args : ∀ {f : Sexp} {xs : List Sexp} {rs : List Read}, t = .expr (f :: xs) → occursIn p xs = true → okTerms bound xs = true →
-        List.Forall₂ (Means real scope sc) xs rs → okTerm bound p = true ∧ sizeOf p ≤ sizeOf t ∧ ∃ rp, Means real scope sc p rp := by
-      rintro f xs rs rfl h1 h2 h3
-      obtain ⟨x, hx, h4⟩ := occursIn_mem h1
-      obtain ⟨rx, h5⟩ := all_mem h3 x hx
-      have h6 := List.sizeOf_lt_of_mem hx
-      simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec] at hn ⊢
-      obtain ⟨h7, h8, h9⟩ := occurs_means n x (by omega) h4 (okTerms_mem h2 x hx) h5
-      exact ⟨h7, by omega, h9⟩
-    rcases t with a | (_ | ⟨h | ys, xs⟩)
-    · obtain rfl := of_decide_eq_true hp
-      exact ⟨hok, Nat.le_refl _, r, hr⟩
-    · simp [occurs] at hp
-    · rw [occurs, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, Bool.not_eq_true'] at hp
-      rcases hp with rfl | ⟨hh, hp⟩
-      · exact ⟨hok, Nat.le_refl _, r, hr⟩
-      simp only [List.contains_eq_mem, decide_eq_false_iff_not, List.mem_cons, List.not_mem_nil, or_false, not_or] at hh
-      rw [okTerm, ite_eq_right hh.1, ite_eq_right (by simp [hh.2.1, hh.2.2.1]), ite_eq_right hh.2.2.2.1, ite_eq_right hh.2.2.2.2] at hok
-      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hok
-      obtain ⟨F, F', h1, h2, h3⟩ := hr
-      obtain ⟨es, rfl, -, -, h4⟩ := term_app (app_head (by simpa using hok.1.1)) h1
-      obtain ⟨es', rfl, h5⟩ := expands_app h2
-      simp only [LogosTheories.read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h3
-      obtain ⟨rs, h6, -⟩ := h3
-      exact args rfl hp hok.2 (means_all h4 h5 h6)
-    · rw [occurs, Bool.or_eq_true, decide_eq_true_eq] at hp
-      rcases hp with rfl | hp
-      · exact ⟨hok, Nat.le_refl _, r, hr⟩
-      unfold okTerm at hok
-      split at hok <;> try contradiction
-      · rename_i heq; simp at heq
-      · rename_i u f is as heq
-        obtain ⟨h1, rfl⟩ := List.cons.inj (Sexp.expr.inj heq)
-        obtain rfl := Sexp.expr.inj h1
-        simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
-        obtain ⟨F, F', h1, h2, h3⟩ := hr
-        obtain ⟨⟨rfl, -⟩ | ⟨rfl, hf⟩, hok⟩ := hok
-        · obtain ⟨js, es, rfl, -, h4, h5⟩ := term_indexedApp h1
-          obtain ⟨es', rfl, h6⟩ := expands_indexed h2
-          simp only [LogosTheories.read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h3
-          obtain ⟨rs, h7, -⟩ := h3
-          exact args rfl hp hok (means_all h5 h6 h7)
-        · obtain ⟨_, y, _, h4, -⟩ := okAscribed_ok hf
-          obtain ⟨h4, rfl⟩ := List.cons.inj h4
-          obtain ⟨s, es, rfl, -, h5⟩ := term_asApp h1
-          obtain ⟨s', es', rfl, -, h6⟩ := expands_qualified h2
-          simp only [LogosTheories.read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h3
-          obtain ⟨rs, h7, -⟩ := h3
-          exact args rfl hp hok (means_all h5 h6 h7)
 
 theorem yields_quantifier (hs : Inside E scope sc l bound) {exist : Bool} {vs : List Sexp} {y : Sexp} {r : Read}
     (hy : ∀ x, sizeOf x ≤ sizeOf y → Agrees E scope x) (hok : okQuantifier bound [.expr vs, y] = true)
@@ -417,7 +343,7 @@ theorem yields_quantifier (hs : Inside E scope sc l bound) {exist : Bool} {vs : 
   obtain ⟨vars', G', rfl, h6, h7⟩ := expands_quantifier h2
   -- The body without its annotations, and the terms in these.
   obtain ⟨bound', hv, hbody⟩ : ∃ bound', okVars bound vs = some bound' ∧ (okTerm bound' y = true ∨ ∃ t as,
-      y = .expr (.atom "!" :: t :: as) ∧ okTerm bound' t = true ∧ okNotes t as = true) := by
+      y = .expr (.atom "!" :: t :: as) ∧ okTerm bound' t = true ∧ okNotes bound' as = true) := by
     unfold okQuantifier at hok
     split at hok <;> try contradiction
     · rename_i heq
@@ -469,12 +395,15 @@ theorem yields_quantifier (hs : Inside E scope sc l bound) {exist : Bool} {vs : 
       have hsize : sizeOf t ≤ sizeOf (Sexp.expr (.atom "!" :: t :: as)) := by
         simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec]
         omega
-      have hm : Means E.real scope sc' t rb := ⟨G, G', term_note h5, h7, h11⟩
+      obtain ⟨hm, rs, hrs⟩ : Means E.real scope sc' t rb ∧ _ := means_note ⟨G, G', h5, h7, h11⟩
       refine ⟨fun hz => (hy t hsize h9 hok hm).mono fun n hn => ⟨rb, hn, ‹_›, (Option.some.inj h12).symm⟩, fun hz => ?_⟩
       refine yields_annotation _ _ fun u hu _ => ?_
-      obtain ⟨p, rfl, hp⟩ := asked_occurs hn u hu
-      obtain ⟨h13, h14, rp, h15⟩ := occurs_means _ t (Nat.lt_succ_self _) hp hok hm
-      exact (hy p (Nat.le_trans h14 hsize) h9 h13 h15).mono fun _ _ => trivial
+      obtain ⟨p, hp, rfl, h13, h14⟩ := asked_noted hn u hu
+      obtain ⟨rp, h15⟩ := all_mem hrs p hp
+      have hsize : sizeOf p ≤ sizeOf (Sexp.expr (.atom "!" :: t :: as)) := by
+        simp only [Sexp.expr.sizeOf_spec, List.cons.sizeOf_spec]
+        omega
+      exact (hy p hsize h9 h13 h15).mono fun _ _ => trivial
 
 /-! ## Applications -/
 

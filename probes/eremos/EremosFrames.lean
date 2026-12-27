@@ -3,8 +3,8 @@ import EremosNodes
 /-!
 # Whatever Eremos reads, it only adds nodes
 
-Eremos reads some terms that Noesis skips, such as the patterns of a quantifier. So we need to know
-that reading them does not change what is there already.
+Eremos reads some terms that are no part of an assertion, such as the patterns of a quantifier. So we
+need to know that reading them does not change what is there already.
 -/
 
 namespace Noesis.EremosNodes

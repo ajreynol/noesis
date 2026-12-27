@@ -185,6 +185,8 @@ private def unsatCases : List (String × String) := [
     "(define-fun r () RegLan (re.* (str.to_re \"ab\"))) (declare-const x String) (assert (let ((s (re.++ r r))) (str.in_re x s))) (assert (= x \"aba\"))"),
   ("equal regular expressions",
     "(define-fun r () RegLan (re.++ (str.to_re \"a\") re.allchar)) (assert (not (= r r (re.++ (str.to_re \"a\") re.allchar))))"),
+  ("a pattern that the body does not have",
+    "(declare-fun p (Int) Bool) (declare-fun q (Int) Bool) (assert (forall ((x Int)) (! (p x) :pattern ((q x))))) (assert (not (p 1)))"),
   ("the same regular expression",
     "(assert (distinct re.allchar re.allchar))")]
 
@@ -194,6 +196,9 @@ private def satCases : List (String × String) := [
   ("division by 0", "(declare-const x Int) (assert (distinct (div x 0) (div (+ x 1) 0)))"),
   ("functions", "(declare-sort U 0) (declare-fun f (U) U) (declare-const a U)
     (assert (distinct a (f a) (f (f a))))"),
+  ("an assertion that is a `distinct` with annotations",
+    "(declare-sort U 0) (declare-const a U) (declare-const b U) (declare-const c U)
+    (assert (! (distinct a b c) :weight 3))"),
   ("quoted symbol", "(declare-const |a b| Int) (assert (= |a b| 1))"),
   ("reals", "(declare-const x Real) (assert (< 0 x (/ 1 1000)))"),
   ("numerals in a logic of reals", "(set-logic QF_LRA) (declare-const x Real)
@@ -222,9 +227,8 @@ private def large : List (String × String) := [
 private def refused : List (String × String × String) := [
   ("differently", "Eremos drops the bars of a datatype's name",
     "(declare-datatype |a b| ((c) (d))) (declare-const x |a b|) (assert (distinct x x))"),
-  ("differently", "an assertion that is a `distinct` with annotations",
-    "(declare-sort U 0) (declare-const a U) (declare-const b U) (declare-const c U)
-    (assert (! (distinct a b c) :weight 3))"),
+  ("Eremos cannot", "a pattern with a wrong sort",
+    "(declare-fun p (Int) Bool) (assert (forall ((x Int)) (! (p x) :pattern ((p true)))))"),
   ("differently", "Eremos does not know that this logic has no integers",
     "(set-logic QF_NRAT) (assert (= (+ 1 2) 4))"),
   ("cannot", "an operator on integers in a logic of reals",
@@ -236,8 +240,8 @@ private def refused : List (String × String × String) := [
     list ++ "(assert (let ((nil 1)) (distinct (as nil L) x)))"),
   ("Noesis cannot", "use of a name from :named",
     "(declare-const p Bool) (assert (! p :named n)) (assert (not n))"),
-  -- The theorem about Eremos's reader does not cover the first assertion, so `solve` compares.
-  ("too large", "terms that are repeated", "(assert (! (distinct 1 2) :weight 3)) " ++ nested 40),
+  -- The theorem about Eremos's reader does not cover a logic after a definition, so `solve` compares.
+  ("too large", "terms that are repeated", "(define-fun f ((x Bool)) Bool x) (set-logic QF_LRA) " ++ nested 40),
   ("differently", "the logic is set after a function is defined",
     "(define-fun f ((x Bool)) Bool (or x (= 1 2))) (set-logic QF_LRA) (assert (f false))"),
   ("Eremos cannot", "a function uses a symbol that is declared after it",

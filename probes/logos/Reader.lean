@@ -216,6 +216,11 @@ def read : Scope → Expr → Option Read
       let r ← read inner body
       if r.sort = .Bool then some (r.notIf (isDual false)) else none) scope vars
     some (r.notIf (isDual false))
+  | scope, .note body ps => do
+    -- The patterns must have a meaning too.
+    let r ← read scope body
+    let _ ← readAll scope ps
+    some r
   | scope, .app f args => do readApplication scope.builder scope f (← readAll scope args)
   | scope, .indexed f indices args => do
     let rs ← readAll scope args
@@ -1071,6 +1076,11 @@ theorem read_ok : ∀ (e : Expr) {scope : Scope} {ρ : Env (smt M)} {W : SmtMode
     simp only [read] at h
     simp only [SmtLib.denote]
     exact quantified_ok (fun hW hρ hr => read_ok body hW hρ hr) hW hρ h
+  | .note body ps, scope, ρ, W, r, hW, hρ, h => by
+    simp only [read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨r', hr, _, -, h⟩ := h
+    obtain rfl := Option.some.inj h
+    simpa only [SmtLib.denote] using read_ok body hW hρ hr
   | .app f args, scope, ρ, W, r, hW, hρ, h => by
     simp only [read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨rs, hrs, h⟩ := h

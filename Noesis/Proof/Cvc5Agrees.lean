@@ -191,6 +191,10 @@ theorem readExpr_sound {logic env} {ρ : SmtLib.Env (smtModel N sig I)} :
     obtain ⟨ts, hts, ht⟩ := ht
     obtain ⟨vs, hvs, hv⟩ := hv
     exact applyName_sound hr ht (readExprs_sound args hr hts hvs) hv
+  | .note body _, t, v, hr, ht, hv => by
+    rw [readExpr] at ht
+    rw [SmtLib.denote] at hv
+    exact readExpr_sound body hr ht hv
   | .indexed .., _, _, _, ht, _ | .qualified .., _, _, _, ht, _
   | .forallE .., _, _, _, ht, _ | .existsE .., _, _, _, ht, _ => by simp [readExpr] at ht
 

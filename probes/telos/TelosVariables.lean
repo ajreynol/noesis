@@ -106,47 +106,67 @@ theorem yields_annotation (as : List Telos.Sexp) (read : (u : Telos.Sexp) → si
   · exact yields_throw
 termination_by as.length
 
-/-- They occur in the body. -/
-theorem asked_occurs {t : Sexp} : ∀ {as : List Sexp}, okNotes t as = true → ∀ u ∈ asked (as.map conv), ∃ p, u = conv p ∧ occurs p t = true
+/-- They are the terms that Noesis reads there, and are covered. -/
+theorem asked_noted {bound : Bound} : ∀ {as : List Sexp}, okNotes bound as = true → ∀ u ∈ asked (as.map conv),
+    ∃ p ∈ noted as, u = conv p ∧ okTerm bound p = true ∧ sizeOf p < sizeOf as
   | [], _, u, hu => by simp [asked] at hu
   | [_], h, u, hu => by simp [okNotes] at h
   | a :: v :: as, h, u, hu => by
     unfold okNotes at h
     split at h
     · contradiction
-    · rename_i k v' as' heq
+    · rename_i k ps as' heq
       obtain ⟨rfl, h1⟩ := List.cons.inj heq
       obtain ⟨rfl, rfl⟩ := List.cons.inj h1
       rw [Bool.and_eq_true] at h
-      have ih := asked_occurs h.2 u
+      have ih := asked_noted h.2 u
       have h2 := h.1
       rw [List.map_cons, List.map_cons, conv] at hu
       split at h2
-      · rename_i ps
-        split at h2
-        · subst_vars
-          rw [Bool.and_eq_true] at h2
-          rw [unquote_plain (by decide), same_eq h2.1, asked, List.mem_append] at hu
-          rcases hu with hu | hu
-          · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hu
-            exact ⟨p, rfl, List.all_eq_true.mp h2.2 p hp⟩
-          · exact ih hu
-        split at h2 <;> try contradiction
-        subst_vars
+      · subst_vars
+        rw [Bool.and_eq_true] at h2
+        rw [unquote_plain (by decide), same_eq h2.1, asked, List.mem_append] at hu
+        rw [noted]
+        rcases hu with hu | hu
+        · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hu
+          have := List.sizeOf_lt_of_mem hp
+          exact ⟨p, by simp [hp], rfl, okTerms_mem h2.2 p hp, by simp only [List.cons.sizeOf_spec, Sexp.expr.sizeOf_spec]; omega⟩
+        · obtain ⟨p, hp, h3, h4, h5⟩ := ih hu
+          exact ⟨p, by simp [hp], h3, h4, by simp only [List.cons.sizeOf_spec]; omega⟩
+      · rw [Bool.and_eq_true, beq_iff_eq] at h2
+        obtain ⟨rfl, h2⟩ := h2
         rw [unquote_plain (by decide), asked, List.mem_cons] at hu
+        rw [noted]
         rcases hu with rfl | hu
-        · exact ⟨_, rfl, h2⟩
-        · exact ih hu
-      · rename_i b
-        split at h2
-        · subst_vars
-          rw [unquote_plain (by decide), asked, List.mem_cons] at hu
-          rcases hu with rfl | hu
-          · exact ⟨_, rfl, h2⟩
-          · exact ih hu
-        · simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_cons, List.not_mem_nil, or_false] at h2
-          rw [show conv (.atom b) = .atom (unquote b) by rw [conv]] at hu
-          rcases h2 with rfl | rfl | rfl <;> rw [unquote_plain (by decide), asked] at hu <;> first | exact ih hu | simp
+        · exact ⟨_, by simp, rfl, h2, by simp only [List.cons.sizeOf_spec]; omega⟩
+        · obtain ⟨p, hp, h3, h4, h5⟩ := ih hu
+          exact ⟨p, by simp [hp], h3, h4, by simp only [List.cons.sizeOf_spec]; omega⟩
+    · rename_i k b as' heq
+      obtain ⟨rfl, h1⟩ := List.cons.inj heq
+      obtain ⟨rfl, rfl⟩ := List.cons.inj h1
+      rw [Bool.and_eq_true] at h
+      have ih := asked_noted h.2 u
+      have h2 := h.1
+      rw [List.map_cons, List.map_cons, conv] at hu
+      split at h2
+      · subst_vars
+        rw [unquote_plain (by decide), asked, List.mem_cons] at hu
+        rw [noted]
+        rcases hu with rfl | hu
+        · exact ⟨_, by simp, rfl, h2, by simp only [List.cons.sizeOf_spec]; omega⟩
+        · obtain ⟨p, hp, h3, h4, h5⟩ := ih hu
+          exact ⟨p, by simp [hp], h3, h4, by simp only [List.cons.sizeOf_spec]; omega⟩
+      · simp only [List.contains_eq_mem, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not,
+          List.mem_cons, List.not_mem_nil, or_false, not_or] at h2
+        obtain ⟨h2, h6, h7⟩ := h2
+        have hn : noted (.atom k :: .atom b :: as) = noted as := by
+          rcases h2 with rfl | rfl | rfl <;> (rw [noted, noted] <;> simp [h6, h7])
+        rw [show conv (.atom b) = .atom (unquote b) by rw [conv]] at hu
+        rw [hn]
+        have hu : u ∈ asked (as.map conv) := by
+          rcases h2 with rfl | rfl | rfl <;> rw [unquote_plain (by decide), asked] at hu <;> first | exact hu | simp
+        obtain ⟨p, hp, h3, h4, h5⟩ := ih hu
+        exact ⟨p, hp, h3, h4, by simp only [List.cons.sizeOf_spec]; omega⟩
     · contradiction
 
 /-- **Telos reads a quantifier as Noesis does**, if it reads the body so. -/

@@ -99,6 +99,8 @@ private def unsatCases : List (String × String) := [
     (assert (= t (tuple 1 true))) (assert (= ((_ tuple.select 0) t) 2))"),
   ("tuple update",
     "(assert (= ((_ tuple.select 1) ((_ tuple.update 1) (tuple 1 2 3) 5)) 4))"),
+  ("a pattern that the body does not have", "(declare-fun p (Int) Bool) (declare-fun q (Int) Bool)
+    (assert (forall ((x Int)) (! (p x) :pattern ((q x))))) (assert (not (p 1)))"),
   ("empty tuple", "(declare-const t UnitTuple) (assert (distinct t tuple.unit))"),
   ("instance for a tuple", boxes ++ " (assert (= (open (box (tuple 1 true))) (tuple 2 true)))")]
 
@@ -124,6 +126,8 @@ private def refused : List (String × String) := [
   ("unused ill-sorted function", "(define-fun f ((x Int)) Bool (str.len x)) (assert false)"),
   ("result of another sort", "(define-fun f ((x Int)) Bool x) (assert false)"),
   ("ill-sorted argument", "(define-fun f ((x Int)) Int 3) (assert (= (f true) 4))"),
+  ("ill-sorted pattern", "(declare-fun p (Int) Bool)
+    (assert (forall ((x Int)) (! (p x) :pattern ((p true))))) (assert (not (p 1)))"),
   ("unknown sort", "(define-fun f ((x T)) Int 3) (assert false)"),
   ("missing argument", list ++ " (assert (= (cons 1) nil))"),
   ("field of another sort", list ++ " (assert (= (cons true nil) nil))"),

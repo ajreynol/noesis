@@ -19,6 +19,7 @@ def supported : SmtLib.Syntax.Expr → Bool
   | .app f args =>
     ((SmtLib.symbolName f).bind Kind.ofSymbol).any (fun k => arity k args.length) &&
       supportedArgs args
+  | .note body _ => supported body
   | .indexed .. | .qualified .. | .forallE .. | .existsE .. => false
 
 def supportedArgs : List SmtLib.Syntax.Expr → Bool
@@ -155,6 +156,10 @@ theorem expr {env ρ logic} (H : Operations A e) (hr : EnvRel A e env ρ) :
     · simpa only [denote, hes, Option.bind_eq_bind, Option.bind_some] using
         expr H (hrel _ _ hr) body ha ht
     · contradiction
+  | .note body _, _, ha, ht => by
+    rw [readExpr] at ht
+    rw [denote]
+    exact expr H hr body ha ht
   | .indexed .., _, ha, _ | .qualified .., _, ha, _
   | .forallE .., _, ha, _ | .existsE .., _, ha, _ => by contradiction
 
