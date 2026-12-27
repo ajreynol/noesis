@@ -15,7 +15,7 @@ open Smtm SmtEval
 open SmtLib (symbolName testerName updaterName ascribedName)
 open SmtLib.Syntax (SortScope SortExpr Datatype)
 open ReaderSyntax DatatypeSyntax
-open LogosTheories (Read Item build datatypeName constructorItem operatorItem datatypeTerm)
+open LogosTheories (Read Item build datatypeName namedItem operatorItem datatypeTerm)
 open Telos (Node Op Kind TypeNode DtDecl)
 open Telos.Frontend (unquote sexpText)
 open Telos.Frontend.Elab (M Entry canon sourceName)
@@ -217,7 +217,7 @@ structure ItemsOf (B : List RawDatatype) (sorts : List (String × List (List Sor
     Prop where
   sort : ∀ d ∈ B, ∃ T, LogosTheories.sort (.datatype (nameOf d.1) sorts) = some T
   constructor : ∀ d ∈ B, ∀ j c, d.2[j]? = some c → ∃ T, LogosTheories.sort (.datatype (nameOf d.1) sorts) = some T ∧
-    (nameOf c.1, constructorItem (datatypeTerm T) c.2.length j) ∈ new
+    (nameOf c.1, namedItem (datatypeTerm T) c.2.length j) ∈ new
   selector : ∀ d ∈ B, ∀ j c k s, d.2[j]? = some c → c.2[k]? = some s →
     ∃ T, LogosTheories.sort (.datatype (nameOf d.1) sorts) = some T ∧
       (nameOf s.1, operatorItem (datatypeTerm T) 1 (.selector j k)) ∈ new
@@ -266,7 +266,7 @@ theorem items_block {ms : SortScope} {block : List Datatype} {sorts : List (Stri
   · obtain ⟨m, hm⟩ := List.getElem?_of_mem hd
     obtain ⟨d', hd', h7⟩ := forall_get h1 hm
     obtain ⟨c', hc', h8⟩ := forall_get h7.2.2 hj
-    obtain ⟨T, x, ss, h9, -, h10⟩ := h5 d' (List.mem_of_getElem? hd') c' j hc' h8.2.1
+    obtain ⟨T, x, ss, h9, -, h10, -⟩ := h5 d' (List.mem_of_getElem? hd') c' j hc' h8.2.1
     obtain ⟨h11, -, rfl, -⟩ := whole hd h7 hj h8 h9
     exact ⟨T, h11, h10 k _ (by rw [List.getElem?_map, hk]; rfl)⟩
   · obtain ⟨d', hd', c', j, T, x, ss, h9, h10⟩ := h6 y i hy
@@ -275,7 +275,7 @@ theorem items_block {ms : SortScope} {block : List Datatype} {sorts : List (Stri
     obtain ⟨c, hj, h8⟩ := forall_get' h7.2.2 h9.constructor
     obtain ⟨h11, rfl, rfl, -⟩ := whole (List.mem_of_getElem? hd) h7 hj h8 h9
     refine ⟨m, d, j, c, T, hd, hj, h11, ?_⟩
-    rcases h10 with h | h | h | ⟨z, h⟩ | h
+    rcases h10 with h | h | h | ⟨z, h, -⟩ | h
     · exact .inl h
     · obtain ⟨s, hs, rfl⟩ := List.mem_map.mp h
       obtain ⟨k, hk⟩ := List.getElem?_of_mem hs
@@ -291,25 +291,6 @@ theorem newIn_unique {fields : List (List (List TypeNode))} (h : BlockOk seen B)
     (h1 : (x, e) ∈ newIn B fields) (h2 : (x, e') ∈ newIn B fields) : e = e' := by
   have hd := (newIn_names (B := B) fields).nodup_iff.mpr h.nodup
   exact Option.some.inj ((lookup_mem hd h1).symm.trans (lookup_mem hd h2))
-
-theorem tester_other {x y : String} (h : testerName x = updaterName y) : False := by
-  have := congrArg (·.toList.head?) h
-  simp [testerName, updaterName] at this
-
-theorem tester_ascribed {x y z : String} (h : testerName x = ascribedName y z) : False := by
-  have := congrArg (·.toList.head?) h
-  simp [testerName, ascribedName] at this
-
-theorem tester_inj {x y : String} (h : testerName x = testerName y) : x = y :=
-  (String.append_right_inj "is|").mp h
-
-theorem name_updater {x y : String} (hx : Name x) : x ≠ updaterName y := by
-  rintro rfl
-  exact hx (by simp [updaterName])
-
-theorem name_ascribed {x y z : String} (hx : Name x) : x ≠ ascribedName y z := by
-  rintro rfl
-  exact hx (by simp [ascribedName])
 
 /-- The scope after a block. -/
 abbrev scopeAfter (B : List RawDatatype) (sorts : List (String × List (List SortExpr))) (scope : SortScope) : SortScope :=
@@ -397,12 +378,9 @@ theorem Top.block (h : Top E real scope n items seen taken) (hB : BlockOk seen B
       obtain ⟨T, h2, h3⟩ := hi.constructor d hdB j c hj
       refine .inr ⟨rfl, hother he rfl, _, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, ?_⟩
       rw [← hsort hm h2]
-      unfold constructorItem
-      split
-      · rename_i q hq
-        split at hq <;> try contradiction
-        exact .inr ⟨_, _, _, rfl, .constructor _ _, constructor_shows .nil hq⟩
-      · exact .inl ⟨_, _, _, rfl, .constructor _ _, fun _ hcs hr => constructor_shows hcs hr⟩
+      refine ⟨_, _, _, rfl, .constructor _ _, fun _ hcs hr => constructor_shows hcs hr, fun q hq => ?_⟩
+      split at hq <;> try contradiction
+      exact constructor_shows .nil hq
     · -- A selector.
       obtain ⟨T, h2, h3⟩ := hi.selector d hdB j c k s hj hk
       refine .inr ⟨rfl, hother he rfl, _, by rw [lookup_append, lookup_mem_reverse hd h3]; rfl, ?_⟩

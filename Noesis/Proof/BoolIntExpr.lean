@@ -82,7 +82,7 @@ private theorem atom {env ρ a t} (H : Operations A e) (hr : EnvRel A e env ρ)
         | none => simp [hh, related] at h
         | some entry =>
           cases entry with
-          | fn => simp [hh, related] at h
+          | fn | constructor => simp [hh, related] at h
           | val v =>
             simp only [hh, related] at h
             simp [h.1] at ht
@@ -94,7 +94,7 @@ private theorem atom {env ρ a t} (H : Operations A e) (hr : EnvRel A e env ρ)
         | none => simp [hh, related] at h
         | some entry =>
           cases entry with
-          | val => simp [hh, related] at h
+          | val | constructor => simp [hh, related] at h
           | fn n f =>
             cases n with
             | zero => simpa only [hh, related] using h

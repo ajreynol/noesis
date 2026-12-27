@@ -1,4 +1,5 @@
 import ReaderOperators
+import Cpc.Proofs.Canonical.Eval
 import Noesis.Proof.Lexer
 
 /-!
@@ -55,10 +56,13 @@ inductive Item where
   | term (r : Read)
   /-- A defined function. It is given the variables that are bound where it is used. -/
   | function (arity : Nat) (body : List Variable → List Read → Option Read)
+  /-- A constructor of a datatype. `value` is its term if it has no fields, and if it is known which
+  sort it is of. -/
+  | constructor (value : Option Read) (arity : Nat) (body : List Variable → List Read → Option Read)
 
 def Item.free : Item → List Variable
   | .value r | .term r => r.free
-  | .function .. => []
+  | .function .. | .constructor .. => []
 
 structure Scope where
   items : List (String × Item) := []
@@ -127,6 +131,7 @@ def readAtom (scope : Scope) (a : String) : Option Read :=
     | some x =>
       match scope.items.lookup x with
       | some (.value r) | some (.term r) => some r
+      | some (.constructor value ..) => value
       | some (.function ..) => none
       | none => do build (← Dialect.builder x) []
 
@@ -135,7 +140,8 @@ def Item.applyTo (binders : List Variable) : Item → List Read → Option Read
   | .value r, args => applyAll r args
   | .term r, [] => some r
   | .term _, _ => none
-  | .function n body, args => if args.length = n then body binders args else none
+  | .function n body, args | .constructor _ n body, args =>
+    if args.length = n then body binders args else none
 
 def readApplication (builder : String → Option Builder) (scope : Scope) (f : String)
     (args : List Read) : Option Read := do
@@ -221,11 +227,14 @@ def read : Scope → Expr → Option Read
       build (← Dialect.indexedBuilder f indices) rs copies
   | scope, .qualified f s args => do
     let rs ← readAll scope args
-    match (SmtLib.declaredQualified f s).bind (scope.items.lookup ·) with
-    | some i => i.applyTo scope.binders rs
-    | none =>
-      if ((symbolName f).bind (scope.items.lookup ·)).isSome then none else
-      build (← Dialect.qualifiedBuilder f (← sort s)) rs
+    match (symbolName f).bind (scope.items.lookup ·) with
+    | some (.constructor ..) => do
+      let i ← (SmtLib.declaredQualified f s).bind (scope.items.lookup ·)
+      i.applyTo scope.binders rs
+    | some i => do
+      let r ← i.applyTo scope.binders rs
+      if sort s = some r.sort then some r else none
+    | none => build (← Dialect.qualifiedBuilder f (← sort s)) rs
 
 def readAll : Scope → List Expr → Option (List Read)
   | _, [] => some []
@@ -313,6 +322,11 @@ def constructorItem (g : SmtLib.DatatypeOp → Builder) (n i : Nat) : Item :=
   | some r => .term r
   | none => operatorItem g n (.constructor i)
 
+/-- The same under the constructor's own name. -/
+def namedItem (g : SmtLib.DatatypeOp → Builder) (n i : Nat) : Item :=
+  .constructor (if n = 0 then build (g (.constructor i)) [] else none) n fun _ args =>
+    build (g (.constructor i)) args (copies (.constructor i) args)
+
 /-- What `SmtLib.constructorEntries` brings into scope. -/
 def constructorItems (g : SmtLib.DatatypeOp → Builder) (sorts : List (String × SmtType))
     (c : Constructor) (i : Nat) : Option (List (String × Item)) := do
@@ -320,8 +334,8 @@ def constructorItems (g : SmtLib.DatatypeOp → Builder) (sorts : List (String �
   let selectors ← SmtLib.paramNames c.fields
   let ascribed := sorts.map fun (x, T) =>
     (SmtLib.ascribedName name x, constructorItem (datatypeTerm T) c.fields.length i)
-  let make := if c.inferred then constructorItem g c.fields.length i
-    else .function c.fields.length fun _ _ => none
+  let make := if c.inferred then namedItem g c.fields.length i
+    else .constructor none c.fields.length fun _ _ => none
   some ((name, make) :: ascribed ++
     (SmtLib.testerName name, operatorItem g 1 (.tester i)) ::
     selectors.zipIdx.flatMap fun (s, j) =>
@@ -470,6 +484,10 @@ inductive ItemOk (M : SmtModel) (I : String → SmtValue) (D : List Constant) (W
         r.Ok M I D ∧ ∀ {W'}, World M I D W' →
           g (valuesOf W' args) = some (__smtx_model_eval W' r.term)) →
       ItemOk M I D W (.function n body) (.fn n g)
+  | constructor {value n body g} : (∀ {r}, value = some r →
+        n = 0 ∧ r.Ok M I D ∧ ∀ {W}, World M I D W → g [] = some (__smtx_model_eval W r.term)) →
+      ItemOk M I D W (.function n body) (.fn n g) →
+      ItemOk M I D W (.constructor value n body) (.constructor n g)
 
 /-- The names in scope, and what they stand for, are those of the environment. -/
 def Related (M : SmtModel) (I : String → SmtValue) (D : List Constant) (W : SmtModel)
@@ -654,6 +672,15 @@ theorem readAtom_ok {scope : Scope} {ρ : Env (smt M)} {W : SmtModel} {a : Strin
         | some e =>
           rw [he] at hx
           cases hx with | some hx => cases hx with | term hr hg => exact ⟨hr, hg⟩
+      · rename_i hi
+        rw [hi] at hx
+        cases he : ρ x with
+        | none => rw [he] at hx; cases hx
+        | some e =>
+          rw [he] at hx
+          cases hx with | some hx => cases hx with | constructor hv _ =>
+            obtain ⟨rfl, hr, hg⟩ := hv h
+            exact ⟨hr, hg hW⟩
       · contradiction
       · rename_i hi
         rw [hi] at hx
@@ -688,6 +715,21 @@ theorem ItemOk.applyTo_ok {i : Item} {e : Entry (smt M)} {binders : List Variabl
     rename_i hn
     obtain ⟨hr, heval⟩ := hb hn hargs h
     exact ⟨hr, (ite_eq_left ((List.length_map ..).trans hn)).trans (heval hW)⟩
+  | constructor _ hf =>
+    cases hf with | function hb =>
+    simp only [Item.applyTo] at h
+    split at h <;> try contradiction
+    rename_i hn
+    obtain ⟨hr, heval⟩ := hb hn hargs h
+    exact ⟨hr, (ite_eq_left ((List.length_map ..).trans hn)).trans (heval hW)⟩
+
+/-- The value of a term is one of its sort. -/
+theorem Read.Ok.inSort {r : Read} {W : SmtModel} (hr : r.Ok M I D) (hW : World M I D W) :
+    InSort M r.sort (__smtx_model_eval W r.term) := by
+  have ht : typed r.term = true := by simpa [typed, hr.sort] using hr.sorted
+  refine ⟨(eval_type hW.wf ht).trans hr.sort, ?_⟩
+  rw [← hW.domain]
+  exact model_eval_canonical W hW.wf r.term (by simpa [typed, term_has_non_none_type] using ht)
 
 /-- A name that may not be there stands for the same in both scopes. -/
 theorem Related.lookup {W : SmtModel} {items : List (String × Item)} {ρ : Env (smt M)}
@@ -803,6 +845,9 @@ theorem bind_related {scope inner : Scope} {ρ : Env (smt M)} {W : SmtModel} {x 
           | value hr => rw [hstable hr rfl]; exact .value hr
           | term hr hg => rw [hstable hr rfl] at hg; exact .term hr hg
           | function hb => exact .function hb
+          | constructor hv hf =>
+            cases hf with | function hb =>
+            exact .constructor hv (.function hb)
 
 theorem bool_iff {p : Prop} {b : Bool} :
     (smt M).bool p = .Boolean b ↔ (p ↔ b = true) := by
@@ -1056,23 +1101,40 @@ theorem read_ok : ∀ (e : Expr) {scope : Scope} {ρ : Env (smt M)} {W : SmtMode
     obtain ⟨rs, hrs, h⟩ := h
     obtain ⟨hok, hv⟩ := readAll_ok args hW hρ hrs
     have hx := hρ.lookup (SmtLib.declaredQualified f s)
-    have hf : ((symbolName f).bind (scope.items.lookup ·)).isSome =
-        ((symbolName f).bind ρ).isSome := by
-      have hy := hρ.lookup (symbolName f)
-      generalize (symbolName f).bind (scope.items.lookup ·) = i at hy ⊢
-      generalize (symbolName f).bind ρ = e at hy ⊢
-      cases hy <;> rfl
+    have hy := hρ.lookup (symbolName f)
     simp only [SmtLib.denote, hv, Option.bind_eq_bind]
-    generalize (SmtLib.declaredQualified f s).bind (scope.items.lookup ·) = i at hx h
-    generalize (SmtLib.declaredQualified f s).bind ρ = e at hx ⊢
-    cases hx with
-    | some hi => exact hi.applyTo_ok hW hok h
+    generalize (symbolName f).bind (scope.items.lookup ·) = i at hy h
+    generalize (symbolName f).bind ρ = e at hy ⊢
+    -- What a name other than a constructor's stands for has the sort `s`.
+    have other {i : Item} {e : Entry (smt M)} (hi : ItemOk M I D W i e)
+        (h : ((i.applyTo scope.binders rs).bind fun r => if sort s = some r.sort then some r else none) =
+          some r) : r.Ok M I D ∧ ((e.applyTo (smt M) (valuesOf W rs)).bind fun v =>
+        ((smt M).sort s).bind fun ty =>
+          @_root_.ite _ ((smt M).inSort ty v) (Classical.propDecidable _) (some v) none) =
+          some (__smtx_model_eval W r.term) := by
+      obtain ⟨r', h1, h2⟩ := Option.bind_eq_some_iff.mp h
+      split at h2 <;> try contradiction
+      rename_i hs
+      obtain rfl := Option.some.inj h2
+      obtain ⟨hr, he⟩ := hi.applyTo_ok hW hok h1
+      refine ⟨hr, ?_⟩
+      rw [he, show (smt M).sort s = some r'.sort from hs]
+      exact ite_eq_left (hr.inSort hW)
+    cases hy with
+    | some hi =>
+      cases hi with
+      | value hr => exact other (.value hr) h
+      | term hr hg => exact other (.term hr hg) h
+      | function hb => exact other (.function hb) h
+      | constructor hc hf =>
+        dsimp only at h ⊢
+        generalize (SmtLib.declaredQualified f s).bind (scope.items.lookup ·) = i at hx h
+        generalize (SmtLib.declaredQualified f s).bind ρ = e at hx ⊢
+        cases hx with
+        | some hi => exact hi.applyTo_ok hW hok h
+        | none => contradiction
     | none =>
       dsimp only at h ⊢
-      split at h
-      · contradiction
-      rename_i hs
-      simp only [ite_eq_right (hf ▸ hs)]
       simp only [Option.bind_eq_some_iff] at h
       obtain ⟨T, hT, g, hg, h⟩ := h
       obtain ⟨m, hm, hmg⟩ := Dialect.qualifiedBuilder_agrees hg M
@@ -1376,6 +1438,16 @@ private theorem make_ok (h : OpsOk M op g) {n i : Nat} {W : SmtModel} (hW : Worl
     exact .term hok (hv hW)
   · exact operator_ok h
 
+private theorem named_ok (h : OpsOk M op g) {n i : Nat} {W : SmtModel} :
+    ItemOk M I D W (namedItem g n i) (.constructor n (op (.constructor i))) := by
+  refine .constructor (fun hr => ?_) (operator_ok h)
+  split at hr <;> try contradiction
+  rename_i hn
+  obtain ⟨f, hf, hfg⟩ := h (.constructor i)
+  obtain ⟨hok, hv⟩ := build_ok hfg (by simp) hr
+  rw [hf]
+  exact ⟨hn, hok, hv⟩
+
 private theorem selectors_bring (h : OpsOk M op g) {i : Nat} : ∀ ss : List (String × Nat),
     Brings M I D (ss.flatMap fun (s, j) => [(s, operatorItem g 1 (.selector i j)),
         (SmtLib.updaterName s, operatorItem g 2 (.updater i j))])
@@ -1402,12 +1474,12 @@ private theorem constructor_brings (hop : OpsOk M op g) {sorts : List (String ×
   obtain rfl := Option.some.inj h
   simp only [SmtLib.constructorEntries, hname, hsel, Option.bind_eq_bind, Option.bind_some]
   have make {W : SmtModel} (hW : World M I D W) :
-      ItemOk M I D W (if c.inferred then constructorItem g c.fields.length i
-        else .function c.fields.length fun _ _ => none)
-        (.fn c.fields.length (if c.inferred then op (.constructor i) else fun _ => none)) := by
+      ItemOk M I D W (if c.inferred then namedItem g c.fields.length i
+        else .constructor none c.fields.length fun _ _ => none)
+        (.constructor c.fields.length (if c.inferred then op (.constructor i) else fun _ => none)) := by
     split
-    · exact make_ok hop hW
-    · exact .function fun _ _ h => nomatch h
+    · exact named_ok hop
+    · exact .constructor (fun h => nomatch h) (.function fun _ _ h => nomatch h)
   exact ⟨_, rfl, (Brings.append (.cons ⟨rfl, make⟩ (ascribed_bring sorts))
     (.cons ⟨rfl, fun _ => operator_ok hop⟩ (selectors_bring hop selectors.zipIdx)))⟩
 

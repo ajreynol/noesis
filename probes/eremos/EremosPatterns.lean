@@ -90,7 +90,7 @@ theorem stands_goes {b b' : Builder} {l : Locals} {s : String} {i : Item}
     exact ⟨h1.goes ha, h2⟩
   cases h with
   | bound h => exact ⟨⟨ha, .refl b⟩, hl s i h⟩
-  | const _ _ hm => exact new hm
+  | const _ _ hm | constructor _ _ hm => exact new hm
   | term _ h => exact ⟨⟨ha, .refl b⟩, by simpa [Valid, itemNodes] using ha.nodes _ _ h⟩
   | bool _ _ _ hm => exact new hm
   | regex => exact ⟨⟨ha, .refl b⟩, by simp [Valid, itemNodes]⟩
@@ -121,13 +121,17 @@ theorem applies_goes {b0 b : Builder} {s : String} {d k : Nat} {task : Task} {ta
     obtain ⟨h1, h2⟩ := (keeps_textOperator (args := is.flatMap itemNodes) (fun i hi =>
       List.mem_flatMap.mpr ⟨_, hi, by simp [itemNodes]⟩)).after ha.good (hv' _ fun _ h => h) h
     exact ⟨h1.goes ha, h2⟩
-  cases ht with
-  | declared _ hn =>
-    subst hn
+  have node {op : Op} {name : String} (h : run (.node op name k :: tasks) (is.reverse ++ done) b = .ok R) :
+      ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Valid b1 i := by
     obtain ⟨js, i, b1, hj, h1, h⟩ := run_node h
     rw [hdrop] at h
     obtain ⟨h1, h2⟩ := (Keeps.mk (args := [])).after ha.good (by simp) h1
     exact ⟨_, b1, h, h1.goes ha, h2⟩
+  cases ht with
+  | declared _ hn | selector _ hn | tester _ _ hn =>
+    subst hn
+    exact node h
+  | constructor => exact node h
   | text =>
     obtain ⟨i, b1, h1, h⟩ := run_text h
     rw [htake] at h1
@@ -252,7 +256,7 @@ theorem reads_any (t : Eremos.Sexp) : ReadsAny real scope n items t := by
     obtain ⟨i, b2, h, hg2, hv2⟩ := ih body (by simp; omega) hg.1 ((hl.adds hg.2).bind hv) hd h
     exact ⟨i, b2, h, hg.trans hg2, hv2⟩
   | note => exact ih _ (by simp; omega) ha hl hd h
-  | named _ hd' => exact absurd hd' hd
+  | named _ hd' _ => exact absurd hd' hd
   | @quantifier exist xs body body' ps l' Ts _ hn hx hp =>
     obtain ⟨hs1, hs2⟩ := split_size hp
     obtain ⟨hg, hl', hd'⟩ := binds_goes hx ha hl
@@ -286,6 +290,11 @@ theorem reads_any (t : Eremos.Sexp) : ReadsAny real scope n items t := by
     obtain ⟨i, b1, h, hg, hv⟩ := ih _ (by simp; omega) ha hl hd h
     obtain ⟨i, rfl, -, h⟩ := run_sort h
     exact ⟨_, b1, h, hg, hv⟩
+  | tester =>
+    obtain ⟨i, b1, h, hg, hv⟩ := ih _ (by simp; omega) ha hl hd h
+    obtain ⟨js, k, b2, -, h1, h⟩ := run_node h
+    obtain ⟨h1, h2⟩ := (Keeps.mk (args := [])).after hg.1.good (by simp) h1
+    exact ⟨_, b2, h, hg.trans (h1.goes hg.1), h2⟩
   | indexed =>
     obtain ⟨i, b1, h, hg, hv⟩ := ih _ (by simp; omega) ha hl hd h
     rcases run_indexed h with ⟨i, k, b2, rfl, h1, h⟩ | ⟨r, s, rfl, h2⟩

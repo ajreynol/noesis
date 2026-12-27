@@ -518,11 +518,6 @@ theorem lookup_new {γ : Type} {x y : String} {c : γ} {cs : List (String × γ)
     ((x, c) :: cs).lookup y = cs.lookup y := by
   rw [List.lookup_cons, beq_eq_false_iff_ne.mpr h]
 
-/-- The name of a tester is not a name. -/
-theorem testerName_ne {x y : String} (hx : Name x) : SmtLib.testerName y ≠ x := by
-  rintro rfl
-  exact hx (by simp [SmtLib.testerName])
-
 /-- Bring a name into scope for both. -/
 theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.Scope} (h : Inside E scope sc l bound)
     (ha : NameOk a x) (hl : Telos.Frontend.Elab.literal (key x) = none) (ho : look (key x) = [])

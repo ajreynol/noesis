@@ -14,29 +14,6 @@ open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
 open EremosSorts (atomOf_symbol ofSexp_reserved atomOf_list)
 open ReaderSyntax
 
-/-! ## Uses of `as` -/
-
-mutual
-
-/-- How often `as` occurs. -/
-def asCount : Sexp → Nat
-  | .atom a => if a = "as" then 1 else 0
-  | .expr xs => asCounts xs
-
-def asCounts : List Sexp → Nat
-  | [] => 0
-  | x :: xs => asCount x + asCounts xs
-
-end
-
-theorem asCount_mem {y : Sexp} : ∀ {ys : List Sexp}, y ∈ ys → asCount y ≤ asCounts ys
-  | x :: xs, h => by
-    rw [asCounts]
-    rcases List.mem_cons.mp h with rfl | h
-    · omega
-    · have := asCount_mem h
-      omega
-
 /-! ## Shapes -/
 
 theorem ofSexp_list {x : Sexp} {ts : List Eremos.Sexp} (h : ofSexp x = .list ts) :
@@ -82,6 +59,100 @@ theorem name_ok {a b s : String} (h : atomOf a.toList = .symbol s) (hn : symbol 
     b = a ∧ symbolName a = some s := by
   obtain ⟨rfl, n, hn⟩ := symbol_ok hn
   exact ⟨rfl, name_eq h hn ▸ hn⟩
+
+/-! ## The names of a text -/
+
+/-- No name in `x` has a bar in it. -/
+def Barless (x : Sexp) : Prop := ∀ t ∈ Lexer.tokensOf x, ∀ s, atomOf t = .symbol s → Name s
+
+theorem Barless.symbol {a s : String} (h : Barless (.atom a)) (hs : atomOf a.toList = .symbol s) : Name s :=
+  h a.toList (by simp [Lexer.tokensOf]) s hs
+
+theorem Barless.atom {a s : String} (h : Barless (.atom a)) (hs : symbolName a = some s) : Name s := by
+  rcases atomOf_symbol hs with h1 | ⟨h1, -⟩
+  · exact h.symbol h1
+  · have all : ∀ w ∈ Eremos.Sexp.reservedWords, Name w := by decide
+    refine all s ?_
+    unfold atomOf at h1
+    split at h1
+    · contradiction
+    · repeat' split at h1
+      all_goals try contradiction
+      cases h1
+      rename_i hc
+      simpa only [List.contains_iff_mem] using hc
+
+theorem mem_tokens {x : Sexp} {t : List Char} (ht : t ∈ Lexer.tokensOf x) : ∀ {xs : List Sexp}, x ∈ xs →
+    t ∈ Lexer.tokensOfAll xs
+  | y :: ys, h => by
+    rw [Lexer.tokensOfAll]
+    rcases List.mem_cons.mp h with rfl | h
+    · exact List.mem_append_left _ ht
+    · exact List.mem_append_right _ (mem_tokens ht h)
+
+theorem Barless.mem {x : Sexp} {xs : List Sexp} (h : Barless (.expr xs)) (hx : x ∈ xs) : Barless x :=
+  fun t ht => h t (by
+    rw [Lexer.tokensOf]
+    exact List.mem_append_left _ (.tail _ (mem_tokens ht hx)))
+
+theorem symbolStart_bar : Lexer.isSymbolStart '|' = false := by decide
+
+theorem symbolChar_bar : Lexer.isSymbolChar .problem '|' = false := by decide
+
+theorem token_name {cs tok rest : List Char} (h : Lexer.Token .problem cs tok rest) {s : String}
+    (hs : atomOf tok = .symbol s) : Name s := by
+  have plain : '|' ∉ tok → Name s := by
+    intro ht
+    unfold atomOf at hs
+    split at hs
+    · cases hs; decide
+    · split at hs
+      · rename_i h
+        exact absurd (h ▸ .head _) ht
+      · repeat' split at hs
+        all_goals cases hs
+        simpa [Name] using ht
+  have digit : ∀ {c : Char}, Lexer.isDigit c = true → c ≠ '|' := by
+    rintro c hc rfl
+    exact absurd hc (by decide)
+  cases h with
+  | lparen | rparen => exact plain (by decide)
+  | @quoted xs _ h =>
+    simp only [atomOf, List.cons_append, ite_true, List.dropLast_concat, Eremos.Sexp.symbol.injEq] at hs
+    subst hs
+    simpa [Name] using fun hm => absurd (h _ hm) (by decide)
+  | string | binary | hex | keyword => simp [atomOf] at hs
+  | numeral _ h => exact plain fun hm => digit (h _ hm) rfl
+  | fraction hsep _ h _ h' =>
+    refine plain fun hm => ?_
+    simp only [List.mem_append, List.mem_cons] at hm
+    rcases hm with hm | rfl | hm
+    · exact digit (h _ hm) rfl
+    · simp at hsep
+    · exact digit (h' _ hm) rfl
+  | symbol hc h =>
+    refine plain fun hm => ?_
+    rcases List.mem_cons.mp hm with h1 | h1
+    · rw [← h1, symbolStart_bar] at hc
+      cases hc
+    · cases symbolChar_bar.symm.trans (h _ h1)
+
+/-- The names of a text have no bars in them. -/
+theorem barless_text {text : String} {xs : List Sexp} (h : Lexer.readText .problem text = some xs) :
+    ∀ x ∈ xs, Barless x := by
+  obtain ⟨-, h⟩ := Lexer.readText_iff.mp h
+  have key : ∀ {cs : List Char} {toks : List (List Char)}, Lexer.Lexes .problem cs toks →
+      ∀ t ∈ toks, ∀ s, atomOf t = .symbol s → Name s := by
+    intro cs toks h
+    induction h with
+    | nil | lastComment => simp
+    | space _ _ ih | comment _ _ _ ih => exact ih
+    | token h _ _ ih =>
+      intro t ht s hs
+      rcases List.mem_cons.mp ht with rfl | ht
+      · exact token_name h hs
+      · exact ih t ht s hs
+  exact fun x hx t ht => key h t (mem_tokens ht hx)
 
 /-! ## Terms -/
 

@@ -84,7 +84,7 @@ private theorem EnvAgrees.localExpr {env : Env} {ρ : SmtLib.Env (smtModel N sig
   | none => simp [hρ, bindingAgrees] at hx
   | some e =>
     cases e with
-    | val => simp [hρ, bindingAgrees] at hx
+    | val | constructor => simp [hρ, bindingAgrees] at hx
     | fn n f =>
       cases n <;> simp_all [bindingAgrees] <;> (intros; rfl)
 

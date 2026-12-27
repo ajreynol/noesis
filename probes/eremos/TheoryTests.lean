@@ -15,6 +15,8 @@ private def ten := "a b c d e f g h i j"
 private def tenConstants := "(declare-sort U 0)" ++
   String.join ((ten.splitOn " ").map fun x => s!" (declare-const {x} U)")
 
+private def list := "(declare-datatype L ((nil) (cons (hd Int) (tl L)))) (declare-const x L) "
+
 private def unsatCases : List (String × String) := [
   ("connectives", "(declare-const p Bool) (declare-const q Bool) (declare-const r Bool)
     (assert (=> p q r)) (assert (and p q (not r)))"),
@@ -135,7 +137,19 @@ private def unsatCases : List (String × String) := [
     (assert (not (= x (a (b (c1 (b1 x)))))))"),
   ("datatypes that need the one after", "(declare-datatypes ((A 0) (B 0) (C 0))
     (((a)) ((b (a1 A))) ((c (b1 B) (a2 A))))) (declare-const x C)
-    (assert (distinct (a1 (b1 x)) (a2 x)))")]
+    (assert (distinct (a1 (b1 x)) (a2 x)))"),
+  ("a local variable with the name of a constructor, after `as`", list ++
+    "(assert (let ((nil x)) (distinct (as nil L) x)))"),
+  ("a quantified variable with the name of a constructor, after `as`", list ++
+    "(assert (exists ((nil L)) (distinct (as nil L) nil)))"),
+  ("a parameter with the name of a constructor, after `as`", list ++
+    "(define-fun f ((nil L)) L (as nil L)) (assert (distinct (f x) x))"),
+  ("a constructor after `as`", list ++ "(assert (let ((y x)) (distinct (as nil L) nil)))"),
+  ("a declared name after `as`", "(declare-const x Int) (assert (distinct (as x Int) x))"),
+  ("a declared name of an operator after `as`",
+    "(declare-const seq.empty String) (assert (distinct (as seq.empty String) \"a\"))
+    (assert (distinct seq.empty \"a\")) (assert (= (as seq.empty String) \"a\"))"),
+  ("a defined name after `as`", "(define-fun c () Int 3) (assert (distinct (as c Int) 3))")]
 
 private def satCases : List (String × String) := [
   ("no assertions", ""),
@@ -171,11 +185,10 @@ private def refused : List (String × String × String) := [
   ("cannot", "an operator on integers in a logic of reals",
     "(set-logic QF_LRA) (assert (= (div 7 2) 4))"),
   ("Noesis cannot", "a reserved name", "(declare-const @x Int) (assert (distinct @x @x))"),
-  ("Noesis cannot", "a declared name after `as`",
-    "(declare-const seq.empty String) (assert (distinct (as seq.empty String) \"\"))"),
-  ("differently", "a local variable with the name of a constructor, after `as`",
-    "(declare-datatype L ((nil) (cons (hd Int) (tl L)))) (declare-const x L)
-    (assert (let ((nil x)) (distinct (as nil L) x)))"),
+  ("cannot", "a declared name with a wrong sort after `as`",
+    "(declare-const x Int) (assert (distinct (as x Bool) x))"),
+  ("cannot", "a local variable with the name of a constructor and another sort, after `as`",
+    list ++ "(assert (let ((nil 1)) (distinct (as nil L) x)))"),
   ("Noesis cannot", "use of a name from :named",
     "(declare-const p Bool) (assert (! p :named n)) (assert (not n))"),
   -- The theorem about Eremos's reader does not cover definitions, so `solve` compares.

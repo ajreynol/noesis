@@ -16,7 +16,7 @@ set_option autoImplicit false
 open SmtLib (symbolName)
 open Telos.Frontend (SortMacro expandSort expandSorted expandTermSorts expandSorts)
 open Telos.Frontend.Elab (canon)
-open TelosNames TelosInputs SortDefinitions
+open ReaderSyntax TelosNames TelosInputs SortDefinitions
 open TelosLexer (ofSexp ofSexps ofSexps_eq)
 
 /-! ## The texts that the theorem covers -/

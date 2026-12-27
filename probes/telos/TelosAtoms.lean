@@ -180,6 +180,7 @@ def Stands (es : List Entry) : Option Item → Prop
   | some (.value r) => ∃ n, es = [.term n] ∧ (Symbol n ∨ ∀ A B, r.sort ≠ .FunType A B) ∧ Shows n r
   | some (.term r) => (∃ n, es = [.term n] ∧ Shows n r) ∨ ∃ e k c, es = [e] ∧ Part e k c ∧ Shows (part k c []) r
   | some (.function n f) => (∃ e k c, es = [e] ∧ Part e k c ∧ Runs k c n f) ∨ ∃ u ps re b, es = [.macro u ps re b]
+  | some (.constructor v n f) => ∃ e k c, es = [e] ∧ Part e k c ∧ Runs k c n f ∧ ∀ r, v = some r → Shows (part k c []) r
 
 /-- `(_ is C)` is the tester of the constructor that Telos has for `C`. -/
 def Tests (es : List Entry) (i : Item) : Prop :=
@@ -435,6 +436,9 @@ theorem yields_symbol (hs : InScope E scope sc l bound) {a x : String} {r : Read
       rcases hi with ⟨n, h1, h2⟩ | ⟨e, k, c, h1, h3, h2⟩
       · exact (yields_atom_some h1 (.inl rfl) ho).mono fun m hm => hm ▸ h2
       · exact (yields_atom_some h1 (.inr ⟨k, c, h3, rfl⟩) ho).mono fun m hm => hm ▸ h2
+    | constructor v n f =>
+      obtain ⟨e, k, c, h1, h3, -, h2⟩ := hi
+      exact (yields_atom_some h1 (.inr ⟨k, c, h3, rfl⟩) ho).mono fun m hm => hm ▸ h2 r h
     | function => contradiction
   | none =>
     rw [hl] at h hi

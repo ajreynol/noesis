@@ -220,6 +220,12 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
         split at hr <;> try contradiction
         rename_i hlen
         exact ⟨e, h1, .inr ⟨k, c, h2⟩, fun hcs => ⟨_, yields_part h2 _ _ _, h3 hlen hcs hr⟩⟩
+      | constructor v n g =>
+        obtain ⟨e, k, c, h1, h2, h3, -⟩ := hi
+        simp only [LogosTheories.Item.applyTo] at hr
+        split at hr <;> try contradiction
+        rename_i hlen
+        exact ⟨e, h1, .inr ⟨k, c, h2⟩, fun hcs => ⟨_, yields_part h2 _ _ _, h3 hlen hcs hr⟩⟩
       | term r0 =>
         cases rs with
         | nil => contradiction

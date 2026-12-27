@@ -41,10 +41,11 @@ theorem decline_ok {c : Prop} [Decidable c] {m : String} {f : PUnit → ReadM α
 
 end
 
-/-- What the names of a file stand for that defines no functions and no datatypes. -/
+/-- What the names of a file stand for that defines no functions. -/
 structure Simple (b : Builder) : Prop where
-  names : ∀ (x : String) (g : Global), b.globals[x]? = some g →
-    (∃ s, g = .const s) ∨ (∃ ps s, g = .declared ps s) ∨ ∃ i, g = .term i
+  names : ∀ (x : String) (g : Global), b.globals[x]? = some g → match g with
+    | .function .. | .regex _ => False
+    | _ => True
   checking : b.checking = none
 
 /-- The task that applies `s` to its `n` arguments, below `d` quantified variables. -/
@@ -52,6 +53,13 @@ inductive Applies (b : Builder) (s : String) (d n : Nat) : Task → Prop
   | declared {params : List Srt} {result : Srt} (h : b.globals[s]? = some (.declared params result))
       (hn : n = params.length) :
       Applies b s d n (.node (.apply s params result) (Eremos.Sexp.quote s) params.length)
+  | constructor {t : Eremos.Datatype} {c : Nat} (h : b.globals[s]? = some (.constructor t c n)) :
+      Applies b s d n (.node (.construct t c) (Eremos.Sexp.quote s) n)
+  | selector {t : Eremos.Datatype} {c k : Nat} (h : b.globals[s]? = some (.selector t c k)) (hn : n = 1) :
+      Applies b s d n (.node (.select t c k) (Eremos.Sexp.quote s) 1)
+  /-- `(is-c t)`, which SMT-LIB no longer has. -/
+  | tester {t : Eremos.Datatype} {c : Nat} (h : b.globals[s]? = none) (hs : s.startsWith "is-" = true)
+      (hn : n = 1) : Applies b s d n (.node (.test t c) (Eremos.Sexp.quote s) 1)
   | text (h : b.globals[s]? = none) (ht : (Eremos.Reader.textOperators.find? (·.1 == s)).isSome) :
       Applies b s d n (.textOperator s n)
   | operator {x : String} {least : Nat} {greatest : Option Nat} (h : b.globals[s]? = none)
@@ -80,32 +88,53 @@ theorem start_app {s : String} {args : List Eremos.Sexp} (hb : Simple b)
     simpa [← Std.TreeMap.isSome_getElem?_eq_contains] using hl
   cases hg : b.globals[s]? with
   | some g =>
-    rcases hb.names s g hg with ⟨_, rfl⟩ | ⟨ps, res, rfl⟩ | ⟨_, rfl⟩ <;> rw [hg] at h
-    · exact (malformed_ok.mp h).elim
-    · obtain ⟨hn, h⟩ := refuse_ok h
+    have hs := hb.names s g hg
+    rw [hg] at h
+    cases g with
+    | const | term => exact (malformed_ok.mp h).elim
+    | regex | function => exact hs.elim
+    | declared ps res =>
+      obtain ⟨hn, h⟩ := refuse_ok h
       obtain ⟨rfl, rfl⟩ := pure_ok.mp h
       exact ⟨rfl, ha, hl, _, rfl, .declared hg (by simpa using hn)⟩
-    · exact (malformed_ok.mp h).elim
+    | constructor d c arity =>
+      obtain ⟨hn, h⟩ := refuse_ok h
+      obtain ⟨rfl, rfl⟩ := pure_ok.mp h
+      obtain rfl : args.length = arity := by simpa using hn
+      exact ⟨rfl, ha, hl, _, rfl, .constructor hg⟩
+    | selector d c k =>
+      obtain ⟨hn, h⟩ := refuse_ok h
+      obtain ⟨rfl, rfl⟩ := pure_ok.mp h
+      exact ⟨rfl, ha, hl, _, rfl, .selector hg (by simpa using hn)⟩
   | none =>
     rw [hg] at h
+    -- The older way to write a tester.
     have key : ∀ {f : ReadM (Sum Item (List Task))} {p : Bool} {g : Eremos.Datatype → Nat → Nat →
-      ReadM (Sum Item (List Task))}
+      ReadM (Sum Item (List Task))} {Q : Prop}
         {x : String}, (if p = true then do
           let b ← get
           match b.globals[x]? with
           | some (.constructor d c k) => g d c k
           | _ => f
-        else f) b = .ok (r, b') → f b = .ok (r, b') := by
-      intro f p g x h
+        else f) b = .ok (r, b') → (f b = .ok (r, b') → Q) →
+          (∀ d c k, p = true → g d c k b = .ok (r, b') → Q) → Q := by
+      intro f p g Q x h h1 h2
       split at h
-      · obtain ⟨_, _, h1, h⟩ := bind_ok.mp h
-        obtain ⟨rfl, rfl⟩ := get_ok.mp h1
-        cases hg : b.globals[x]? with
-        | none => rwa [hg] at h
+      · obtain ⟨_, _, h3, h⟩ := bind_ok.mp h
+        obtain ⟨rfl, rfl⟩ := get_ok.mp h3
+        cases hc : b.globals[x]? with
+        | none => rw [hc] at h; exact h1 h
         | some e =>
-          rcases hb.names _ e hg with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> rwa [hg] at h
-      · exact h
-    replace h := key h
+          rw [hc] at h
+          cases e with
+          | constructor d c k => exact h2 _ _ _ ‹_› h
+          | _ => exact h1 h
+      · exact h1 h
+    refine key h (fun h => ?_) fun d c k hp h => ?_
+    rotate_left
+    · obtain ⟨hn, h⟩ := refuse_ok h
+      obtain ⟨rfl, rfl⟩ := pure_ok.mp h
+      exact ⟨rfl, ha, hl, _, rfl, .tester hg hp (by simpa using hn)⟩
     dsimp only at h
     cases ht : Eremos.Reader.textOperators.find? (·.1 == s) with
     | some t =>
@@ -150,6 +179,9 @@ inductive Stands (b : Builder) (l : Locals) (s : String) : Item → Builder → 
       (hm : Eremos.Reader.mk (.const s srt) [] s b = .ok (i, b')) : Stands b l s (.term i) b'
   | term {i : Nat} (hl : l.names[s]? = none) (h : b.globals[s]? = some (.term i)) :
       Stands b l s (.term i) b
+  | constructor {d : Eremos.Datatype} {c i : Nat} {b' : Builder} (hl : l.names[s]? = none)
+      (h : b.globals[s]? = some (.constructor d c 0))
+      (hm : Eremos.Reader.mk (.construct d c) [] s b = .ok (i, b')) : Stands b l s (.term i) b'
   | bool {i : Nat} {v : Bool} {b' : Builder} (hl : l.names[s]? = none) (h : b.globals[s]? = none)
       (hs : s = if v then "true" else "false")
       (hm : Eremos.Reader.mk (.bool v) [] s b = .ok (i, b')) : Stands b l s (.term i) b'
@@ -171,16 +203,28 @@ theorem start_symbol {s : String} (hb : Simple b) (h : start (.symbol s) l b = .
     obtain ⟨rfl, rfl⟩ := get_ok.mp h1
     cases hg : b.globals[s]? with
     | some g =>
-      rcases hb.names s g hg with ⟨srt, rfl⟩ | ⟨ps, res, rfl⟩ | ⟨i, rfl⟩ <;> rw [hg] at h
-      · obtain ⟨i, b1, h1, h⟩ := bind_ok.mp h
+      have hs := hb.names s g hg
+      rw [hg] at h
+      cases g with
+      | const srt =>
+        obtain ⟨i, b1, h1, h⟩ := bind_ok.mp h
         obtain ⟨rfl, rfl⟩ := pure_ok.mp h
         exact ⟨_, rfl, .const hl hg h1⟩
-      · exact (malformed_ok.mp h).elim
-      · obtain ⟨_, _, h1, h⟩ := bind_ok.mp h
+      | declared | selector => exact (malformed_ok.mp h).elim
+      | regex | function => exact hs.elim
+      | term i =>
+        obtain ⟨_, _, h1, h⟩ := bind_ok.mp h
         obtain ⟨rfl, rfl⟩ := get_ok.mp h1
         rw [hb.checking] at h
         obtain ⟨rfl, rfl⟩ := pure_ok.mp h
         exact ⟨_, rfl, .term hl hg⟩
+      | constructor d c arity =>
+        cases arity with
+        | zero =>
+          obtain ⟨i, b1, h1, h⟩ := bind_ok.mp h
+          obtain ⟨rfl, rfl⟩ := pure_ok.mp h
+          exact ⟨_, rfl, .constructor hl hg h1⟩
+        | succ => exact (malformed_ok.mp h).elim
     | none =>
       rw [hg] at h
       dsimp only at h
@@ -256,7 +300,7 @@ inductive Starts (l : Locals) (b : Builder) : Eremos.Sexp → Sum Item (List Tas
   | note {t : Eremos.Sexp} {as : List Eremos.Sexp} : Starts l b (.list (.reserved "!" :: t :: as))
       (.inr [.read t l]) b
   | named {t : Eremos.Sexp} {as : List Eremos.Sexp} {s : String} (hl : l.names.isEmpty)
-      (hd : l.depth = 0) :
+      (hd : l.depth = 0) (hs : .symbol s ∈ as) :
       Starts l b (.list (.reserved "!" :: t :: as)) (.inr [.read t l, .name s]) b
   | quantifier {exist : Bool} {xs : List Eremos.Sexp} {body body' : Eremos.Sexp}
       {ps : List (List Eremos.Sexp)} {l' : Locals}
@@ -267,6 +311,10 @@ inductive Starts (l : Locals) (b : Builder) : Eremos.Sexp → Sum Item (List Tas
            [.quantify exist l.depth Ts (ps.map (·.length))])) b'
   | as {s : String} {x : Eremos.Sexp} {srt : Srt} (h : Eremos.Reader.readSort x b = .ok (srt, b)) :
       Starts l b (.list [.reserved "as", .symbol s, x]) (.inr [.read (.symbol s) l, .sort srt]) b
+  | tester {f : String} {t : Eremos.Sexp} {d : Eremos.Datatype} {c k : Nat}
+      (h : b.globals[f]? = some (.constructor d c k)) :
+      Starts l b (.list [.list [.reserved "_", .symbol "is", .symbol f], t])
+        (.inr [.read t l, .node (.test d c) "is" 1]) b
   | indexed {f : String} {ns : List Nat} {t : Eremos.Sexp} (h : f ∈ indexedNames) :
       Starts l b (.list [.list (.reserved "_" :: .symbol f :: ns.map .numeral), t])
         (.inr [.read t l, .indexed f ns]) b
@@ -296,6 +344,26 @@ theorem attributes_same : ∀ {as : List Eremos.Sexp} {b b' : Builder} {n : Opti
   · exact ih _ (by subst hk; simp) rfl h
   · exact ih _ (by subst hk; simp) rfl h
   · exact (pure_ok.mp h).2
+  · exact (malformed_ok.mp h).elim
+
+/-- The name that attributes give is one of them. -/
+theorem attributes_mem : ∀ {as : List Eremos.Sexp} {b b' : Builder} {s : String},
+    Eremos.Reader.readAttributes as b = .ok (some s, b') → .symbol s ∈ as := by
+  intro as
+  induction hk : as.length using Nat.strongRecOn generalizing as with
+  | ind k ih =>
+  intro b b' s h
+  unfold Eremos.Reader.readAttributes at h
+  split at h
+  · cases (pure_ok.mp h).1
+  · obtain ⟨m, b1, h1, h⟩ := bind_ok.mp h
+    obtain ⟨-, h⟩ := refuse_ok h
+    cases (pure_ok.mp h).1
+    simp
+  · exact (malformed_ok.mp h).elim
+  · exact .tail _ (ih _ (by subst hk; simp) rfl h)
+  · exact .tail _ (.tail _ (ih _ (by subst hk; simp) rfl h))
+  · cases (pure_ok.mp h).1
   · exact (malformed_ok.mp h).elim
 
 theorem binds_ok : ∀ {xs : List Eremos.Sexp} {b : Builder} {l l' : Locals} {Ts Ts' : List Srt},
@@ -350,26 +418,33 @@ theorem mapM_pure {α β : Type} {f : α → ReadM β} {g : β → α}
     obtain ⟨rfl, rfl⟩ := ih h2
     exact ⟨rfl, rfl⟩
 
-theorem duplicates_same {names : List String} {u : Unit}
-    (h : Eremos.Reader.readBindings.checkDuplicates names b = .ok (u, b')) : b = b' := by
+theorem duplicates_ok {names : List String} {u : Unit}
+    (h : Eremos.Reader.readBindings.checkDuplicates names b = .ok (u, b')) : b = b' ∧ names.Nodup := by
   have loop : ∀ (names : List String) (seen s : Std.TreeSet String) (b b' : Builder),
       (forIn names seen fun x seen => (do
         if seen.contains x then Eremos.Reader.malformed s!"{Eremos.Sexp.quote x} is bound twice"
-        pure (ForInStep.yield (seen.insert x)) : ReadM _)) b = .ok (s, b') → b = b' := by
+        pure (ForInStep.yield (seen.insert x)) : ReadM _)) b = .ok (s, b') →
+      b = b' ∧ names.Nodup ∧ ∀ x ∈ names, seen.contains x = false := by
     intro names
     induction names with
-    | nil => intro seen s b b' h; exact (pure_ok.mp h).2
+    | nil => intro seen s b b' h; exact ⟨(pure_ok.mp h).2, .nil, by simp⟩
     | cons x names ih =>
       intro seen s b b' h
       rw [List.forIn_cons] at h
       obtain ⟨s, b2, h2, h⟩ := bind_ok.mp h
-      obtain ⟨-, h2⟩ := refuse_ok h2
+      obtain ⟨hx, h2⟩ := refuse_ok h2
       obtain ⟨rfl, rfl⟩ := pure_ok.mp h2
-      exact ih _ _ _ _ h
+      obtain ⟨rfl, h3, h4⟩ := ih _ _ _ _ h
+      simp only [Std.TreeSet.contains_insert, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h4
+      refine ⟨rfl, List.nodup_cons.mpr ⟨fun hm => (h4 x hm).1 (by simp), h3⟩, fun y hy => ?_⟩
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact Bool.eq_false_iff.mpr hx
+      · exact (h4 y hy).2
   unfold Eremos.Reader.readBindings.checkDuplicates at h
   obtain ⟨s, b1, h1, h⟩ := bind_ok.mp h
   obtain ⟨-, rfl⟩ := pure_ok.mp h
-  exact loop _ _ _ _ _ h1
+  obtain ⟨h2, h3, -⟩ := loop _ _ _ _ _ h1
+  exact ⟨h2, h3⟩
 
 theorem readBindings_ok {xs : List Eremos.Sexp} {bs : List (String × Eremos.Sexp)}
     (h : Eremos.Reader.readBindings xs b = .ok (bs, b')) : b = b' ∧ bs ≠ [] ∧
@@ -378,7 +453,7 @@ theorem readBindings_ok {xs : List Eremos.Sexp} {bs : List (String × Eremos.Sex
   obtain ⟨hc, h⟩ := refuse_ok h
   obtain ⟨_, b2, h2, h⟩ := bind_ok.mp h
   obtain ⟨rfl, rfl⟩ := pure_ok.mp h
-  obtain rfl := duplicates_same h2
+  obtain ⟨rfl, -⟩ := duplicates_ok h2
   obtain ⟨rfl, rfl⟩ := mapM_pure (g := binding) (by
     intro x y b b' h
     split at h
@@ -456,9 +531,9 @@ theorem start_ok {b b' : Builder} {l : Locals} {r : Sum Item (List Task)} {t : E
     rw [List.map_map]
     exact .letE hn
   · obtain ⟨-, h1⟩ := refuse_ok h
-    obtain ⟨n, b1, h1, h2⟩ := bind_ok.mp h1
-    obtain rfl := attributes_same h1
-    clear h
+    obtain ⟨n, b1, h3, h2⟩ := bind_ok.mp h1
+    obtain rfl := attributes_same h3
+    clear h h1
     rename' h2 => h
     cases n with
     | none =>
@@ -470,7 +545,7 @@ theorem start_ok {b b' : Builder} {l : Locals} {r : Sum Item (List Task)} {t : E
       · rename_i hl
         obtain ⟨rfl, rfl⟩ := pure_ok.mp h
         simp only [Bool.and_eq_true, beq_iff_eq] at hl
-        exact .named hl.1 hl.2
+        exact .named hl.1 hl.2 (attributes_mem h3)
       · obtain ⟨_, _, h, -⟩ := bind_ok.mp h
         exact (unsupported_ok.mp h).elim
   · rename_i w xs body _ _
@@ -503,8 +578,14 @@ theorem start_ok {b b' : Builder} {l : Locals} {r : Sum Item (List Task)} {t : E
     cases hg : b.globals[f]? with
     | none => rw [hg] at h2; exact (malformed_ok.mp h2).elim
     | some g =>
-      rcases hb.names _ _ hg with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> rw [hg] at h2 <;>
-        exact (malformed_ok.mp h2).elim
+      rw [hg] at h2
+      cases g with
+      | constructor d c k =>
+        obtain ⟨hn, h⟩ := refuse_ok h2
+        obtain ⟨rfl, rfl⟩ := pure_ok.mp h
+        obtain ⟨t, rfl⟩ : ∃ t, args = [t] := List.length_eq_one_iff.mp (by simpa using hn)
+        exact .tester hg
+      | _ => exact (malformed_ok.mp h2).elim
   · rename_i f is args _
     obtain ⟨ns, b1, h1, h2⟩ := bind_ok.mp h
     clear h
@@ -539,10 +620,7 @@ theorem Agree.simple {b : Builder} (h : Agree real scope n items b) : Simple b w
   names x g hg := by
     have := h.names x g hg
     generalize items.lookup x = i at this
-    cases this
-    · exact .inl ⟨_, rfl⟩
-    · exact .inr (.inl ⟨_, _, rfl⟩)
-    · exact .inr (.inr ⟨_, rfl⟩)
+    cases this <;> trivial
   checking := h.checking
 
 theorem Agree.after {b b' : Builder} (h : Agree real scope n items b) (ha : After b b') :
@@ -555,7 +633,10 @@ theorem Agree.after {b b' : Builder} (h : Agree real scope n items b) (ha : Afte
     good := ha.good
     sorts := ⟨h.sorts.count, h.sorts.names, h.sorts.theory⟩
     names := h.names
+    bars := h.bars
     known := h.known
+    testers := h.testers
+    ascribed := h.ascribed
     theory := h.theory
     checking := h.checking
     numerals := h.numerals

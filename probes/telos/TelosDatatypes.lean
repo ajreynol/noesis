@@ -1,4 +1,5 @@
 import TelosTyping
+import DatatypeSyntax
 import TelosProofs.Core.Node.CheckedDatatype
 
 /-!
@@ -16,6 +17,7 @@ set_option autoImplicit false
 open Smtm SmtEval Eo
 open Telos (Node Op Kind TypeNode DtDecl)
 open LogosTheories (Read build Builder Builds datatypeTerm fieldSorts)
+open DatatypeSyntax (castAll_self datatype_builds)
 open TelosState TelosNodes TelosTyping TelosFunctions
 
 attribute [local instance] TelosTheories.style
@@ -74,17 +76,6 @@ theorem fields_ok {i : Nat} {xs : List TypeNode} (hv : (TypeNode.datatype s d).v
   rw [Telos.Node.dt_constructor_type hv h]
   exact arguments_fields _ (by simp) xs
 
-theorem castAll_same : ∀ {Fs : List SmtType} {ts : List SmtTerm}, ts.length = Fs.length →
-    LogosTheories.castAll Fs Fs ts = ts
-  | [], [], _ => rfl
-  | F :: Fs, t :: ts, h => by
-    rw [LogosTheories.castAll, castAll_same (by simpa using h)]
-    congr 1
-    unfold LogosTheories.castTerm LogosTheories.toRealTerm
-    split
-    · rename_i h; subst h; rfl
-    · rfl
-
 theorem constructor_smt : ∀ (cs : List Node) (f : Term) (t : SmtTerm), Node.UHead f → __eo_to_smt f = t →
     __eo_to_smt ((cs.map Node.toEo).foldl .Apply f) = (Terms cs).foldl .Apply t
   | [], _, _, _, h => h
@@ -118,7 +109,7 @@ theorem right_constructor (i : Nat) : Right (datatypeTerm (TypeNode.datatype s d
   split at ht <;> try contradiction
   rename_i hl
   obtain rfl := Option.some.inj ht
-  rw [Sorts, castAll_same hl]
+  rw [Sorts, castAll_self hl]
   refine ⟨?_, fun i hi => absurd hi (not_numeral _ _ _ _ _)⟩
   rw [part, toSmt_app]
   have : (Op.node .APPLY_CONSTRUCTOR (.const (.dtCons (.datatype s d) i))).eoShape =
@@ -196,9 +187,6 @@ theorem right_tester (i : Nat) : Right (datatypeTerm (TypeNode.datatype s d).asT
     rfl
 
 /-! ## What Noesis reads -/
-
-theorem datatype_builds (T : SmtType) (o : SmtLib.DatatypeOp) (M : SmtModel) : ∃ m, Builds M m (datatypeTerm T o) :=
-  ⟨_, LogosTheories.datatype_agrees M T o⟩
 
 variable {cs : List Node} {rs : List Read} {k : Nat} {r : Read}
 

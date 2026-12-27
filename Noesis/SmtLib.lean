@@ -106,6 +106,9 @@ variable (M : Structure)
 inductive Entry where
   | val (v : M.Val)
   | fn (arity : Nat) (f : List M.Val → Option M.Val)
+  /-- A constructor of a datatype. It is a function too, but in `(as c S)` the sort can say which
+  datatype it is of. -/
+  | constructor (arity : Nat) (f : List M.Val → Option M.Val)
 
 /-- What every name in scope stands for. -/
 def Env := String → Option (Entry M)
@@ -145,14 +148,14 @@ def denoteAtom (ρ : Env M) (a : String) : Option M.Val :=
     | some x =>
       match ρ x with
       | some (.val v) => some v
-      | some (.fn 0 f) => f []
-      | some (.fn _ _) => none
+      | some (.fn 0 f) | some (.constructor 0 f) => f []
+      | some (.fn _ _) | some (.constructor _ _) => none
       | none => do let c ← M.op x; c []
 
 /-- Apply what a name stands for to argument values. -/
 def Entry.applyTo : Entry M → List M.Val → Option M.Val
   | .val v, args => M.apply v args
-  | .fn n g, args => if args.length = n then g args else none
+  | .fn n g, args | .constructor n g, args => if args.length = n then g args else none
 
 /--
 Apply the name `f` to argument values. A name in scope hides an operator of the
@@ -175,7 +178,8 @@ def testerName (c : String) : String := "is|" ++ c
 /-- `(_ update s)` -/
 def updaterName (s : String) : String := "update|" ++ s
 
-/-- `(as c x)` for a constructor `c` of a datatype `x`. -/
+/-- `(as c x)` for a constructor `c` of a datatype `x`. This is used only where `c` itself still
+stands for a constructor. So a binder of `c` does hide it. -/
 def ascribedName (c x : String) : String := "as|" ++ c ++ "|" ++ x
 
 /-- The name in scope of `(_ f i ...)`, if a datatype's declaration can bring it. -/
@@ -214,10 +218,11 @@ def quantify (universal : Bool) (body : Env M → Option M.Val) :
     else if universal then some (M.bool (∀ v, M.inSort ty v → holds v))
     else some (M.bool (∃ v, M.inSort ty v ∧ holds v))
 
+open scoped Classical in
 mutual
 
 /-- The value of an expression in the environment `ρ`, if it has one. -/
-def denote : Env M → Syntax.Expr → Option M.Val
+noncomputable def denote : Env M → Syntax.Expr → Option M.Val
   | ρ, .atom a => denoteAtom M ρ a
   | ρ, .letE bindings body => do
     -- Every expression is read in the outer environment, `ρ`: SMT-LIB's `let` is parallel.
@@ -237,16 +242,22 @@ def denote : Env M → Syntax.Expr → Option M.Val
     | none => do let o ← M.indexed f indices; o values
   | ρ, .qualified f s args => do
     let values ← denoteList ρ args
-    match (declaredQualified f s).bind ρ with
-    | some e => e.applyTo M values
+    match (symbolName f).bind ρ with
+    | some (.constructor _ _) => do
+      let e ← (declaredQualified f s).bind ρ
+      e.applyTo M values
+    -- Any other name in scope, such as a variable, means the same with its sort as without.
+    -- It hides the theory's symbol of that name.
+    | some e => do
+      let v ← e.applyTo M values
+      let ty ← M.sort s
+      if M.inSort ty v then some v else none
     | none => do
-      -- A name in scope hides the theory's symbol of that name.
-      if ((symbolName f).bind ρ).isSome then none else
       let o ← M.qualified f (← M.sort s)
       o values
 
 /-- The values of a list of expressions, all in `ρ`. -/
-def denoteList : Env M → List Syntax.Expr → Option (List M.Val)
+noncomputable def denoteList : Env M → List Syntax.Expr → Option (List M.Val)
   | _, [] => some []
   | ρ, s :: ss => do
     let v ← denote ρ s
@@ -265,7 +276,7 @@ it, so one that is not used does not matter. A quantifier's value does not
 depend on its body having one, so a strict `let` would differ from substitution
 even where the name is used: in `(let ((y e)) (forall ((x Int)) y))`.
 -/
-def letBindings : Env M → List (String × Syntax.Expr) → Option (List (String × Entry M))
+noncomputable def letBindings : Env M → List (String × Syntax.Expr) → Option (List (String × Entry M))
   | _, [] => some []
   | ρ, (y, e) :: rest => do
     let name ← symbolName y
@@ -309,7 +320,7 @@ def constructorEntries (op : DatatypeOp → List M.Val → Option M.Val) (sorts 
   let ascribed := sorts.map fun (x, ty) =>
     (ascribedName name x, .fn c.fields.length (M.datatypeOp ty (.constructor i)))
   let build := if c.inferred then op (.constructor i) else fun _ => none
-  some ((name, .fn c.fields.length build) :: ascribed ++
+  some ((name, .constructor c.fields.length build) :: ascribed ++
     (testerName name, .fn 1 (op (.tester i))) ::
     selectors.zipIdx.flatMap fun (s, j) =>
       [(s, .fn 1 (op (.selector i j))), (updaterName s, .fn 2 (op (.updater i j)))])
@@ -371,7 +382,7 @@ The meaning of a problem file. `I` gives each declared symbol its value.
 A file with no `check-sat` has no meaning, nor has one that declares a symbol of a
 sort expression that denotes no sort. A name is declared or defined at most once.
 -/
-def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (Reading M)
+noncomputable def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (Reading M)
   | _, [] => none
   | _, .checkSat :: _ => some ⟨True, []⟩
   | ρ, .declareConst x s :: rest => do
@@ -418,7 +429,7 @@ def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (R
 
 /-- Give meaning only to a syntactically valid first query, once the sort symbols it
 declares and defines have been replaced. `instances` has what those that take sorts make. -/
-def problemMeaning (I : String → M.Val) (ρ : Env M) (problem : List Sexp)
+noncomputable def problemMeaning (I : String → M.Val) (ρ : Env M) (problem : List Sexp)
     (instances : List Syntax.Instance := []) : Option (Reading M) :=
   ((Syntax.problem problem).bind (Syntax.resolve · instances)).bind (meaning M I ρ)
 

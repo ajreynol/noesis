@@ -80,11 +80,6 @@ theorem canon_cases (a : String) : canon a = a ∨ (a = "let" ∧ canon a = "|le
       simp only [beq_iff_eq, h, ite_false, hb]
       rfl
 
-/-- The characters of a name do not include the bar. -/
-def Name (x : String) : Prop := '|' ∉ x.toList
-
-instance (x : String) : Decidable (Name x) := by unfold Name; infer_instance
-
 theorem key_cases {x : String} (hx : Name x) : key x = x ∨ key x = "|" ++ x ++ "|" := by
   unfold key
   have bars : ∀ {y}, x = "|" ++ y ++ "|" → False := by

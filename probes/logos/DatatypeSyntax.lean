@@ -331,10 +331,12 @@ theorem items_datatypes {block : List Datatype} {sorts : List (String × List (L
     (∀ d ∈ block, ∃ x T, symbolName d.name = some x ∧ LogosTheories.sort (.datatype x sorts) = some T) ∧
     (∀ d ∈ block, ∀ c j, d.constructors[j]? = some c → c.inferred = true → ∃ T name selectors,
       Declares sorts d c j T name selectors ∧
-      (name, constructorItem (datatypeTerm T) c.fields.length j) ∈ new ∧
-      ∀ k s, selectors[k]? = some s → (s, operatorItem (datatypeTerm T) 1 (.selector j k)) ∈ new) ∧
+      (name, namedItem (datatypeTerm T) c.fields.length j) ∈ new ∧
+      (∀ k s, selectors[k]? = some s → (s, operatorItem (datatypeTerm T) 1 (.selector j k)) ∈ new) ∧
+      (SmtLib.testerName name, operatorItem (datatypeTerm T) 1 (.tester j)) ∈ new) ∧
     ∀ y i, (y, i) ∈ new → ∃ d ∈ block, ∃ c j T name selectors, Declares sorts d c j T name selectors ∧
-      (y = name ∨ y ∈ selectors ∨ (∃ s, y = SmtLib.updaterName s) ∨ (∃ z, y = SmtLib.ascribedName name z) ∨
+      (y = name ∨ y ∈ selectors ∨ (∃ s, y = SmtLib.updaterName s) ∨
+        (∃ z, y = SmtLib.ascribedName name z ∧ i = constructorItem (datatypeTerm T) c.fields.length j) ∨
         y = SmtLib.testerName name ∧ i = operatorItem (datatypeTerm T) 1 (.tester j)) := by
   simp only [datatypeItems, hs, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
     Option.some.injEq] at h
@@ -351,13 +353,14 @@ theorem items_datatypes {block : List Datatype} {sorts : List (String × List (L
     obtain ⟨is, h5, h6⟩ := (mem_of_mapM h4).2 (c, j) (List.mk_mem_zipIdx_iff_getElem?.mpr hc)
     simp only [constructorItems, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h6
     obtain ⟨name, hname, ss, hss, rfl⟩ := h6
-    refine ⟨T, name, ss, ⟨hc, ⟨x, hx, hT⟩, hname, hss⟩, ?_, fun k s hk => ?_⟩
+    refine ⟨T, name, ss, ⟨hc, ⟨x, hx, hT⟩, hname, hss⟩, ?_, fun k s hk => ?_, ?_⟩
     · refine List.mem_flatten.mpr ⟨_, h3, List.mem_flatten.mpr ⟨_, h5, ?_⟩⟩
       rw [hi]
       exact .head _
     · refine List.mem_flatten.mpr ⟨_, h3, List.mem_flatten.mpr ⟨_, h5, ?_⟩⟩
       refine .tail _ (List.mem_append_right _ (.tail _ (List.mem_flatMap.mpr ⟨(s, k), ?_, .head _⟩)))
       exact List.mk_mem_zipIdx_iff_getElem?.mpr hk
+    · exact List.mem_flatten.mpr ⟨_, h3, List.mem_flatten.mpr ⟨_, h5, .tail _ (List.mem_append_right _ (.head _))⟩⟩
   · obtain ⟨items, h3, h4⟩ := List.mem_flatten.mp hy
     obtain ⟨d, hd, h5⟩ := h1 items h3
     simp only [Option.bind_eq_some_iff, Option.some.injEq] at h5
@@ -369,9 +372,9 @@ theorem items_datatypes {block : List Datatype} {sorts : List (String × List (L
     refine ⟨d, hd, c, j, T, name, ss, ⟨List.mk_mem_zipIdx_iff_getElem?.mp hc, ⟨x, hx, hT⟩, hname, hss⟩, ?_⟩
     simp only [List.map_cons, List.map_nil, List.cons_append, List.nil_append, List.mem_cons, Prod.mk.injEq,
       List.mem_flatMap] at h7
-    rcases h7 with ⟨h7, -⟩ | ⟨h7, -⟩ | ⟨h7, h8⟩ | ⟨⟨s, k⟩, hs, h7⟩
+    rcases h7 with ⟨h7, -⟩ | ⟨h7, h8⟩ | ⟨h7, h8⟩ | ⟨⟨s, k⟩, hs, h7⟩
     · exact .inl h7
-    · exact .inr (.inr (.inr (.inl ⟨x, h7⟩)))
+    · exact .inr (.inr (.inr (.inl ⟨x, h7, h8⟩)))
     · exact .inr (.inr (.inr (.inr ⟨h7, h8⟩)))
     · simp only [List.not_mem_nil, or_false] at h7
       rcases h7 with ⟨h7, -⟩ | ⟨h7, -⟩
@@ -510,5 +513,21 @@ theorem read_datatype {x : String} {sorts : List (String × List (List SortExpr)
   · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
     obtain ⟨rows, h1, rfl⟩ := h
     exact ⟨rows, h1, rfl⟩
+
+/-! ## Terms -/
+
+theorem castTerm_self (T : SmtType) (t : SmtTerm) : castTerm T T t = t := by
+  unfold castTerm toRealTerm
+  split
+  · rename_i h; subst h; rfl
+  · rfl
+
+/-- Arguments that have the sorts of the fields are not cast. -/
+theorem castAll_self : ∀ {Fs : List SmtType} {ts : List SmtTerm}, ts.length = Fs.length → castAll Fs Fs ts = ts
+  | [], [], _ => rfl
+  | F :: Fs, t :: ts, h => by rw [castAll, castAll_self (by simpa using h), castTerm_self]
+
+theorem datatype_builds (T : SmtType) (o : SmtLib.DatatypeOp) (M : SmtModel) : ∃ m, Builds M m (datatypeTerm T o) :=
+  ⟨_, datatype_agrees M T o⟩
 
 end Noesis.DatatypeSyntax

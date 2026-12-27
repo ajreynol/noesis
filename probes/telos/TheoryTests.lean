@@ -41,6 +41,14 @@ private def unsatCases : List (String × String) := [
   ("selectors", list ++ " (declare-const x Lst) (assert (= x (cons 1 nil))) (assert (= (head x) 2))"),
   ("testers", list ++ " (declare-const x Lst) (assert (= x nil)) (assert ((_ is cons) x))"),
   ("ascribed constructor", list ++ " (assert (distinct (as nil Lst) nil))"),
+  ("ascribed local variable with the name of a constructor", list ++ " (declare-const x Lst)
+    (assert (let ((nil x)) (distinct (as nil Lst) x)))"),
+  ("ascribed quantified variable with the name of a constructor", list ++ "
+    (assert (exists ((nil Lst)) (distinct (as nil Lst) nil)))"),
+  ("ascribed constant", "(declare-const x Int) (assert (distinct (as x Int) x))"),
+  ("ascribed function", "(declare-fun f (Int) Bool) (assert (distinct ((as f Bool) 1) (f 1)))"),
+  ("ascribed constant with the name of an operator",
+    "(declare-const seq.empty String) (assert (distinct (as seq.empty String) seq.empty))"),
   ("updaters", list ++ " (assert (distinct ((_ update head) (cons 1 nil) 2) (cons 2 nil)))"),
   ("mutual datatypes", "(declare-datatypes ((T 0) (F 0))
       (((node (label Int) (children F))) ((none) (more (first T) (rest F)))))
@@ -111,6 +119,11 @@ private def refused : List (String × String) := [
   ("missing argument", list ++ " (assert (= (cons 1) nil))"),
   ("field of another sort", list ++ " (assert (= (cons true nil) nil))"),
   ("ascribed to another sort", list ++ " (assert (= (as nil Int) nil)) (assert false)"),
+  ("local variable ascribed to another sort", list ++ "
+    (assert (let ((nil 1)) (= (as nil Lst) (cons 1 (as nil Lst))))) (assert false)"),
+  ("constant ascribed to another sort", "(declare-const x Int) (assert (= (as x Bool) true)) (assert false)"),
+  ("constructor ascribed where a variable hides it", list ++ " (declare-const x Lst)
+    (assert (let ((cons 1)) (= ((as cons Lst) 1 x) x))) (assert false)"),
   ("no value", "(declare-datatypes ((S 0)) (((s (next S))))) (assert false)"),
   ("repeated constructor", "(declare-datatypes ((A 0) (B 0)) (((c)) ((c)))) (assert false)"),
   ("no value with a parameter", "(declare-datatypes ((S 1)) ((par (T) ((s (next (S T)))))))

@@ -23,6 +23,58 @@ open SmtLib.Syntax (Expr SortExpr SortDef SortScope SortedVar Command term terms
   sortedVar symbol expandCommands readNumerals)
 open LogosTheories
 
+/-! ## Names -/
+
+/-- The characters of a name do not include the bar. -/
+def Name (x : String) : Prop := '|' ∉ x.toList
+
+instance (x : String) : Decidable (Name x) := by unfold Name; infer_instance
+
+/-- The name of a tester is not a name. -/
+theorem testerName_ne {x y : String} (hx : Name x) : SmtLib.testerName y ≠ x := by
+  rintro rfl
+  exact hx (by simp [SmtLib.testerName])
+
+theorem name_updater {x y : String} (hx : Name x) : x ≠ SmtLib.updaterName y := by
+  rintro rfl
+  exact hx (by simp [SmtLib.updaterName])
+
+theorem name_ascribed {x y z : String} (hx : Name x) : x ≠ SmtLib.ascribedName y z := by
+  rintro rfl
+  exact hx (by simp [SmtLib.ascribedName])
+
+theorem tester_other {x y : String} (h : SmtLib.testerName x = SmtLib.updaterName y) : False := by
+  have := congrArg (·.toList.head?) h
+  simp [SmtLib.testerName, SmtLib.updaterName] at this
+
+theorem tester_ascribed {x y z : String} (h : SmtLib.testerName x = SmtLib.ascribedName y z) : False := by
+  have := congrArg (·.toList.head?) h
+  simp [SmtLib.testerName, SmtLib.ascribedName] at this
+
+theorem tester_inj {x y : String} (h : SmtLib.testerName x = SmtLib.testerName y) : x = y :=
+  (String.append_right_inj "is|").mp h
+
+theorem ascribed_updater {x y z : String} (h : SmtLib.ascribedName x y = SmtLib.updaterName z) : False := by
+  have := congrArg (·.toList.head?) h
+  simp [SmtLib.ascribedName, SmtLib.updaterName] at this
+
+theorem ascribed_inj {x x' y y' : String} (hx : Name x) (hx' : Name x')
+    (h : SmtLib.ascribedName x y = SmtLib.ascribedName x' y') : x = x' := by
+  have h := congrArg String.toList h
+  simp only [SmtLib.ascribedName, String.toList_append, List.append_assoc] at h
+  have h := List.append_cancel_left h
+  have before : ∀ {xs ys : List Char}, '|' ∉ xs → (xs ++ ('|' :: ys)).takeWhile (· ≠ '|') = xs := by
+    intro xs ys hxs
+    rw [List.takeWhile_append_of_pos]
+    · simp
+    · rintro c hc
+      simp only [ne_eq, decide_not, Bool.not_eq_true', decide_eq_false_iff_not]
+      rintro rfl
+      exact hxs hc
+  have h1 := before (ys := y.toList) hx
+  have h2 := before (ys := y'.toList) hx'
+  exact String.toList_injective (h1.symm.trans ((congrArg _ h).trans h2))
+
 /-! ## Characters -/
 
 theorem isDigit_eq (c : Char) : Lexer.isDigit c = c.isDigit := by

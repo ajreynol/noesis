@@ -163,7 +163,7 @@ on.
 - `Proof.RefutedText : Model → Scope → String → Prop`. The same, of standalone
   proof text.
 
-**(A) SMT-LIB problems (817 lines over any structure, 1,482 over a signature).**
+**(A) SMT-LIB problems (827 lines over any structure, 1,492 over a signature).**
 
 - `SmtLib.denote : (S : Structure) → Env S → Syntax.Expr → Option S.Val`. The value of
   a concrete expression in an environment.
@@ -410,6 +410,8 @@ structure Structure where
 inductive Entry where
   | val (v : M.Val)
   | fn (arity : Nat) (f : List M.Val → Option M.Val)
+  -- In `(as c S)`, the sort can say which datatype a constructor `c` is of.
+  | constructor (arity : Nat) (f : List M.Val → Option M.Val)
 
 def Env := String → Option (Entry M)
 
@@ -603,7 +605,7 @@ standard axioms: `propext`, `Classical.choice` and `Quot.sound`.
 | `Cvc5.Reference.ground_of_lower`, `Cvc5.Reference.satisfiableText_of_model` | [`BoolInt.lean`](../Noesis/Proof/BoolInt.lean) | names are distinct and declarations are ground, and a correctly typed satisfying assignment of the lowered terms gives a model of the text |
 | `TelosSolver.solve_sat_correct`, `TelosSolver.solve_unsat_correct` | [`TelosSolver.lean`](../probes/telos/TelosSolver.lean) | both definite solver answers hold for the original problem in `BoolInt.smt` |
 | `TelosSolver.solve_assertions_ok` | [`TelosSolver.lean`](../probes/telos/TelosSolver.lean) | every successful call requires a node for every assertion in the parsed Telos script, including when the answer is `unknown` |
-| `TelosScript.readScript_terms`, `EremosCommands.readProblem?_terms` | [`TelosScript.lean`](../probes/telos/TelosScript.lean), [`EremosCommands.lean`](../probes/eremos/EremosCommands.lean) | for the texts that each theorem covers, the terms that Telos and Eremos solve are those that `LogosTheories.readProblem` gives. For Eremos these have no definitions and no datatypes |
+| `TelosScript.readScript_terms`, `EremosCommands.readProblem?_terms` | [`TelosScript.lean`](../probes/telos/TelosScript.lean), [`EremosCommands.lean`](../probes/eremos/EremosCommands.lean) | for the texts that each theorem covers, the terms that Telos and Eremos solve are those that `LogosTheories.readProblem` gives. For Eremos these have no definitions |
 | `KairosReference.correct_reference` | [`Reference.lean`](../probes/kairos/Reference.lean) | successful integrated reference checking implies unsatisfiability in `BoolInt.smt` |
 | `Probes.*` | [`Probes.lean`](../Noesis/Proof/Probes.lean) | expected terms and refusals, including cases where Ethos can elaborate more terms |
 
@@ -641,11 +643,11 @@ instantiation.
 ## 10. What has to be trusted
 
 For the [Telos and Kairos problem examples](spec.md#why-the-input-text-matters),
-start at [`SatisfiableText` and `UnsatisfiableText`](../Noesis/SmtLib.lean#L445).
+start at [`SatisfiableText` and `UnsatisfiableText`](../Noesis/SmtLib.lean#L456).
 Follow [`Lexer.Reads`](../Noesis/Lexer.lean) for the characters,
 [`Syntax.problem`](../Noesis/SmtLib/Syntax.lean) for the first query and
 [`BoolInt.smt`](../Noesis/SmtLib/BoolInt.lean) for the meanings of the
-operators. The two conclusions together depend on **985 local source lines**.
+operators. The two conclusions together depend on **995 local source lines**.
 The table below explains what that count covers.
 
 **To review the claim about a file**, start with `Lexer.Reads`, the concrete
@@ -695,43 +697,43 @@ their external proof dependencies.
 | (C) signature elaboration | `Eunoia.elabSignature` | 926 |
 | refuted terms in a model | `Model.RefutedTerms` | 251 |
 | (B) proof refutation over an elaborated signature | `Proof.RefutedText` | 1,009 |
-| (A) over any structure | `SmtLib.Unsatisfiable` | 817 |
-| (A) from text over any structure | `SmtLib.UnsatisfiableText` | 925 |
-| (A) Boolean and integer `unsat` conclusion | `SmtLib.UnsatisfiableText`, `SmtLib.BoolInt.smt` | **982** |
-| (A) Boolean and integer `sat` conclusion | `SmtLib.SatisfiableText`, `SmtLib.BoolInt.smt` | **972** |
-| (A) both Boolean and integer conclusions | | **985** |
-| (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 1,482 |
-| combined generic specification | | **2,133** |
-| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **2,217** |
-| combined with Ethos and the Boolean and integer structure | | **2,274** |
+| (A) over any structure | `SmtLib.Unsatisfiable` | 827 |
+| (A) from text over any structure | `SmtLib.UnsatisfiableText` | 935 |
+| (A) Boolean and integer `unsat` conclusion | `SmtLib.UnsatisfiableText`, `SmtLib.BoolInt.smt` | **992** |
+| (A) Boolean and integer `sat` conclusion | `SmtLib.SatisfiableText`, `SmtLib.BoolInt.smt` | **982** |
+| (A) both Boolean and integer conclusions | | **995** |
+| (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 1,492 |
+| combined generic specification | | **2,143** |
+| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **2,227** |
+| combined with Ethos and the Boolean and integer structure | | **2,284** |
 
-**The `unsat` conclusion depends on 982 local source lines** by this
-measure. These are 338 lines of SMT-LIB semantics, 478 of concrete grammar and
+**The `unsat` conclusion depends on 992 local source lines** by this
+measure. These are 348 lines of SMT-LIB semantics, 478 of concrete grammar and
 sort expansion, 105 of the lexer, 57 of Boolean and integer semantics and four of
-s-expressions. The 57 lines are the increment over the generic 925-line claim from
+s-expressions. The 57 lines are the increment over the generic 935-line claim from
 text. The `sat` conclusion shares almost all of its lines with `unsat`, since
-`Unsatisfiable` already depends on `Satisfiable`. The combined count of 985
+`Unsatisfiable` already depends on `Satisfiable`. The combined count of 995
 excludes the success conditions, readers, solver, checker and proof bodies.
 Review each success condition to see which inputs are accepted. Lean checks
 the proofs connecting these conditions to the conclusions.
 
-**The definition of SMT-LIB grew for the other theories**, from 458 lines to 985
+**The definition of SMT-LIB grew for the other theories**, from 458 lines to 995
 for both conclusions. It now has sort declarations and definitions, datatypes,
 instances of sorts that take sorts,
 literals, and indexed and qualified operators. The Boolean and integer readers refuse
 all of these. The definition still has to be reviewed as a whole, because both
 sets of results use it.
 
-**The results for [more theories](spec.md#theories-through-logos) depend on 2,741
-lines.** Of these, 922 are the general definitions above, 500 are
+**The results for [more theories](spec.md#theories-through-logos) depend on 2,751
+lines.** Of these, 932 are the general definitions above, 500 are
 [the structure](../probes/logos/Theories.lean) that gives each SMT-LIB name its
 Logos operator, and 1,319 are Logos's own SMT semantics at `0f941182`. The probe
 does not include them, because they need a Logos build. They were counted in the
-same way on 2026-12-25. Telos, Kairos and Eremos all use this version of Logos.
+same way on 2026-12-26. Telos, Kairos and Eremos all use this version of Logos.
 
 The rows overlap. The two concrete grammar modules contribute 177 Eunoia lines
 and 484 SMT-LIB lines to the combined generic count, including the lines that pass
-sorts to Eunoia. The rest comprises 825 lines of Eunoia, 355 of SMT-LIB, 122 of
+sorts to Eunoia. The rest comprises 825 lines of Eunoia, 365 of SMT-LIB, 122 of
 models, 107 of lexical definitions, 59 of proof semantics and four of
 s-expressions. Sort interpretation alone pulls in Eunoia elaboration
 when using `Structure.ofSignature`.
