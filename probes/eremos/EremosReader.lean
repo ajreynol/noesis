@@ -20,7 +20,7 @@ open Eremos (Node Op Srt Builder ReadM Global Item Locals)
 open Eremos.Reader (Task start run)
 open SmtLib (symbolName numeralValue literalValue)
 open SmtLib.Syntax (SortScope SortedVar Expr)
-open EremosNames (Agree SameName ofDatatype)
+open EremosNames (Top Within SameName ofDatatype Barless)
 open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
 open EremosSorts (atomOf_symbol atomOf_numeral ofSexp_reserved)
 open ReaderSyntax
@@ -31,28 +31,6 @@ open LogosTheories (Read Scope build)
 attribute [local instance] EremosWords.style
 
 /-! ## Terms that both read -/
-
-/-- The item is the term `r`. -/
-def Shows (b : Builder) (j : Item) (r : Read) : Prop :=
-  ∃ i s, j = .term i ∧ Is b i (s, r.term) ∧ r.sort = s.toSmt
-
-theorem Shows.after {b b' : Builder} {j : Item} {r : Read} (h : Shows b j r) (hb : Good b)
-    (ha : Adds b b') :
-    Shows b' j r := by
-  obtain ⟨i, s, rfl, hi, hs⟩ := h
-  exact ⟨i, s, rfl, Has.adds hi hb ha, hs⟩
-
-theorem Shows.typed {b : Builder} {j : Item} {r : Read} (h : Shows b j r) (hb : Good b) :
-    __smtx_typeof r.term = r.sort := by
-  obtain ⟨i, s, rfl, hi, hs⟩ := h
-  have := hb.typeof hi.sort
-  rw [hi.term] at this
-  rw [this, hs]
-
-theorem Shows.valid {b : Builder} {j : Item} {r : Read} (h : Shows b j r) (hb : Good b) :
-    Valid b j := by
-  obtain ⟨i, s, rfl, hi, hs⟩ := h
-  simpa [Valid, itemNodes] using hb.size ▸ hi.lt
 
 /-- The items are the terms `rs`. -/
 theorem shows_all {b : Builder} {is : List Item} {rs : List Read} (h : List.Forall₂ (Shows b) is rs)
@@ -66,6 +44,16 @@ theorem shows_all {b : Builder} {is : List Item} {rs : List Read} (h : List.Fora
     obtain ⟨js, xs, rfl, hj, h1, h2⟩ := ih
     exact ⟨i :: js, (s, _) :: xs, rfl, .cons hi hj, by simpa [sorts, hs] using h1, by
       simpa [terms] using h2⟩
+
+theorem shows_valid {b : Builder} {is : List Item} {rs : List Read} (hb : Good b) (h : List.Forall₂ (Shows b) is rs) :
+    ∀ i ∈ is, Valid b i := by
+  induction h with
+  | nil => simp
+  | cons h _ ih =>
+    intro i hi
+    rcases List.mem_cons.mp hi with rfl | hi
+    · exact h.valid hb
+    · exact ih i hi
 
 /-- What an operator builds from terms with sorts. -/
 theorem build_shows {g : LogosTheories.Builder} {rs : List Read} {c i : Nat} {r : Read}
@@ -129,50 +117,16 @@ theorem builder_symbol {x : String} {g : LogosTheories.Builder} (h : EremosTerms
     decide +kernel
   simpa [and_assoc] using List.all_eq_true.mp all _ hm
 
-/-- What is in scope at a term, for Noesis and for Eremos. `items` is what the file declares. -/
-structure InScope (items : List (String × LogosTheories.Item)) (sc : Scope) (l : Locals)
-    (b : Builder) : Prop where
-  bound : ∀ (x : String) (j : Item), l.names[x]? = some j →
-    ∃ r, (sc.items.lookup x = some (.value r) ∨ sc.items.lookup x = some (.term r)) ∧ Shows b j r
-  bars : ∀ (x : String) (j : Item), l.names[x]? = some j → Name x
-  free : ∀ (x : String), l.names[x]? = none → sc.items.lookup x = items.lookup x
-  depth : sc.binders.length = l.depth
-
-/-- What is not a name is never bound. -/
-theorem InScope.unbound {items : List (String × LogosTheories.Item)} {sc : Scope} {l : Locals}
-    {b : Builder} (h : InScope items sc l b) {x : String} (hx : ¬Name x) :
-    sc.items.lookup x = items.lookup x := by
-  refine h.free x ?_
-  cases hl : l.names[x]? with
-  | none => rfl
-  | some j => exact absurd (h.bars x j hl) hx
-
-theorem InScope.adds {items : List (String × LogosTheories.Item)} {sc : Scope} {l : Locals}
-    {b b' : Builder}
-    (h : InScope items sc l b) (hb : Good b) (ha : Adds b b') : InScope items sc l b' where
-  bound x j hj := by
-    obtain ⟨r, hr, hs⟩ := h.bound x j hj
-    exact ⟨r, hr, hs.after hb ha⟩
-  bars := h.bars
-  free := h.free
-  depth := h.depth
-
-theorem InScope.held {items : List (String × LogosTheories.Item)} {sc : Scope} {l : Locals}
-    {b : Builder}
-    (h : InScope items sc l b) (hb : Good b) : Held l b := fun x j hj =>
-  let ⟨_, _, hs⟩ := h.bound x j hj
-  hs.valid hb
-
-variable {real : Bool} {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
+variable {real : Bool} {scope : SortScope} {n : Nat} {top : Top} {items : List (String × LogosTheories.Item)}
 
 /-- **A name that both read stands for the same term.** -/
 theorem symbol_shows {sc : Scope} {l : Locals} {b b' : Builder} {x : String} {j : Item} {r : Read}
-    (ha : Agree real scope n items b) (hs : InScope items sc l b) (hx : Name x)
+    (ha : Within real scope n top items b) (hs : InScope items sc l b) (hx : Name x)
     (h : Stands b l x j b') (hr : (match sc.items.lookup x with
       | some (.value r) | some (.term r) => some r
       | some (.constructor value ..) => value
       | some (.function ..) => none
-      | none => do build (← EremosTerms.builder x) []) = some r) : Goes real scope n items b b' ∧
+      | none => do build (← EremosTerms.builder x) []) = some r) : Goes real scope n top items b b' ∧
           Shows b' j r := by
   have hg := (stands_goes ha (hs.held ha.good) h).1
   refine ⟨hg, ?_⟩
@@ -193,14 +147,19 @@ theorem symbol_shows {sc : Scope} {l : Locals} {b b' : Builder} {x : String} {j 
     rw [hs.free x hl] at hr
     have := ha.names x _ h
     generalize items.lookup x = o at hr this
-    cases this
-    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
-    obtain ⟨g, hg, hr⟩ := hr
-    rcases (builder_symbol hg).1 with h1 | h1
-    · have := ha.theory x h1
-      rw [h] at this
-      contradiction
-    · simp [build, h1] at hr
+    cases this with
+    | term h =>
+      obtain rfl := Option.some.inj hr
+      obtain ⟨s, h, hs⟩ := h
+      exact ⟨_, s, rfl, h, hs⟩
+    | named =>
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
+      obtain ⟨g, hg, hr⟩ := hr
+      rcases (builder_symbol hg).1 with h1 | h1
+      · have := ha.theory x h1
+        rw [h] at this
+        contradiction
+      · simp [build, h1] at hr
   | constructor hl h hm =>
     rw [hs.free x hl] at hr
     have := ha.names x _ h
@@ -237,10 +196,10 @@ theorem constructorItem_value {g : SmtLib.DatatypeOp → LogosTheories.Builder} 
 
 /-- **`(as x S)` stands for the term that `x` stands for,** where both read it. -/
 theorem ascribed_shows {sc : Scope} {l : Locals} {b b' : Builder} {f x : String} {s : SmtLib.Syntax.SortExpr}
-    {j : Item} {r : Read} (ha : Agree real scope n items b) (hs : InScope items sc l b)
+    {j : Item} {r : Read} (ha : Within real scope n top items b) (hs : InScope items sc l b)
     (hf : symbolName f = some x) (hx : Name x) (h : Stands b l x j b')
     (hr : LogosTheories.read sc (.qualified f s []) = some r) :
-    Goes real scope n items b b' ∧ Shows b' j r := by
+    Goes real scope n top items b b' ∧ Shows b' j r := by
   simp only [LogosTheories.read, LogosTheories.readAll, hf, Option.bind_eq_bind, Option.bind_some] at hr
   refine symbol_shows ha hs hx h ?_
   have other (hl : sc.items.lookup x = none ∨
@@ -266,8 +225,7 @@ theorem ascribed_shows {sc : Scope} {l : Locals} {b b' : Builder} {f x : String}
     rw [hs.free x hl]
     have := ha.names x _ h
     generalize items.lookup x = o at this
-    cases this
-    simp
+    cases this <;> simp
   | bool hl h | regex hl h =>
     refine other (.inl ?_)
     rw [hs.free x hl]
@@ -362,15 +320,15 @@ arguments. -/
 theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} {tasks : List Task}
     {is done : List Item}
     {R : Item × Builder} {rs : List Read} {r : Read} {sc : Scope}
-      (ha0 : Agree real scope n items b0)
-    (ha : Agree real scope n items b) (hname : Name s) (ht : Applies b0 s d k task) (hd : sc.binders.length = d)
+      (hw : Bodies real n top) (ha0 : Within real scope n top items b0) (h0 : Adds b0 b)
+    (ha : Within real scope n top items b) (hname : Name s) (ht : Applies b0 s d k task) (hd : sc.binders.length = d)
     (hk : is.length = k)
        (hv : List.Forall₂ (Shows b) is rs)
     (hr : (match items.lookup s with
       | some i => i.applyTo sc.binders rs
       | none => do build (← sc.builder s) rs c) = some r)
     (h : run (task :: tasks) (is.reverse ++ done) b = .ok R) :
-    ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Shows b1 i r := by
+    ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n top items b b1 ∧ Shows b1 i r := by
   have htake : ((is.reverse ++ done).take k).reverse = is := by
     rw [List.take_left' (by simpa using hk), List.reverse_reverse]
   have hdrop : (is.reverse ++ done).drop k = done := List.drop_left' (by simpa using hk)
@@ -389,7 +347,7 @@ theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} 
   have node {d : Eremos.Datatype} {o : SmtLib.DatatypeOp} {op : Op} {name : String} (hd : SameTerm d o op)
       (hr : (if rs.length = k then build (ofDatatype d o) rs (LogosTheories.copies o rs) else none) = some r)
       (h : run (.node op name k :: tasks) (is.reverse ++ done) b = .ok R) :
-      ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Shows b1 i r := by
+      ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n top items b b1 ∧ Shows b1 i r := by
     obtain ⟨js', i, b1, hj', h1, h2⟩ := run_node h
     clear h
     rw [htake] at hj'
@@ -403,6 +361,20 @@ theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} 
   have inj {js' : List Nat} (h : js.map Item.term = js'.map .term) : js' = js :=
     (List.map_injective_iff.mpr (fun _ _ h => by cases h; rfl) h).symm
   cases ht with
+  | call hg hn =>
+    subst hn
+    obtain ⟨h1, h2⟩ := Within.function ha0 h0 hg
+    obtain ⟨i, b1, h3, h4, -, h5⟩ := call_goes hw ha h1 h2 (by simpa using hk)
+      (shows_valid ha.good hv) h
+    obtain ⟨m, F, h6⟩ : ∃ m F, items.lookup s = some (.function m F) := by
+      generalize items.lookup s = o at h1
+      cases h1
+      exact ⟨_, _, rfl⟩
+    rw [h6] at hr
+    unfold LogosTheories.Item.applyTo at hr
+    dsimp only at hr
+    split at hr <;> try contradiction
+    exact ⟨i, b1, h3.rest h, h4, h5 m F _ rs r h6 hd hv hr⟩
   | constructor hg =>
     have := ha0.names s _ hg
     generalize items.lookup s = o at hr this
@@ -489,23 +461,23 @@ theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} 
       simp at hr
 
 /-- Where Noesis reads `x` and Eremos does too, it is the same term. -/
-def ReadsSame (real : Bool) (scope : SortScope) (n : Nat) (items : List (String × LogosTheories.Item))
+def ReadsSame (real : Bool) (scope : SortScope) (n : Nat) (top : Top) (items : List (String × LogosTheories.Item))
     (x : Sexp) : Prop :=
   ∀ {sc : Scope} {l : Locals} {b : Builder} {tasks : List Task} {done : List Item}
     {R : Item × Builder} {r : Read},
-    Agree real scope n items b → InScope items sc l b → Means real scope sc x r →
+    Within real scope n top items b → InScope items sc l b → Means real scope sc x r →
       run (.read (ofSexp x) l :: tasks) done b = .ok R →
-    ∃ j b1, run tasks (j :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Shows b1 j r
+    ∃ j b1, run tasks (j :: done) b1 = .ok R ∧ Goes real scope n top items b b1 ∧ Shows b1 j r
 
 /-! ## Lists of terms -/
 
 theorem reads_shown {l : Locals} {sc : Scope} {tasks : List Task} {R : Item × Builder} :
     ∀ {xs : List Sexp} {rs : List Read} {b : Builder} {done : List Item},
-      (∀ x ∈ xs, ReadsSame real scope n items x) →
-    Agree real scope n items b → InScope items sc l b → List.Forall₂ (Means real scope sc) xs rs →
+      (∀ x ∈ xs, ReadsSame real scope n top items x) →
+    Within real scope n top items b → InScope items sc l b → List.Forall₂ (Means real scope sc) xs rs →
     run ((xs.map ofSexp).map (.read · l) ++ tasks) done b = .ok R →
     ∃ (is : List Item) (b1 : Builder), run tasks (is.reverse ++ done) b1 = .ok R ∧
-      Goes real scope n items b b1 ∧
+      Goes real scope n top items b b1 ∧
       List.Forall₂ (Shows b1) is rs
   | [], _, b, done, _, ha, _, .nil, h => ⟨[], b, h, ⟨ha, .refl b⟩, .nil⟩
   | x :: xs, _, b, done, hx, ha, hs, .cons hr hrs, h => by
@@ -559,43 +531,7 @@ theorem literal_atom {a : String} {v : SmtLib.Literal} (h : literalValue a = som
     obtain ⟨inner, h, -⟩ := string_atom h
     exact .inr ⟨_, h⟩
 
-/-! ## Names in scope -/
-
-theorem InScope.replace {b : Builder} : ∀ {rs : List (String × Read)} {is : List Item} {sc : Scope}
-    {l : Locals},
-    InScope items sc l b → (∀ p ∈ rs, Name p.1) → List.Forall₂ (Shows b) is (rs.map (·.2)) →
-    InScope items (sc.replace .term rs) (Locals.bind l (rs.map (·.1)) is) b
-  | [], [], sc, l, h, _, _ => h
-  | (x, r) :: rs, i :: is, sc, l, h, hn, .cons hi his => by
-    refine InScope.replace (rs := rs) (is := is) (l := { names := l.names.insert x i, depth :=
-      l.depth }) ?_ (fun p hp => hn p (.tail _ hp)) his
-    constructor
-    · intro y j hj
-      simp only [Std.TreeMap.getElem?_insert] at hj
-      by_cases hy : x = y
-      · subst hy
-        simp only [Std.ReflCmp.compare_self, ite_true, Option.some.injEq] at hj
-        subst hj
-        exact ⟨r, .inr (by simp), hi⟩
-      · rw [ite_eq_right (by simpa using hy)] at hj
-        obtain ⟨r', hr', hs⟩ := h.bound y j hj
-        have : (y == x) = false := by simpa using Ne.symm hy
-        exact ⟨r', by simpa [List.lookup_cons, this] using hr', hs⟩
-    · intro y j hj
-      simp only [Std.TreeMap.getElem?_insert] at hj
-      split at hj
-      · rename_i hxy
-        obtain rfl : x = y := by simpa using hxy
-        exact hn (x, r) (.head _)
-      · exact h.bars y j hj
-    · intro y hy
-      simp only [Std.TreeMap.getElem?_insert] at hy
-      split at hy
-      · contradiction
-      · rename_i hxy
-        have : (y == x) = false := by simpa using fun e : y = x => hxy (by simp [e])
-        simpa [List.lookup_cons, this] using h.free y hy
-    · exact h.depth
+/-! ## The bindings of a `let` -/
 
 /-- The bindings of a `let` are terms that Noesis reads, with names that both read. -/
 theorem means_let {sc : Scope} : ∀ {ys : List Sexp} {bs : List (String × Eremos.Sexp)}
@@ -679,10 +615,10 @@ theorem binds_same {f : Scope → Option Read} {xs : List Eremos.Sexp} {l l' : L
     {b b' : Builder} {Ts : List Srt}
     (h : Binds xs l b l' Ts b') : ∀ {ys : List Sexp} {vs vs' : List SortedVar} {sc : Scope}
        {r : Read}, (∀ y ∈ ys, Barless y) → ofSexps ys = xs →
-    ys.mapM SmtLib.Syntax.sortedVar = some vs → ExpandsVars scope vs vs' → Agree real scope n items b →
+    ys.mapM SmtLib.Syntax.sortedVar = some vs → ExpandsVars scope vs vs' → Within real scope n top items b →
       InScope items sc l b →
     LogosTheories.readQuantifier f sc vs' = some r →
-    ∃ sc' r0, f sc' = some r0 ∧ InScope items sc' l' b' ∧ Goes real scope n items b b' ∧
+    ∃ sc' r0, f sc' = some r0 ∧ InScope items sc' l' b' ∧ Goes real scope n top items b b' ∧
       r.term = closed l.depth Ts.zipIdx.reverse r0.term ∧
         ((xs = [] ∧ r = r0) ∨ r.sort = .Bool) := by
   induction h with

@@ -75,7 +75,7 @@ the functions that read a problem without `partial`. Checked on 2026-12-25, and 
 
 | tool | files | `partial` functions |
 | --- | --- | ---: |
-| Eremos `587d604` | `Eremos/Sexp.lean`, `Eremos/Reader.lean` | 0 |
+| Eremos `c5f62ce` | `Eremos/Sexp.lean`, `Eremos/Reader.lean` | 0 |
 | Kairos `7169328` | `Kairos/Reference.lean` | 4 |
 | Logos `0f941182` | `Logos/Sexp.lean`, `Logos/Parser/Core.lean`, `Logos/Parser/Datatypes.lean` | 37 |
 | Telos `7b30394` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 0 |
@@ -141,7 +141,7 @@ file the second `(f 1)` is under a quantifier:
 ```
 
 Eremos's answers were not affected, since only the names of bound variables differed. But Noesis
-refused such a file. Eremos now also remembers the number of bound variables. With Eremos `587d604`
+refused such a file. Eremos now also remembers the number of bound variables. With Eremos `c5f62ce`
 both read the same terms, and the file is one of [our tests](../probes/eremos/TheoryTests.lean).
 
 ## Eremos: numerals in a logic of reals
@@ -151,7 +151,7 @@ both read the same terms, and the file is one of [our tests](../probes/eremos/Th
 In a logic with reals and no integers, SMT-LIB and cvc5 read `1` as a real. Eremos knows these
 logics by a name that *ends* in `LRA`, `NRA` or `RDL`. It reads integers in cvc5's `QF_NRAT` and
 `QF_UFLRAFS`. cvc5 looks for these letters anywhere in the name. Checked with cvc5 1.5.0 and Eremos
-`587d604`.
+`c5f62ce`.
 
 Noesis refuses such a file. We know of no wrong answer from this: sums, products and comparisons of
 whole numbers are the same for both. **Request.** Read numerals by the logic, with cvc5's rule.

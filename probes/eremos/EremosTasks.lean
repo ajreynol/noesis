@@ -15,7 +15,7 @@ open Smtm SmtEval
 open Eremos (Node Op Srt Builder ReadM Global Item Locals)
 open Eremos.Reader (Task start run)
 open SmtLib.Syntax (SortScope)
-open EremosNames (Agree SameName)
+open EremosNames (Top Within Agree SameName)
 
 /-! ## What is left to do for a term -/
 
@@ -41,10 +41,10 @@ theorem decline_ok {c : Prop} [Decidable c] {m : String} {f : PUnit → ReadM α
 
 end
 
-/-- What the names of a file stand for that defines no functions. -/
+/-- What the names of a file stand for that defines no regular expressions. -/
 structure Simple (b : Builder) : Prop where
   names : ∀ (x : String) (g : Global), b.globals[x]? = some g → match g with
-    | .function .. | .regex _ => False
+    | .regex _ => False
     | _ => True
   checking : b.checking = none
 
@@ -68,6 +68,9 @@ inductive Applies (b : Builder) (s : String) (d n : Nat) : Task → Prop
       Applies b s d n (.operator s n)
   | distinct (h : b.globals[s]? = none) (hs : s = "distinct") (hn : 10 ≤ n) (hd : d = 0) :
       Applies b s d n (.distinct n)
+  | call {params : List (String × Srt)} {result : Srt} {body : Eremos.Sexp} {scope : Nat}
+      (h : b.globals[s]? = some (.function params result body scope)) (hn : n = params.length) :
+      Applies b s d n (.call s params result body scope d)
 
 section
 
@@ -92,7 +95,14 @@ theorem start_app {s : String} {args : List Eremos.Sexp} (hb : Simple b)
     rw [hg] at h
     cases g with
     | const | term => exact (malformed_ok.mp h).elim
-    | regex | function => exact hs.elim
+    | regex => exact hs.elim
+    | function ps res body k =>
+      obtain ⟨hn, h⟩ := refuse_ok h
+      obtain ⟨_, _, h1, h⟩ := bind_ok.mp h
+      obtain ⟨rfl, rfl⟩ := get_ok.mp h1
+      rw [hb.checking] at h
+      obtain ⟨rfl, rfl⟩ := pure_ok.mp h
+      exact ⟨rfl, ha, hl, _, rfl, .call hg (by simpa using hn)⟩
     | declared ps res =>
       obtain ⟨hn, h⟩ := refuse_ok h
       obtain ⟨rfl, rfl⟩ := pure_ok.mp h
@@ -210,8 +220,8 @@ theorem start_symbol {s : String} (hb : Simple b) (h : start (.symbol s) l b = .
         obtain ⟨i, b1, h1, h⟩ := bind_ok.mp h
         obtain ⟨rfl, rfl⟩ := pure_ok.mp h
         exact ⟨_, rfl, .const hl hg h1⟩
-      | declared | selector => exact (malformed_ok.mp h).elim
-      | regex | function => exact hs.elim
+      | declared | selector | function => exact (malformed_ok.mp h).elim
+      | regex => exact hs.elim
       | term i =>
         obtain ⟨_, _, h1, h⟩ := bind_ok.mp h
         obtain ⟨rfl, rfl⟩ := get_ok.mp h1
@@ -614,45 +624,48 @@ theorem start_ok {b b' : Builder} {l : Locals} {r : Sum Item (List Task)} {t : E
     exact .app ha hl ht
   · exact (malformed_ok.mp h).elim
 
-variable {real : Bool} {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
+variable {real : Bool} {scope : SortScope} {n : Nat} {top : Top} {items : List (String × LogosTheories.Item)}
 
-theorem Agree.simple {b : Builder} (h : Agree real scope n items b) : Simple b where
+theorem Within.simple {b : Builder} (h : Within real scope n top items b) : Simple b where
   names x g hg := by
     have := h.names x g hg
     generalize items.lookup x = i at this
     cases this <;> trivial
   checking := h.checking
 
-theorem Agree.after {b b' : Builder} (h : Agree real scope n items b) (ha : After b b') :
-    Agree real scope n items b' := by
+theorem Within.after {b b' : Builder} (h : Within real scope n top items b) (ha : After b b') :
+    Within real scope n top items b' := by
   have hn := ha.names
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _⟩ := b'
   simp only [SameNames, Builder.mk.injEq, true_and] at hn
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hn
   exact {
     good := ha.good
-    sorts := ⟨h.sorts.count, h.sorts.names, h.sorts.theory⟩
-    names := h.names
+    count := h.count
+    sameSorts := h.sameSorts
+    theorySorts := h.theorySorts
+    below := h.below
+    names := fun x g hx => (h.names x g hx).grow h.good ha.adds.nodes ha.adds.sorts (.refl _) fun _ _ _ h => h
+    calls := h.calls.grow h.good ha.adds.nodes ha.adds.sorts rfl fun _ _ _ h => h
     bars := h.bars
     known := h.known
     testers := h.testers
     ascribed := h.ascribed
     theory := h.theory
     checking := h.checking
-    numerals := h.numerals
-    nodes := fun x i hi => Nat.lt_of_lt_of_le (h.nodes x i hi) ha.adds.nodes.size }
+    numerals := h.numerals }
 
 /-- After some steps the names still agree, and nodes were only added. -/
-def Goes (real : Bool) (scope : SortScope) (n : Nat) (items : List (String × LogosTheories.Item))
+def Goes (real : Bool) (scope : SortScope) (n : Nat) (top : Top) (items : List (String × LogosTheories.Item))
     (b b' : Builder) : Prop :=
-  Agree real scope n items b' ∧ Adds b b'
+  Within real scope n top items b' ∧ Adds b b'
 
-theorem Goes.trans {b b1 b' : Builder} (h : Goes real scope n items b b1)
-    (h' : Goes real scope n items b1 b') : Goes real scope n items b b' := ⟨h'.1, h.2.trans h'.2⟩
+theorem Goes.trans {b b1 b' : Builder} (h : Goes real scope n top items b b1)
+    (h' : Goes real scope n top items b1 b') : Goes real scope n top items b b' := ⟨h'.1, h.2.trans h'.2⟩
 
-theorem After.goes {b b' : Builder} (ha : After b b') (h : Agree real scope n items b) :
-    Goes real scope n items b b' :=
-  ⟨Agree.after h ha, ha.adds⟩
+theorem After.goes {b b' : Builder} (ha : After b b') (h : Within real scope n top items b) :
+    Goes real scope n top items b b' :=
+  ⟨Within.after h ha, ha.adds⟩
 
 section
 
@@ -886,7 +899,7 @@ theorem patterns_ok {i : Nat} : ∀ {ks : List Nat} {ts us : List Nat} {b b' : B
           intro p hp t h
           rcases Array.mem_push.mp hp with hp | rfl
           · exact hb.5 p hp t h
-          · exact ht t (List.mem_of_mem_take h)⟩, ⟨.refl _, .refl _⟩, rfl⟩
+          · exact ht t (List.mem_of_mem_take h)⟩, ⟨.refl _, .refl _, rfl⟩, rfl⟩
       exact this.trans (ih h this.good fun t h => ht t (List.mem_of_mem_drop h))
 
 /-- The name of a quantifier. -/

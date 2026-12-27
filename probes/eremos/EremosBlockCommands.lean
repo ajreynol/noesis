@@ -320,7 +320,7 @@ theorem block_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (St
     (hs : List.Forall₂ (SameDatatype scope (ds.map (·.1))) rs declared) (hp : ∀ d ∈ declared, PlainName d.1)
     (hbars : ∀ y ∈ declared.flatMap fun d => d.2.flatMap fun c => c.name :: c.fields.map (·.1), Name y) :
     ∃ scope' items', ReadsFrom EremosTheories.naming real scope' n k items' cs p ∧
-      Agree real scope' n items' b' ∧ b'.nodes = b.nodes := by
+      Agree real scope' n items' b' ∧ b'.nodes = b.nodes ∧ b'.scopes = b.scopes := by
   obtain ⟨names, block, sorts, new, hn, hI, hb, hi, hnd, hread⟩ := DatatypeSyntax.reads_datatypes h1 h2 h
   clear h2 h
   obtain ⟨-, hi2, hi3⟩ := DatatypeSyntax.items_datatypes hb hi
@@ -369,7 +369,7 @@ theorem block_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (St
     cases ht.symm.trans ht'
     exact ⟨h' T (ReaderSyntax.sort_read hT'), hC.name _ hD.name, hC.selectors _ hD.selectors⟩
   -- What Eremos knows, Noesis does too.
-  have hE : ∀ {y g}, (y, g) ∈ gs → ∃ i, (y, i) ∈ new ∧ SameName y (some i) g ∧ ∀ t j a, g = .constructor t j a →
+  have hE : ∀ {y g}, (y, g) ∈ gs → ∃ i, (y, i) ∈ new ∧ SameName real (new.reverse ++ items) b' y (some i) g ∧ ∀ t j a, g = .constructor t j a →
       (SmtLib.testerName y, LogosTheories.operatorItem (ofDatatype t) 1 (.tester j)) ∈ new := by
     intro y g hy
     obtain ⟨d, hd', t, ht, hy⟩ := hmem.mp hy
@@ -403,7 +403,7 @@ theorem block_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (St
     refine hy.imp_right (·.imp_left fun h => ?_)
     obtain ⟨k, hk⟩ := List.getElem?_of_mem h
     exact ⟨_, hmem.mpr ⟨d, hd', t, ht, mem_globalsOf.mpr ⟨j, c, hj, .inr ⟨k, hk, rfl⟩⟩⟩⟩
-  have hnew : NewNames gs.reverse new.reverse := by
+  have hnew : NewNames real (new.reverse ++ items) b' gs.reverse new.reverse := by
     constructor
     · exact fun x g h => hbars x (hkey (hl.mp h))
     · exact fun x g h => (hd.names x (hkey (hl.mp h))).1
@@ -462,9 +462,10 @@ theorem block_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (St
       cases ht
       rfl
   obtain ⟨G, N, Z, rfl⟩ := hg.rest
-  refine ⟨_, _, hread, ha.add hnew (fun x g h => (hd.names x (hkey (hl.mp h))).2) hg.globals
+  refine ⟨_, _, hread, Agree.add ha hnew (fun x g h => ha.known x (hbars x (hkey (hl.mp h)))
+      (hd.names x (hkey (hl.mp h))).2) hg.globals
     ⟨ha.good.1, ha.good.2, ha.good.3, ha.good.4, ha.good.5⟩ ⟨ha.sorts.count, fun y => ?_, fun y hy => ?_⟩
-    rfl rfl rfl (fun x i h => ?_), rfl⟩
+    rfl rfl rfl rfl rfl (.refl _) (fun x ps r t k h => ?_), rfl, rfl⟩
   · rw [lookup_defines, hg.sortNames y]
     split
     · rename_i hy
@@ -488,8 +489,8 @@ theorem block_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (St
       exact ha.sorts.names y
   · rw [lookup_defines, ite_eq_right fun h => (hd.sorts y h).1 hy]
     exact ha.sorts.theory y hy
-  · obtain ⟨_, -, h1, -⟩ := hE (hl.mp h)
-    cases h1
+  · obtain ⟨_, _, _, _, h1⟩ := hmem.mp (hl.mp h)
+    obtain ⟨_, _, _, ⟨-, h2⟩ | ⟨_, -, h2⟩⟩ := mem_globalsOf.mp h1 <;> cases h2
 
 /-! ## From the text to the block -/
 
@@ -578,7 +579,7 @@ theorem datatypes_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List
     (hr : List.Forall₂ SameEntry raws ds) (hp : ∀ d ∈ ds, PlainName d.1) (hb : ∀ r ∈ raws, Barless r.2)
     (hd : Eremos.Reader.declareDatatypes ds b = .ok (u, b')) :
     ∃ scope' items', ReadsFrom EremosTheories.naming real scope' n k items' cs p ∧
-      Agree real scope' n items' b' ∧ b'.nodes = b.nodes := by
+      Agree real scope' n items' b' ∧ b'.nodes = b.nodes ∧ b'.scopes = b.scopes := by
   obtain ⟨declared, found, hd⟩ := declareDatatypes_parts hd
   have hp' : ∀ y ∈ ds.map (·.1), PlainName y := by
     intro y hy

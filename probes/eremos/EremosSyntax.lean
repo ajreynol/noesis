@@ -12,6 +12,7 @@ open SmtLib (symbolName numeralValue literalValue)
 open SmtLib.Syntax (Expr SortExpr SortScope SortedVar term terms bindings index sortedVar symbol)
 open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
 open EremosSorts (atomOf_symbol ofSexp_reserved atomOf_list)
+open EremosNames (Barless)
 open ReaderSyntax
 
 /-! ## Shapes -/
@@ -62,13 +63,10 @@ theorem name_ok {a b s : String} (h : atomOf a.toList = .symbol s) (hn : symbol 
 
 /-! ## The names of a text -/
 
-/-- No name in `x` has a bar in it. -/
-def Barless (x : Sexp) : Prop := ∀ t ∈ Lexer.tokensOf x, ∀ s, atomOf t = .symbol s → Name s
-
-theorem Barless.symbol {a s : String} (h : Barless (.atom a)) (hs : atomOf a.toList = .symbol s) : Name s :=
+theorem _root_.Noesis.EremosNames.Barless.symbol {a s : String} (h : Barless (.atom a)) (hs : atomOf a.toList = .symbol s) : Name s :=
   h a.toList (by simp [Lexer.tokensOf]) s hs
 
-theorem Barless.atom {a s : String} (h : Barless (.atom a)) (hs : symbolName a = some s) : Name s := by
+theorem _root_.Noesis.EremosNames.Barless.atom {a s : String} (h : Barless (.atom a)) (hs : symbolName a = some s) : Name s := by
   rcases atomOf_symbol hs with h1 | ⟨h1, -⟩
   · exact h.symbol h1
   · have all : ∀ w ∈ Eremos.Sexp.reservedWords, Name w := by decide
@@ -90,7 +88,7 @@ theorem mem_tokens {x : Sexp} {t : List Char} (ht : t ∈ Lexer.tokensOf x) : �
     · exact List.mem_append_left _ ht
     · exact List.mem_append_right _ (mem_tokens ht h)
 
-theorem Barless.mem {x : Sexp} {xs : List Sexp} (h : Barless (.expr xs)) (hx : x ∈ xs) : Barless x :=
+theorem _root_.Noesis.EremosNames.Barless.mem {x : Sexp} {xs : List Sexp} (h : Barless (.expr xs)) (hx : x ∈ xs) : Barless x :=
   fun t ht => h t (by
     rw [Lexer.tokensOf]
     exact List.mem_append_left _ (.tail _ (mem_tokens ht hx)))

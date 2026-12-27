@@ -123,6 +123,7 @@ structure Good (b : Builder) : Prop where
 structure Adds (old new : Builder) : Prop where
   nodes : Grows old.nodes new.nodes
   sorts : Grows old.sorts new.sorts
+  scopes : new.scopes = old.scopes
 
 /-- `new` is `old` but for the nodes and their patterns, so names stand for what they did. -/
 def SameNames (old new : Builder) : Prop :=
@@ -160,10 +161,10 @@ theorem sortsOf_grows {old new : Array Srt} (h : Grows old new) : ∀ {args : Li
     obtain ⟨ss', hss, rfl⟩ := Option.map_eq_some_iff.mp h'
     exact ⟨s, h _ _ hs, by rw [sortsOf_grows h hss]; rfl⟩
 
-theorem Adds.refl (b : Builder) : Adds b b := ⟨.refl _, .refl _⟩
+theorem Adds.refl (b : Builder) : Adds b b := ⟨.refl _, .refl _, rfl⟩
 
 theorem Adds.trans {a b c : Builder} (h : Adds a b) (h' : Adds b c) : Adds a c :=
-  ⟨h.nodes.trans h'.nodes, h.sorts.trans h'.sorts⟩
+  ⟨h.nodes.trans h'.nodes, h.sorts.trans h'.sorts, h'.scopes.trans h.scopes⟩
 
 theorem SameNames.refl (b : Builder) : SameNames b b := rfl
 
@@ -258,7 +259,7 @@ theorem mk_ok {op : Op} {args : List Nat} {name : String} {b b' : Builder} {i : 
       obtain ⟨ss, hss, hs⟩ := Option.bind_eq_some_iff.mp hs
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h)
       have hg := hb.push hss hs
-      refine ⟨ss, s, hss, hs, hg, ⟨.push _ _, .push _ _⟩, rfl, ?_, ?_⟩
+      refine ⟨ss, s, hss, hs, hg, ⟨.push _ _, .push _ _, rfl⟩, rfl, ?_, ?_⟩
       · rw [← hb.size]; exact Array.getElem?_push_size
       · have hn : (b.nodes.push ⟨op, args⟩)[b.nodes.size]? = some ⟨op, args⟩ :=
           Array.getElem?_push_size

@@ -1,5 +1,5 @@
 import EremosAnswers
-import EremosBlockCommands
+import EremosDefinitions
 
 /-! Which axioms the theorems about Eremos's reader use, and some texts that they cover or leave out. -/
 
@@ -8,7 +8,8 @@ open Noesis
 run_cmd Lean.Elab.Command.liftCoreM do
   for thm in #[``EremosNodes.mk_ok, ``EremosNodes.problem_terms, ``EremosSorts.readSort_ok,
       ``EremosBlocks.datatype_ok, ``EremosBlocks.datatypes_ok,
-      ``EremosNodes.reads_same, ``EremosNodes.assertion_same,
+      ``EremosNodes.reads_any, ``EremosNodes.reads_same, ``EremosNodes.bodies_same, ``EremosNodes.assertion_same,
+      ``EremosNodes.define_ok,
       ``EremosCommands.readProblem?_terms] do
     let axioms ← Lean.collectAxioms thm
     for ax in axioms do
@@ -24,13 +25,19 @@ run_cmd do
       -- Nothing after the first `check-sat` matters.
       ("(assert true) (check-sat) (define-fun f () Int 1) (check-sat)", true),
       ("(assert true)", false),
-      ("(define-fun f () Int 1) (assert (= f 1)) (check-sat)", false),
+      ("(define-fun f () Int 1) (assert (= f 1)) (check-sat)", true),
+      ("(define-const c Real 1.5) (assert (> c 1.0)) (check-sat)", true),
+      ("(define-fun f ((x Int) (y Int)) Int (+ x y)) (define-fun g ((x Int)) Bool (forall ((y Int)) (< (f x y) (f x 1)))) (assert (g (f 1 2))) (check-sat)", true),
+      -- A function's body is read where the function is used, so the logic has to come first.
+      ("(set-logic QF_LRA) (define-fun f ((x Real)) Real (+ x 1)) (assert (= (f 2) 3)) (check-sat)", true),
+      ("(define-fun f ((x Int)) Int (+ x 1)) (set-logic QF_LIA) (assert (= (f 2) 3)) (check-sat)", false),
+      ("(define-fun f () Int 1) (set-logic QF_LIA) (assert (= f 1)) (check-sat)", true),
       ("(declare-datatype E ((a) (b))) (declare-const x E) (assert (= x a)) (check-sat)", true),
       ("(declare-datatypes ((T 0) (L 0)) (((node (kids L))) ((nil) (cons (hd T) (tl L))))) (declare-const x L) (assert (and ((_ is cons) x) (is-nil (tl x)) (= (kids (hd x)) (as nil L)))) (check-sat)", true),
       -- Logos writes these names of datatypes in another way than Eremos.
       ("(declare-datatype |a b| ((c) (d))) (declare-const x |a b|) (assert (= x c)) (check-sat)", false),
       ("(declare-datatypes ((A 0) (.B 0)) (((a)) ((b)))) (declare-const x A) (assert (= x a)) (check-sat)", false),
-      ("(declare-datatype E ((a) (b))) (define-fun f () E a) (assert (= f b)) (check-sat)", false),
+      ("(declare-datatype E ((a) (b))) (define-fun f () E a) (assert (= f b)) (check-sat)", true),
       -- Eremos does not know that this logic has no integers.
       ("(set-logic QF_NRAT) (assert (= (+ 1 2) 4)) (check-sat)", false),
       ("(declare-sort U 0) (declare-const a U) (assert (distinct a a)) (check-sat)", true),

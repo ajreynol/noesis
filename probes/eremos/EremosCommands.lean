@@ -1,5 +1,4 @@
-import EremosAssertions
-import EremosBlockCommands
+import EremosDefinitions
 
 /-!
 # The commands that Eremos runs
@@ -37,9 +36,24 @@ def SameLogic : Command → Prop
 another way than Eremos, so datatypes with such a name are left out. -/
 def Simple : Command → Prop
   | .declareDatatypes block => ∀ d ∈ block, ∀ name, symbolName d.name = some name → EremosBlocks.PlainName name
-  | .declareConst .. | .declareFun .. | .declareSort .. | .defineSort .. | .setLogic _
+  | .declareConst .. | .declareFun .. | .declareSort .. | .defineSort .. | .defineFun .. | .setLogic _
   | .setInfo .. | .setOption .. => True
   | _ => False
+
+/-- The command defines a function with parameters. -/
+def definesFunction : Command → Bool
+  | .defineFun _ (_ :: _) _ _ => true
+  | _ => false
+
+def setsLogic : Command → Bool
+  | .setLogic _ => true
+  | _ => false
+
+/-- The logic does not change after the definition of a function. Eremos reads the function's body where the
+function is used, and then `1` would no longer be what it was. SMT-LIB does not allow it either. -/
+def logicFirst : List Command → Bool
+  | [] => true
+  | c :: cs => !(definesFunction c && cs.any setsLogic) && logicFirst cs
 
 /-! ## Eremos -/
 
@@ -78,11 +92,12 @@ theorem read_done {s s' : Script} {action : ReadM Unit} {out : List String} (hb 
   · exact .inl h
   · exact .inr ⟨b', ha, (Script.Outcome.continue.inj h).1.symm⟩
 
-/-- What is true after a command that asserts nothing. -/
-structure After (s s' : Script) (cs : List Command) (p : LogosTheories.Problem) : Prop where
+/-- What is true after a command that asserts nothing. `c` says whether it defines a function. -/
+structure After (c : Bool) (s s' : Script) (cs : List Command) (p : LogosTheories.Problem) : Prop where
   state : ∃ real scope n k items p', ReadsFrom naming real scope n k items cs p' ∧ p'.assertions = p.assertions ∧
     Agree real scope n items s'.builder
-  nodes : s'.builder.nodes = s.builder.nodes
+  nodes : Grows s.builder.nodes s'.builder.nodes
+  scopes : c = false → s'.builder.scopes = s.builder.scopes
   asserts : s'.asserts = s.asserts
   blocked : s'.blocked = none
 
@@ -144,17 +159,18 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
     {c : Command} {cs : List Command} {p : LogosTheories.Problem} {s s' : Script}
     (hx : SmtLib.Syntax.command x = some c) (hc : Simple c) (hi : SameLogic c)
     (hp : ReadsFrom naming real scope n k items (c :: cs) p) (hr : Agree real scope n items s.builder)
+    (hlogic : setsLogic c = true → s.builder.scopes.size = 0)
     (hbar : Barless x) (hb : s.blocked = none) (h : runCommand s (ofSexp x) = .ok (.inl s')) :
-    s'.blocked.isSome ∨ After s s' cs p := by
+    s'.blocked.isSome ∨ After (definesFunction c) s s' cs p := by
   replace h := runCommand_inl h
   obtain ⟨out, h⟩ := h
   -- An option that Eremos ignores.
-  have skip : ∀ s1 : Script, ReadsFrom naming real scope n k items cs p → s1.builder = s.builder →
+  have skip : ∀ (s1 : Script) (c : Bool), ReadsFrom naming real scope n k items cs p → s1.builder = s.builder →
       s1.asserts = s.asserts → s1.blocked = none → s1.done = .continue s' out →
-      s'.blocked.isSome ∨ After s s' cs p := by
-    intro s1 hp h1 h2 h3 h4
+      s'.blocked.isSome ∨ After c s s' cs p := by
+    intro s1 c hp h1 h2 h3 h4
     obtain rfl := (Script.Outcome.continue.inj h4).1
-    exact .inr ⟨⟨real, scope, n, k, items, p, hp, rfl, h1 ▸ hr⟩, by rw [h1], h2, h3⟩
+    exact .inr ⟨⟨real, scope, n, k, items, p, hp, rfl, h1 ▸ hr⟩, h1 ▸ .refl _, fun _ => by rw [h1], h2, h3⟩
   unfold SmtLib.Syntax.command at hx
   split at hx
   · -- `declare-const`
@@ -171,7 +187,7 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
       · exact .inl h
       · obtain ⟨h1, h2⟩ := EremosNames.declare_ok (xs := []) (ss := []) (ss' := []) hr rfl (.inl rfl) rfl hy he
           hT ((hbar.mem (.tail _ (.head _))).atom hn) hd ha'
-        exact .inr ⟨⟨_, _, _, _, _, p', hp', heq, h1⟩, h2, rfl, hb⟩
+        exact .inr ⟨⟨_, _, _, _, _, p', hp', heq, h1⟩, h2.1 ▸ .refl _, fun _ => h2.2, rfl, hb⟩
     · contradiction
   · -- `declare-fun`
     rename_i a ys y
@@ -187,7 +203,7 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
       · exact .inl h
       · obtain ⟨h1, h2⟩ := EremosNames.declare_ok hr hys hes hTs hy he hT
           ((hbar.mem (.tail _ (.head _))).atom hn) hd ha'
-        exact .inr ⟨⟨_, _, _, _, _, p', hp', heq, h1⟩, h2, rfl, hb⟩
+        exact .inr ⟨⟨_, _, _, _, _, p', hp', heq, h1⟩, h2.1 ▸ .refl _, fun _ => h2.2, rfl, hb⟩
     · contradiction
   · -- `declare-sort`
     rename_i a m
@@ -196,8 +212,8 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
     obtain ⟨a', ha, arity, hm, rfl⟩ := hx
     obtain ⟨rfl, name, hn, hat⟩ := name_cases ha
     simp only [ofSexp, ofSexps, atomOf_numeral hm] at h
-    have stop : s.block "declare-sort" = .continue s' out → s'.blocked.isSome ∨ After s s' cs p := by
-      intro h
+    have stop : ∀ c, s.block "declare-sort" = .continue s' out → s'.blocked.isSome ∨ After c s s' cs p := by
+      intro _ h
       obtain ⟨rfl, -⟩ := Script.Outcome.continue.inj h
       left
       simp [hb]
@@ -209,9 +225,9 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
         rcases read_done hb h with h | ⟨b', ha', rfl⟩
         · exact .inl h
         · obtain ⟨h1, h2⟩ := declareSort_ok hr ha'
-          exact .inr ⟨⟨_, _, _, _, _, p, hp', rfl, h1⟩, h2, rfl, hb⟩
-      | succ m => exact stop h
-    · exact stop h
+          exact .inr ⟨⟨_, _, _, _, _, p, hp', rfl, h1⟩, h2.1 ▸ .refl _, fun _ => h2.2, rfl, hb⟩
+      | succ m => exact stop _ h
+    · exact stop _ h
   · -- `define-sort`
     rename_i a ps y
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -228,7 +244,7 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
       · rcases read_done hb h with h | ⟨b', ha', rfl⟩
         · exact .inl h
         · obtain ⟨h1, h2⟩ := defineSort_ok hr hy he ha'
-          exact .inr ⟨⟨_, _, _, _, _, p, hp', rfl, h1⟩, h2, rfl, hb⟩
+          exact .inr ⟨⟨_, _, _, _, _, p, hp', rfl, h1⟩, h2.1 ▸ .refl _, fun _ => h2.2, rfl, hb⟩
       · obtain ⟨rfl, -⟩ := Script.Outcome.continue.inj h
         left
         simp [hb]
@@ -262,7 +278,7 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
             intro r hr
             obtain rfl := List.mem_singleton.mp hr
             exact hbar.mem (.tail _ (.tail _ (.head _)))) ha'
-        exact .inr ⟨⟨_, _, _, _, _, p, hp', rfl, h1⟩, h2, rfl, hb⟩
+        exact .inr ⟨⟨_, _, _, _, _, p, hp', rfl, h1⟩, h2.1 ▸ .refl _, fun _ => h2.2, rfl, hb⟩
     · contradiction
   · -- `declare-datatypes`
     rename_i h0 hs ys
@@ -295,18 +311,51 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
           rw [h2, DatatypeSyntax.rawBlock]
           exact EremosBlocks.raw_bodies hrs) hx0 hp h3 h4 (fun r hr =>
             (hbar.mem (.tail _ (.tail _ (.head _)))).mem (List.mem_map.mpr ⟨r, hr, rfl⟩)) ha'
-        exact .inr ⟨⟨_, _, _, _, _, p, hp', rfl, h1⟩, h2, rfl, hb⟩
+        exact .inr ⟨⟨_, _, _, _, _, p, hp', rfl, h1⟩, h2.1 ▸ .refl _, fun _ => h2.2, rfl, hb⟩
     · contradiction
   · -- `define-const`
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at hx
-    obtain ⟨_, _, _, _, _, _, rfl⟩ := hx
-    exact hc.elim
+    rename_i a y z
+    obtain ⟨a', ha, e, hy, F, hz, rfl⟩ := hx
+    obtain ⟨rfl, name, hn, hat⟩ := name_cases ha
+    obtain ⟨vs', e', F', name', names, Ts, T, item, hes, he, hF, hn', hnames, hTs, hT, hi, hp'⟩ := reads_defineFun hp
+    obtain rfl := Option.some.inj (hn.symm.trans hn')
+    simp only [ofSexp, ofSexps] at h
+    rcases hat with hat | hat <;> rw [hat] at h
+    · rcases read_done hb h with h | ⟨b', ha', rfl⟩
+      · exact .inl h
+      · obtain ⟨h1, h2, h3⟩ := define_ok (ps := []) hr ((hbar.mem (.tail _ (.head _))).atom hn) rfl hes hy he hz hF
+          (hbar.mem (by simp)) (by simp) hnames hTs hT hi ha'
+        exact .inr ⟨⟨_, _, _, _, _, p, hp', rfl, h1⟩, h2, fun _ => h3 rfl, rfl, hb⟩
+    · contradiction
   · -- `define-fun`
+    rename_i a ps y z
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at hx
-    obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := hx
-    exact hc.elim
+    obtain ⟨a', ha, vs, hvs, e, hy, F, hz, rfl⟩ := hx
+    obtain ⟨rfl, name, hn, hat⟩ := name_cases ha
+    obtain ⟨vs', e', F', name', names, Ts, T, item, hes, he, hF, hn', hnames, hTs, hT, hi, hp'⟩ := reads_defineFun hp
+    obtain rfl := Option.some.inj (hn.symm.trans hn')
+    simp only [ofSexp, ofSexps] at h
+    rcases hat with hat | hat <;> rw [hat] at h
+    · have h : s.read (Eremos.Reader.define name (ps.map ofSexp) (ofSexp y) (ofSexp z)) (fun _ s => s.done) =
+          .continue s' out := by
+        rw [ofSexps_eq] at h
+        cases ps <;> exact h
+      rcases read_done hb h with h | ⟨b', ha', rfl⟩
+      · exact .inl h
+      · obtain ⟨h1, h2, h3⟩ := define_ok hr ((hbar.mem (.tail _ (.head _))).atom hn) hvs hes hy he hz hF
+          (hbar.mem (by simp)) (fun q hq => (hbar.mem (.tail _ (.tail _ (.head _)))).mem hq) hnames hTs hT hi ha'
+        refine .inr ⟨⟨_, _, _, _, _, p, hp', rfl, h1⟩, h2, fun h => h3 ?_, rfl, hb⟩
+        cases ps with
+        | nil => rfl
+        | cons q ps =>
+          rw [List.mapM_cons] at hvs
+          simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hvs
+          obtain ⟨_, _, _, _, rfl⟩ := hvs
+          contradiction
+    · contradiction
   · -- `assert`
     obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hx
     exact hc.elim
@@ -317,33 +366,24 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
     have hp := reads_skip rfl rfl (fun _ => rfl) (fun _ => rfl) hp
     rcases hat with hat | hat <;> rw [hat] at h
     · obtain rfl := (Script.Outcome.continue.inj h).1
-      refine .inr ⟨⟨_, scope, n, k, items, p, hp, rfl, ?_⟩, rfl, rfl, hb⟩
-      exact {
-        good := ⟨hr.good.1, hr.good.2, hr.good.3, hr.good.4, hr.good.5⟩
-        bars := hr.bars
-        testers := hr.testers
-        ascribed := hr.ascribed
-        sorts := ⟨hr.sorts.count, hr.sorts.names, hr.sorts.theory⟩
-        names := hr.names
-        known := hr.known
-        theory := hr.theory
-        checking := hr.checking
-        numerals := hi name hn
-        nodes := hr.nodes }
+      refine .inr ⟨⟨_, scope, n, k, items, p, hp, rfl, ?_⟩, .refl _, fun _ => rfl, rfl, hb⟩
+      have := hi name hn
+      rw [← this]
+      exact Agree.logic hr (hlogic rfl) _
     · contradiction
   · -- `set-info` without a value
     split at hx
     · rename_i hk
       obtain rfl := Option.some.inj hx
       simp only [ofSexp, ofSexps, atomOf_keyword hk] at h
-      exact skip s (reads_skip rfl rfl (fun _ => rfl) (fun _ => rfl) hp) rfl rfl hb h
+      exact skip s _ (reads_skip rfl rfl (fun _ => rfl) (fun _ => rfl) hp) rfl rfl hb h
     · contradiction
   · -- `set-info`
     split at hx
     · rename_i hk
       obtain rfl := Option.some.inj hx
       simp only [ofSexp, ofSexps, atomOf_keyword hk] at h
-      exact skip s (reads_skip rfl rfl (fun _ => rfl) (fun _ => rfl) hp) rfl rfl hb h
+      exact skip s _ (reads_skip rfl rfl (fun _ => rfl) (fun _ => rfl) hp) rfl rfl hb h
     · contradiction
   · -- `set-option`
     split at hx
@@ -355,7 +395,7 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
       · obtain ⟨rfl, -⟩ := Script.Outcome.continue.inj (h'.symm.trans h)
         left
         simp [hb]
-      · exact skip s hp rfl rfl hb (h'.symm.trans h)
+      · exact skip s _ hp rfl rfl hb (h'.symm.trans h)
     · contradiction
   · -- `check-sat`
     obtain rfl := Option.some.inj hx
@@ -367,7 +407,7 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
 
 /-! ## The whole text -/
 
-/-- The commands that the theorem below is about. Definitions are still missing. -/
+/-- The commands that the theorem below is about. -/
 def Covered (c : Command) : Prop :=
   (Simple c ∧ SameLogic c) ∨ (∃ F, c = .assertion F) ∨ c = .checkSat
 
@@ -381,7 +421,11 @@ theorem step_assert (s : Script) (t : Eremos.Sexp) :
 theorem agree_start : Agree false [] 0 [] EremosTheories.start.builder where
   good := by
     constructor <;> simp [EremosTheories.start, Ordered]
-  sorts := ⟨rfl, fun x => by simpa [EremosTheories.start] using .none, by simp⟩
+  count := rfl
+  sameSorts := fun x => by simpa [EremosTheories.start] using .none
+  theorySorts := by simp
+  below := by simp [EremosTheories.start]
+  calls := by intro f args d i h; simp [EremosTheories.start] at h
   bars := by simp [EremosTheories.start]
   testers := by simp [EremosTheories.start]
   ascribed := by simp
@@ -390,7 +434,6 @@ theorem agree_start : Agree false [] 0 [] EremosTheories.start.builder where
   theory := by simp [EremosTheories.start]
   checking := rfl
   numerals := rfl
-  nodes := by simp [EremosTheories.start]
 
 theorem read_blocked {α : Type} {s s' : Script} {action : ReadM α}
     {next : α → Script → Script.Outcome} {out : List String} (hb : s.blocked.isSome)
@@ -407,7 +450,7 @@ theorem block_blocked {s s' : Script} {what : String} {out : List String}
 
 /-- Once Eremos has stopped, it never asks its engines. -/
 theorem stays_blocked {x : Sexp} {c : Command} {s s' : Script}
-    (hx : SmtLib.Syntax.command x = some c) (hc : Covered c) (hb : s.blocked.isSome)
+    (hx : SmtLib.Syntax.command x = some c) (hb : s.blocked.isSome)
     (h : runCommand s (ofSexp x) = .ok (.inl s')) : s'.blocked.isSome := by
   replace h := runCommand_inl h
   obtain ⟨out, h⟩ := h
@@ -464,11 +507,21 @@ theorem stays_blocked {x : Sexp} {c : Command} {s s' : Script}
     simp only [ofSexp, ofSexps] at h
     exact read_blocked hb h
   · -- `define-const`
-    obtain ⟨_, _, _, _, _, _, rfl⟩ := hx
-    simp [Covered, Simple] at hc
+    obtain ⟨_, ha, _, _, _, _, -⟩ := hx
+    obtain ⟨rfl, name, -, hat⟩ := name_cases ha
+    simp only [ofSexp, ofSexps] at h
+    rcases hat with hat | hat <;> rw [hat] at h
+    · exact read_blocked hb h
+    · contradiction
   · -- `define-fun`
-    obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := hx
-    simp [Covered, Simple] at hc
+    rename_i ps _ _
+    obtain ⟨_, ha, _, _, _, _, _, _, -⟩ := hx
+    obtain ⟨rfl, name, -, hat⟩ := name_cases ha
+    simp only [ofSexp, ofSexps] at h
+    rcases hat with hat | hat <;> rw [hat] at h
+    · rw [ofSexps_eq] at h
+      cases ps <;> exact read_blocked hb h
+    · contradiction
   · -- `assert`
     exact read_blocked hb ((step_assert s _).symm.trans h)
   · -- `set-logic`
@@ -536,27 +589,27 @@ theorem runCommand_check {s s' : Script} :
   split at h <;> cases h
 
 theorem problemOf_blocked : ∀ {xs : List Sexp} {cs : List Command} {s : Script} {q : Eremos.Problem},
-    SmtLib.Syntax.problem xs = some cs → (∀ c ∈ cs, Covered c) → s.blocked.isSome →
+    SmtLib.Syntax.problem xs = some cs → s.blocked.isSome →
     EremosTheories.problemOf s (xs.map ofSexp) ≠ .ok q := by
   intro xs
   induction xs with
   | nil => intro cs s q hx; contradiction
   | cons x xs ih =>
-    intro cs s q hx hc hb h
+    intro cs s q hx hb h
     rcases problemOf_cons h with h | ⟨s', h, h'⟩
     · rw [(runCommand_inr h).2.1] at hb
       contradiction
     · obtain ⟨c, hxc, ⟨rfl, -⟩ | ⟨-, rest, hrest, rfl⟩⟩ := problem_cons hx
       · obtain rfl := command_check hxc
         exact absurd h runCommand_check
-      · exact ih hrest (fun c h => hc c (by simp [h]))
-          (stays_blocked hxc (hc c (by simp)) hb h) h'
+      · exact ih hrest (stays_blocked hxc hb h) h'
 
 /-- **Eremos solves the terms that Noesis reads.** -/
 theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
     {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)}
     {p : LogosTheories.Problem} {s : Script} {q : Eremos.Problem}, SmtLib.Syntax.problem xs = some cs →
-    (∀ c ∈ cs, Covered c) → (∀ x ∈ xs, ¬Noted x) → (∀ x ∈ xs, Barless x) → ReadsFrom naming real scope n k items cs p →
+    (∀ c ∈ cs, Covered c) → logicFirst cs = true → (cs.any setsLogic = true → s.builder.scopes.size = 0) →
+    (∀ x ∈ xs, ¬Noted x) → (∀ x ∈ xs, Barless x) → ReadsFrom naming real scope n k items cs p →
     Agree real scope n items s.builder →
     s.blocked = none → (∀ a ∈ s.asserts, a < s.builder.nodes.size) →
     EremosTheories.problemOf s (xs.map ofSexp) = .ok q →
@@ -565,7 +618,7 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
   induction xs with
   | nil => intro cs real scope n k items p s q hx; contradiction
   | cons x xs ih =>
-    intro cs real scope n k items p s q hx hc hnote hbar hp hr hb ha h
+    intro cs real scope n k items p s q hx hc hlf hls hnote hbar hp hr hb ha h
     obtain ⟨c, hxc, ⟨rfl, rfl⟩ | ⟨hne, rest, hrest, rfl⟩⟩ := problem_cons hx
     · obtain rfl := command_check hxc
       have hp' : p.assertions = [] := by
@@ -582,6 +635,7 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
         exact problem_terms hr.good ha
       · exact absurd h runCommand_check
     · have hc' : ∀ c ∈ rest, Covered c := fun c h => hc c (by simp [h])
+      rw [logicFirst, Bool.and_eq_true] at hlf
       have hbar' : ∀ x ∈ xs, Barless x := fun x h => hbar x (by simp [h])
       have hnote' : ∀ x ∈ xs, ¬Noted x := fun x h => hnote x (by simp [h])
       rcases problemOf_cons h with h | ⟨s', h, h'⟩
@@ -596,11 +650,21 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
           obtain rfl := ofSexp_reserved hx
           exact (Option.some.inj hxc).symm
       · rcases hc c (by simp) with ⟨h1, h2⟩ | ⟨F, rfl⟩ | rfl
-        · rcases step_ok hxc h1 h2 hp hr (hbar x (.head _)) hb h with hs | hs
-          · exact absurd h' (problemOf_blocked hrest hc' hs)
-          · obtain ⟨⟨real', scope', n', k', items', p', hp', heq, hr'⟩, hn, hsa, hb'⟩ := hs
-            have := ih hrest hc' hnote' hbar' hp' hr' hb' (by rw [hsa, hn]; exact ha) h'
-            rw [this, hsa, hn, heq]
+        · rcases step_ok hxc h1 h2 hp hr (fun h => hls (by simp [h])) (hbar x (.head _)) hb h with hs | hs
+          · exact absurd h' (problemOf_blocked hrest hs)
+          · obtain ⟨⟨real', scope', n', k', items', p', hp', heq, hr'⟩, hn, hsc, hsa, hb'⟩ := hs
+            have := ih hrest hc' hlf.2 (fun h => by
+              have h3 : definesFunction c = false := by
+                have := hlf.1
+                rw [h, Bool.and_true] at this
+                simpa using this
+              rw [hsc h3]
+              exact hls (by rw [List.any_cons, h, Bool.or_true])) hnote' hbar' hp' hr' hb'
+              (by rw [hsa]; exact fun a h => Nat.lt_of_lt_of_le (ha a h) hn.size) h'
+            rw [this, hsa, heq]
+            congr 1
+            exact List.map_congr_left fun a hm =>
+              term_grows hn hr.good.ordered a (ha a (Array.mem_toList_iff.mp hm))
         · obtain ⟨F', r, p', he, hF, hs, hp', heq⟩ := reads_assertion hp
           -- What Eremos does with the assertion.
           obtain ⟨y, hy, rfl⟩ : ∃ y, SmtLib.Syntax.term y = some F ∧
@@ -608,11 +672,14 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
           obtain ⟨out, h⟩ := runCommand_inl h
           replace h := (step_assert s (ofSexp y)).symm.trans h
           rcases read_continue hb h with hs | ⟨a, b', hact, h⟩
-          · exact absurd h' (problemOf_blocked hrest hc' hs)
+          · exact absurd h' (problemOf_blocked hrest hs)
           · have hn := hnote (.expr [.atom "assert", y]) (by simp)
             obtain ⟨h1, h2, h3, h4⟩ := assertion_same hr ((hbar _ (.head _)).mem (.tail _ (.head _))) (fun h => hn ⟨y, rfl, h⟩) hy he hF hact
             obtain ⟨rfl, -⟩ := Script.Outcome.continue.inj h
-            have := ih hrest hc' hnote' hbar' hp' h1 hb (s := { s with
+            have := ih hrest hc' hlf.2 (fun h => by
+              show b'.scopes.size = 0
+              rw [h2.scopes]
+              exact hls (by rw [List.any_cons, h, Bool.or_true])) hnote' hbar' hp' h1 hb (s := { s with
               builder := b', last := none, asserts := s.asserts.push a }) ?_ h'
             · rw [this, heq]
               simp only [Array.toList_push, List.map_append, List.map_cons, List.map_nil,
@@ -629,7 +696,7 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
 /-- The commands of `Covered`, as a program. -/
 def okCommand : Command → Bool
   | .declareDatatypes block => block.all fun d => (symbolName d.name).all fun name => datatypeName name == native_string_lit name
-  | .declareConst .. | .declareFun .. | .declareSort .. | .defineSort .. | .setInfo .. | .setOption ..
+  | .declareConst .. | .declareFun .. | .declareSort .. | .defineSort .. | .defineFun .. | .setInfo .. | .setOption ..
   | .assertion _ | .checkSat => true
   | .setLogic l => match symbolName l with
     | some n => (["LRA", "NRA", "RDL"].any fun x => n.endsWith x) == realLogic l
@@ -662,10 +729,10 @@ theorem noted_of {x : Sexp} (h : Noted x) : noted x = true := by
   obtain ⟨_, rfl, y, ys, f, args, rfl, hy, hf⟩ := h
   simp [noted, hy, hf]
 
-/-- The scripts that the theorem covers. They have only the commands that are covered so far, and
-no assertion that is a `distinct` with annotations. -/
+/-- The scripts that the theorem covers. They have only the commands that are covered, set the logic before
+they define functions, and no assertion is a `distinct` with annotations. -/
 def okScript (xs : List Sexp) : Bool :=
-  (SmtLib.Syntax.problem xs).any (·.all okCommand) &&
+  (SmtLib.Syntax.problem xs).any (fun cs => cs.all okCommand && logicFirst cs) &&
     xs.all fun x => !noted x
 
 /-- **Eremos solves the terms that Noesis reads in the text**, if `okScript` accepts it. -/
@@ -689,7 +756,7 @@ theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
         exact .inr ⟨rfl, by simpa using hb, (Option.some.inj he).symm⟩
     have hok := hc xs hxs
     simp only [okScript, hcs, Option.any_some, Bool.and_eq_true, List.all_eq_true] at hok
-    exact problemOf_ok hcs (fun c h => okCommand_covered (hok.1 c h))
+    exact problemOf_ok hcs (fun c h => okCommand_covered (hok.1.1 c h)) hok.1.2 (fun _ => rfl)
       (fun x h hn => by simpa [noted_of hn] using hok.2 x h) (barless_text hxs) hread agree_start rfl (by simp [EremosTheories.start])
       (EremosTheories.readProblem?_ok (Lexer.readText_iff.mp hxs) h)
   · contradiction

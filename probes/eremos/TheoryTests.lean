@@ -63,6 +63,11 @@ private def unsatCases : List (String × String) := [
   ("comments", "; (assert true)\r\n(assert ; true)\n false) ; \"\r\n"),
   ("defined function", "(define-fun twice ((x Int)) Int (* 2 x)) (assert (= (twice 3) 7))"),
   ("defined constant", "(declare-const x Int) (define-fun y () Int (+ x 1)) (assert (= x y))"),
+  ("calls below different quantifiers", "(define-fun f ((x Int)) Bool (forall ((z Int)) (distinct z x)))
+    (assert (exists ((a Int)) (f a))) (assert (exists ((b Int)) (and (> b 0) (f b))))"),
+  ("a function that uses another, and a name that is bound where it is called",
+    "(define-fun g ((x Int)) Int (+ x 1)) (define-fun f ((y Int)) Int (g (g y)))
+    (assert (exists ((x Int) (y Int)) (and (= x y) (distinct (f x) (+ y 2)))))"),
   ("define-const", "(declare-const x Int) (define-const y Int (+ x 1)) (assert (= x y))"),
   ("defined sort", "(define-sort N () Int) (declare-const x N) (assert (distinct x x))"),
   ("forall", "(declare-fun p (Int) Bool) (assert (forall ((x Int)) (p x))) (assert (not (p 3)))"),
@@ -170,8 +175,10 @@ private def satCases : List (String × String) := [
 private def nested (n : Nat) : String :=
   "(declare-const p Bool) (assert " ++ (List.range n).foldl (fun s _ => s!"(or {s})") "p" ++ ")"
 
-/-- The theorem covers this text, so its size does not matter. -/
-private def large : List (String × String) := [("terms that are repeated", nested 40)]
+/-- The theorem covers these texts, so their size does not matter. -/
+private def large : List (String × String) := [
+  ("terms that are repeated", nested 40),
+  ("terms that are repeated, with a definition", "(define-fun f ((q Bool)) Bool (or q q)) (assert (f true)) " ++ nested 40)]
 
 /-- Eremos's answer must not be given for these texts. -/
 private def refused : List (String × String × String) := [
@@ -191,8 +198,10 @@ private def refused : List (String × String × String) := [
     list ++ "(assert (let ((nil 1)) (distinct (as nil L) x)))"),
   ("Noesis cannot", "use of a name from :named",
     "(declare-const p Bool) (assert (! p :named n)) (assert (not n))"),
-  -- The theorem about Eremos's reader does not cover definitions, so `solve` compares.
-  ("too large", "terms that are repeated", "(define-fun f () Bool true) " ++ nested 40),
+  -- The theorem about Eremos's reader does not cover the first assertion, so `solve` compares.
+  ("too large", "terms that are repeated", "(assert (! (distinct 1 2) :weight 3)) " ++ nested 40),
+  ("differently", "the logic is set after a function is defined",
+    "(define-fun f ((x Bool)) Bool (or x (= 1 2))) (set-logic QF_LRA) (assert (f false))"),
   ("Eremos cannot", "a function uses a symbol that is declared after it",
     "(define-fun f ((x Int)) Int (+ x y)) (declare-const y Int) (assert (= (f 1) y))"),
   ("Eremos cannot", "a function that is not used has a wrong sort",
