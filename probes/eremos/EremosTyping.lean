@@ -106,15 +106,6 @@ theorem constructor_type {d : Eremos.Datatype} {c : Nat} {ss : List Srt} (h : d.
   simp only [__smtx_typeof, __smtx_typeof_guard_wf, h2, native_ite, dt_cons_rec]
   simpa [__smtx_typeof_value, Srt.toSmt] using h1
 
-theorem regex_type : ∀ {r : Regex}, r.valid = true → __smtx_typeof r.toSmt = .RegLan := by
-  intro r h
-  induction r <;>
-    simp_all [Regex.valid, Regex.toSmt, __smtx_typeof, native_ite, native_Teq,
-      __smtx_typeof_re_loop, native_zleq, native_string_valid, Eremos.Text.valid, native_char_valid,
-      native_z_max_code_point, Eremos.Text.maxChar]
-  · exact fun x hx => of_decide_eq_true (h x hx)
-  · rw [ite_eq_left (of_decide_eq_true h.1), ite_eq_left (of_decide_eq_true h.2)]
-
 theorem text_type {f : TextOp} {ts : List SmtTerm} (hf : f.valid = true)
     (ht : ts.map __smtx_typeof = f.params.map Srt.toSmt) : __smtx_typeof (f.toSmt ts) =
        f.result.toSmt := by
@@ -124,7 +115,7 @@ theorem text_type {f : TextOp} {ts : List SmtTerm} (hf : f.valid = true)
   all_goals try (obtain ⟨b, _, rfl, hb, ht⟩ := ht)
   all_goals try (obtain ⟨c, _, rfl, hc, rfl⟩ := ht)
   all_goals simp_all [TextOp.valid, TextOp.toSmt, TextOp.result, __smtx_typeof, native_ite,
-    native_Teq, Srt.toSmt, regex_type, __smtx_typeof_eq, __smtx_typeof_guard,
+    native_Teq, Srt.toSmt, EremosTexts.regex_sort, __smtx_typeof_eq, __smtx_typeof_guard,
     __smtx_typeof_seq_op_1_ret, __smtx_typeof_seq_op_2, __smtx_typeof_str_substr,
     __smtx_typeof_seq_op_2_ret, __smtx_typeof_str_indexof, __smtx_typeof_seq_op_3,
     __smtx_typeof_seq_diff, native_string_valid, Eremos.Text.valid, native_char_valid,

@@ -160,7 +160,7 @@ theorem step_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List (Str
     (hx : SmtLib.Syntax.command x = some c) (hc : Simple c) (hi : SameLogic c)
     (hp : ReadsFrom naming real scope n k items (c :: cs) p) (hr : Agree real scope n items s.builder)
     (hlogic : setsLogic c = true → s.builder.scopes.size = 0)
-    (hbar : Barless x) (hb : s.blocked = none) (h : runCommand s (ofSexp x) = .ok (.inl s')) :
+    (hbar : ProperNames x) (hb : s.blocked = none) (h : runCommand s (ofSexp x) = .ok (.inl s')) :
     s'.blocked.isSome ∨ After (definesFunction c) s s' cs p := by
   replace h := runCommand_inl h
   obtain ⟨out, h⟩ := h
@@ -609,7 +609,7 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
     {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)}
     {p : LogosTheories.Problem} {s : Script} {q : Eremos.Problem}, SmtLib.Syntax.problem xs = some cs →
     (∀ c ∈ cs, Covered c) → logicFirst cs = true → (cs.any setsLogic = true → s.builder.scopes.size = 0) →
-    (∀ x ∈ xs, ¬Noted x) → (∀ x ∈ xs, Barless x) → ReadsFrom naming real scope n k items cs p →
+    (∀ x ∈ xs, ¬Noted x) → (∀ x ∈ xs, ProperNames x) → ReadsFrom naming real scope n k items cs p →
     Agree real scope n items s.builder →
     s.blocked = none → (∀ a ∈ s.asserts, a < s.builder.nodes.size) →
     EremosTheories.problemOf s (xs.map ofSexp) = .ok q →
@@ -636,7 +636,7 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
       · exact absurd h runCommand_check
     · have hc' : ∀ c ∈ rest, Covered c := fun c h => hc c (by simp [h])
       rw [logicFirst, Bool.and_eq_true] at hlf
-      have hbar' : ∀ x ∈ xs, Barless x := fun x h => hbar x (by simp [h])
+      have hbar' : ∀ x ∈ xs, ProperNames x := fun x h => hbar x (by simp [h])
       have hnote' : ∀ x ∈ xs, ¬Noted x := fun x h => hnote x (by simp [h])
       rcases problemOf_cons h with h | ⟨s', h, h'⟩
       · refine absurd ?_ hne
@@ -730,10 +730,11 @@ theorem noted_of {x : Sexp} (h : Noted x) : noted x = true := by
   simp [noted, hy, hf]
 
 /-- The scripts that the theorem covers. They have only the commands that are covered, set the logic before
-they define functions, and no assertion is a `distinct` with annotations. -/
+they define functions, no assertion is a `distinct` with annotations, and no `:named` hides a constant such as
+`re.none`. -/
 def okScript (xs : List Sexp) : Bool :=
   (SmtLib.Syntax.problem xs).any (fun cs => cs.all okCommand && logicFirst cs) &&
-    xs.all fun x => !noted x
+    xs.all fun x => !noted x && !EremosNames.hides (EremosLexer.ofSexp x)
 
 /-- **Eremos solves the terms that Noesis reads in the text**, if `okScript` accepts it. -/
 theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
@@ -757,7 +758,8 @@ theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
     have hok := hc xs hxs
     simp only [okScript, hcs, Option.any_some, Bool.and_eq_true, List.all_eq_true] at hok
     exact problemOf_ok hcs (fun c h => okCommand_covered (hok.1.1 c h)) hok.1.2 (fun _ => rfl)
-      (fun x h hn => by simpa [noted_of hn] using hok.2 x h) (barless_text hxs) hread agree_start rfl (by simp [EremosTheories.start])
+      (fun x h hn => by simpa [noted_of hn] using (hok.2 x h).1)
+      (proper_text hxs fun x h => by simpa using (hok.2 x h).2) hread agree_start rfl (by simp [EremosTheories.start])
       (EremosTheories.readProblem?_ok (Lexer.readText_iff.mp hxs) h)
   · contradiction
 

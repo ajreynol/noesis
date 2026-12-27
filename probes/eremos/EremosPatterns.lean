@@ -1,7 +1,7 @@
 import EremosCalls
 import EremosSyntax
 import EremosOperatorFrames
-import EremosTextFrames
+import EremosExpressions
 
 /-!
 # Reading any term
@@ -21,7 +21,7 @@ open Smtm SmtEval
 open Eremos (Node Op Srt Builder ReadM Global Item Locals)
 open Eremos.Reader (Task start run)
 open SmtLib.Syntax (SortScope)
-open EremosNames (Top Within Shown shown_back CallOk CallsOk SameName Barless)
+open EremosNames (Top Within Shown shown_back CallOk CallsOk SameName ProperNames)
 
 open EremosLexer (ofSexp)
 open ReaderSyntax
@@ -63,27 +63,27 @@ theorem Held.bind {b : Builder} : ∀ {names : List String} {is : List Item} {l 
 
 /-! ## Terms that both read -/
 
-/-- The item is the term `r`. -/
-def Shows (b : Builder) (j : Item) (r : Read) : Prop :=
-  ∃ i s, j = .term i ∧ Is b i (s, r.term) ∧ r.sort = s.toSmt
-
 theorem Shows.after {b b' : Builder} {j : Item} {r : Read} (h : Shows b j r) (hb : Good b)
     (ha : Adds b b') :
     Shows b' j r := by
-  obtain ⟨i, s, rfl, hi, hs⟩ := h
-  exact ⟨i, s, rfl, Has.adds hi hb ha, hs⟩
+  cases h with
+  | term hi hs => exact .term (Has.adds hi hb ha) hs
+  | regex h hs => exact .regex h hs
 
 theorem Shows.typed {b : Builder} {j : Item} {r : Read} (h : Shows b j r) (hb : Good b) :
     __smtx_typeof r.term = r.sort := by
-  obtain ⟨i, s, rfl, hi, hs⟩ := h
-  have := hb.typeof hi.sort
-  rw [hi.term] at this
-  rw [this, hs]
+  cases h with
+  | term hi hs =>
+    have := hb.typeof hi.sort
+    rw [hi.term] at this
+    rw [this, hs]
+  | regex h hs => rw [EremosTexts.regex?_sort h, hs]
 
 theorem Shows.valid {b : Builder} {j : Item} {r : Read} (h : Shows b j r) (hb : Good b) :
     Valid b j := by
-  obtain ⟨i, s, rfl, hi, hs⟩ := h
-  simpa [Valid, itemNodes] using hb.size ▸ hi.lt
+  cases h with
+  | term hi => simpa [Valid, itemNodes] using hb.size ▸ hi.lt
+  | regex => simp [Valid, itemNodes]
 
 /-- What is in scope at a term, for Noesis and for Eremos. `items` is what the file declares. -/
 structure InScope (items : List (String × LogosTheories.Item)) (sc : Scope) (l : Locals)
@@ -205,7 +205,7 @@ def Reads (real : Bool) (scope : SortScope) (n : Nat) (top : Top) (items : List 
 /-- What we need of the bodies of the functions that were defined before. -/
 def Bodies (real : Bool) (n : Nat) (top : Top) : Prop :=
   ∀ k < top.level, ∀ (scope : SortScope) (items : List (String × LogosTheories.Item)) (x : Sexp),
-    Barless x → Reads real scope n ⟨top.items, k⟩ items x
+    ProperNames x → Reads real scope n ⟨top.items, k⟩ items x
 
 theorem castRead_self {T : SmtType} {r r' : Read} (hs : r.sort = T) (h : LogosTheories.castRead T r = some r') :
     r' = r := by
@@ -228,12 +228,12 @@ theorem castReads_self : ∀ {Ts : List SmtType} {rs rs' : List Read}, rs.map (�
 theorem shown_shows {b : Builder} {js : List Nat} {rs : List Read} (h : List.Forall₂ (Shows b) (js.map .term) rs) :
     List.Forall₂ (Shown b) js rs := by
   rw [List.forall₂_map_left_iff] at h
-  exact h.imp fun j r ⟨i, s, hj, hi, hs⟩ => ⟨s, by cases hj; exact hi, hs⟩
+  exact h.imp fun j r h => by cases h with | term hi hs => exact ⟨_, hi, hs⟩
 
 theorem shows_shown {b : Builder} {js : List Nat} {rs : List Read} (h : List.Forall₂ (Shown b) js rs) :
     List.Forall₂ (Shows b) (js.map .term) rs := by
   rw [List.forall₂_map_left_iff]
-  exact h.imp fun j r ⟨s, hi, hs⟩ => ⟨j, s, rfl, hi, hs⟩
+  exact h.imp fun j r ⟨s, hi, hs⟩ => .term hi hs
 
 /-- Arguments that Eremos takes have the sorts of the parameters. -/
 theorem sorts_shown {b : Builder} {params : List (String × Srt)} {js : List Nat}
@@ -278,7 +278,7 @@ theorem call_goes {b : Builder} {f : String} {params : List (String × Srt)} {re
     intro m' F' binders rs r hF' hb hrs hr
     cases hF'
     obtain ⟨s, hi, hs⟩ := hok.shown binders rs r hb (shown_shows hrs) hr
-    exact ⟨i, s, rfl, hi, hs⟩
+    exact .term hi hs
   have hin : Within real scope0 n ⟨top.items, k⟩ items0 (entered b names) := {
     hs with
     good := ⟨ha.good.1, ha.good.2, ha.good.3, ha.good.4, ha.good.5⟩
@@ -316,8 +316,8 @@ theorem call_goes {b : Builder} {f : String} {params : List (String × Srt)} {re
           rw [hz2]
           exact shows_shown (hrs.imp fun _ _ h => h.grow (b' := entered b names) ha.good (.refl _) (.refl _)))
       rwa [hz1, ← called_eq] at this
-    obtain ⟨_, s, hi, h1, h2⟩ := hshow _ r0 hsc ⟨F0, F', hy, he, hr2⟩
-    cases hi
+    have h0 := hshow _ r0 hsc ⟨F0, F', hy, he, hr2⟩
+    cases h0 with | term h1 h2 =>
     obtain rfl := Option.some.inj (hsort.symm.trans h1.sort)
     rw [castRead_self h2 hr3]
     exact ⟨_, h1, h2⟩
@@ -350,7 +350,7 @@ theorem call_goes {b : Builder} {f : String} {params : List (String × Srt)} {re
   · intro m F binders rs r hF hb hrs hr
     cases hF
     obtain ⟨s, h1, h2⟩ := key binders rs r hb (shown_shows hrs) hr
-    exact ⟨i, s, rfl, ⟨h1.sort, h1.term⟩, h2⟩
+    exact .term ⟨h1.sort, h1.term⟩ h2
 
 /-! ## Terms -/
 
@@ -391,6 +391,7 @@ theorem stands_goes {b b' : Builder} {l : Locals} {s : String} {i : Item}
   | bound h => exact ⟨⟨ha, .refl b⟩, hl s i h⟩
   | const _ _ hm | constructor _ _ hm => exact new hm
   | term _ h => exact ⟨⟨ha, .refl b⟩, by simpa [Valid, itemNodes] using ha.nodes _ _ h⟩
+  | expression => exact ⟨⟨ha, .refl b⟩, by simp [Valid, itemNodes]⟩
   | bool _ _ _ hm => exact new hm
   | regex => exact ⟨⟨ha, .refl b⟩, by simp [Valid, itemNodes]⟩
 
@@ -401,6 +402,14 @@ theorem Within.function {b0 b : Builder} {s : String} {params : List (String × 
     SameName real top.items b s (items.lookup s) (.function params result body k) ∧ k < top.level :=
   ⟨(ha0.names s _ h).grow ha0.good h0.nodes h0.sorts (h0.scopes ▸ .refl _) fun _ _ _ h => h, ha0.below s _ _ _ _ h⟩
 
+theorem text_after {x : String} {is : List Item} {j : Item} {b b1 : Builder} (hb : Good b)
+    (hv : ∀ i ∈ is, Valid b i) (h : Eremos.Reader.applyTextOperator x is b = .ok (j, b1)) :
+    After b b1 ∧ Valid b1 j :=
+  (keeps_textOperator (args := is.flatMap itemNodes) (fun i hi =>
+    List.mem_flatMap.mpr ⟨_, hi, by simp [itemNodes]⟩)).after hb (fun i hi =>
+      let ⟨k, hk, hi⟩ := List.mem_flatMap.mp hi
+      hv k hk i hi) h
+
 /-- Apply a function or an operator to terms that have been read. -/
 theorem applies_goes {b0 b : Builder} {s : String} {d k : Nat} {task : Task} {tasks : List Task}
     {is done : List Item} {R : Item × Builder} (hw : Bodies real n top) (ha0 : Within real scope n top items b0)
@@ -409,16 +418,10 @@ theorem applies_goes {b0 b : Builder} {s : String} {d k : Nat} {task : Task} {ta
     ∃ i b1, Does [task] is.reverse b [i] b1 ∧ Goes real scope n top items b b1 ∧ Valid b1 i := by
   have htake : ((is.reverse ++ done).take k).reverse = is := by
     rw [List.take_left' (by simpa using hk), List.reverse_reverse]
-  have hv' : ∀ (args : List Nat), (∀ i ∈ args, i ∈ is.flatMap itemNodes) → ∀ i ∈ args,
-    i < b.nodes.size := by
-    intro args h i hi
-    obtain ⟨j, hj, hi⟩ := List.mem_flatMap.mp (h i hi)
-    exact hv j hj i hi
   have text {x : String} {i : Item} {b1 : Builder} (h : Eremos.Reader.applyTextOperator x is b = .ok
     (i, b1)) :
       Goes real scope n top items b b1 ∧ Valid b1 i := by
-    obtain ⟨h1, h2⟩ := (keeps_textOperator (args := is.flatMap itemNodes) (fun i hi =>
-      List.mem_flatMap.mpr ⟨_, hi, by simp [itemNodes]⟩)).after ha.good (hv' _ fun _ h => h) h
+    obtain ⟨h1, h2⟩ := text_after ha.good hv h
     exact ⟨h1.goes ha, h2⟩
   have node {op : Op} {name : String} (h : run (.node op name k :: tasks) (is.reverse ++ done) b = .ok R) :
       ∃ i b1, Does [.node op name k] is.reverse b [i] b1 ∧ Goes real scope n top items b b1 ∧ Valid b1 i := by
@@ -532,7 +535,7 @@ theorem reads_any (hw : Bodies real n top) (t : Eremos.Sexp) : ReadsAny real sco
       ∃ i b1, Does [.read t l] [] b [i] b1 ∧ Goes real scope n top items b b1 ∧ Valid b1 i := by
     obtain ⟨h1, h2⟩ := hm.after ha.good (by simp) h1
     exact ⟨_, b1, .now h0, h1.goes ha, h2⟩
-  cases start_ok (Within.simple ha) h1 with
+  cases start_ok ha.checking h1 with
   | numeral h2 =>
     split at h2
     · exact node keeps_real h2 h1
@@ -545,7 +548,7 @@ theorem reads_any (hw : Bodies real n top) (t : Eremos.Sexp) : ReadsAny real sco
   | bits _ hm => exact node keeps_word hm h1
   | decimal _ _ hm => exact node keeps_real hm h1
   | word _ hm => exact node keeps_word hm h1
-  | char hm => exact node keeps_text hm h1
+  | char _ hm => exact node keeps_text hm h1
   | @letE bs body hn =>
     have hm : bs.map (fun x => Task.read x.2 l) = (bs.map (·.2)).map (.read · l) := by simp
     dsimp only at h
@@ -563,7 +566,7 @@ theorem reads_any (hw : Bodies real n top) (t : Eremos.Sexp) : ReadsAny real sco
   | note =>
     obtain ⟨i, b2, h2, h3⟩ := ih _ (by simp; omega) ha hl hd h
     exact ⟨i, b2, .later h1 h2, h3⟩
-  | named hl' hd' _ =>
+  | named hl' hd' =>
     rcases hd with hd | hd
     · exact absurd hd' hd
     · rw [hl'] at hd

@@ -531,7 +531,7 @@ theorem reads_rows {scope : SortScope} {n : Nat} {names : List String} {b : Buil
       obtain ⟨xs, cs, h8, h9, h10, -⟩ := readConstructors_ok hs hn hp h7
       exact ⟨(r.1, cs) :: rs, .cons ⟨rfl, xs, h8, h9⟩ h5, .cons ⟨by rw [h3]; exact h.1, h10⟩ h6⟩
 
-theorem fields_bars : ∀ {xs : List Sexp} {fs : List (String × Sexp)}, rawFields xs = some fs → (∀ x ∈ xs, Barless x) →
+theorem fields_bars : ∀ {xs : List Sexp} {fs : List (String × Sexp)}, rawFields xs = some fs → (∀ x ∈ xs, ProperNames x) →
     ∀ f ∈ fs, ∀ s, atomOf f.1.toList = .symbol s → Name s
   | [], fs, h, _ => by
     obtain rfl := Option.some.inj h
@@ -550,7 +550,7 @@ theorem fields_bars : ∀ {xs : List Sexp} {fs : List (String × Sexp)}, rawFiel
     · contradiction
 
 theorem constructors_bars : ∀ {xs : List Sexp} {cs : List RawConstructor}, rawConstructors xs = some cs →
-    (∀ x ∈ xs, Barless x) → ∀ c ∈ cs, (∀ s, atomOf c.1.toList = .symbol s → Name s) ∧
+    (∀ x ∈ xs, ProperNames x) → ∀ c ∈ cs, (∀ s, atomOf c.1.toList = .symbol s → Name s) ∧
       ∀ f ∈ c.2, ∀ s, atomOf f.1.toList = .symbol s → Name s
   | [], cs, h, _ => by
     obtain rfl := Option.some.inj h
@@ -576,7 +576,7 @@ theorem datatypes_ok {real : Bool} {scope : SortScope} {n k : Nat} {items : List
     {raws : List (String × Sexp)} {ds : List (String × Eremos.Sexp)} {u : Unit}
     (ha : Agree real scope n items b) (hx : ∀ rs, List.Forall₂ IsRaw raws rs → rawBlock x = some rs)
     (hc : SmtLib.Syntax.command x = some c) (h : ReadsFrom EremosTheories.naming real scope n k items (c :: cs) p)
-    (hr : List.Forall₂ SameEntry raws ds) (hp : ∀ d ∈ ds, PlainName d.1) (hb : ∀ r ∈ raws, Barless r.2)
+    (hr : List.Forall₂ SameEntry raws ds) (hp : ∀ d ∈ ds, PlainName d.1) (hb : ∀ r ∈ raws, ProperNames r.2)
     (hd : Eremos.Reader.declareDatatypes ds b = .ok (u, b')) :
     ∃ scope' items', ReadsFrom EremosTheories.naming real scope' n k items' cs p ∧
       Agree real scope' n items' b' ∧ b'.nodes = b.nodes ∧ b'.scopes = b.scopes := by

@@ -95,7 +95,8 @@ probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
 The first run compiles the proofs, which can take a few minutes. Later runs reuse them.
 
 The same reader checks answers of [Eremos](docs/spec.md#eremos) about Booleans,
-integers, reals, bit-vectors, arrays, datatypes, declared sorts, functions and quantifiers.
+integers, reals, bit-vectors, strings, regular expressions, arrays, datatypes, declared sorts,
+functions and quantifiers.
 
 ```sh
 probes/eremos/run.sh /path/to/eremos/verification solve problem.smt2

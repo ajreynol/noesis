@@ -14,7 +14,8 @@ each kind of failure.
 
 Only problems that cvc5 accepts in safe mode count, with one query, no `push`, `pop` or `reset`,
 and one expected answer of `sat` or `unsat`. The answer comes from an `; EXPECT:` line, as in cvc5's regressions, or else
-from `:status`. Options that a cvc5 regression gives on its `COMMAND-LINE` are not used.
+from `:status`. Options that a cvc5 regression gives on its `COMMAND-LINE` are not used. The answer of a file
+that sets `strings-alpha-card` is not checked, since that option gives cvc5 an alphabet that is not SMT-LIB's.
 """
 
 import argparse
@@ -35,6 +36,7 @@ LARGEST = 300_000  # bytes in a problem file
 STACK = 200_000  # kB for a Lean process, since long terms need deep recursion
 START = 120  # seconds for a Lean process to load its modules
 SAT = "`sat`, unlike the file's answer"
+ALPHABET = 'strings-alpha-card'  # a cvc5 option that makes the alphabet smaller than SMT-LIB's
 SAFE = ['--safe-mode=safe', '--dump-proofs', '--dag-thresh=0', '--proof-print-reference']
 
 
@@ -285,7 +287,7 @@ def readings(name, program, problems, options):
         cause = cause[0].removeprefix(f'{name} cannot read this problem: ') if cause else ''
         return names.get(result, result), cause
 
-    wrong = 0
+    wrong, other = 0, 0
     with Pool(program, options) as pool:
         results = each(read, problems, options, 'readings')
         table('files', (r for r, _ in results.values()), names.values())
@@ -299,8 +301,13 @@ def readings(name, program, problems, options):
             results.update(answers)
             for path, (answer, _) in answers.items():
                 if answer in ('sat', 'unsat') and answer != problems[path]:
+                    if ALPHABET in path.read_text(encoding='utf-8'):
+                        other += 1
+                        continue
                     wrong += 1
                     print(f'\n**{path} should be {problems[path]}, not {answer}.**')
+            if other:
+                print(f"\n{other} files have another answer because of `{ALPHABET}`.")
     finish(results, options)
     if wrong:
         sys.exit(1)

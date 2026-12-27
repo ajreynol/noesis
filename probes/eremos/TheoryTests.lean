@@ -48,7 +48,6 @@ private def unsatCases : List (String × String) := [
     (assert (let ((y x)) (and (distinct {nine} y) (= x 4))))"),
   ("ten distinct integers and reals", s!"(declare-const x Real) (declare-const p Bool)
     (assert (=> p (distinct {nine} x))) (assert (= x 4)) (assert p)"),
-  -- Its definition is not covered, so this compares the terms.
   ("ten distinct numbers below a quantifier and not", s!"(define-fun f ((x Int)) Bool (distinct {nine} x))
     (assert (forall ((x Int)) (f x))) (assert (f 4))"),
   ("ten distinct terms of a declared sort", s!"{tenConstants} (assert (distinct {ten})) (assert (= a j))"),
@@ -154,7 +153,40 @@ private def unsatCases : List (String × String) := [
   ("a declared name of an operator after `as`",
     "(declare-const seq.empty String) (assert (distinct (as seq.empty String) \"a\"))
     (assert (distinct seq.empty \"a\")) (assert (= (as seq.empty String) \"a\"))"),
-  ("a defined name after `as`", "(define-fun c () Int 3) (assert (distinct (as c Int) 3))")]
+  ("a defined name after `as`", "(define-fun c () Int 3) (assert (distinct (as c Int) 3))"),
+  ("operators on strings that are known",
+    "(assert (or (distinct (str.++ \"a\" \"\" \"bc\") \"abc\") (distinct (str.len \"abc\") 3) (distinct (str.at \"abc\" 1) \"b\")
+      (distinct (str.substr \"abcd\" 1 2) \"bc\") (not (str.prefixof \"a\" \"ab\")) (not (str.suffixof \"b\" \"ab\"))
+      (not (str.contains \"abc\" \"bc\")) (distinct (str.indexof \"abcb\" \"b\" 2) 3)
+      (distinct (str.replace \"aab\" \"a\" \"c\") \"cab\") (distinct (str.replace_all \"aab\" \"a\" \"c\") \"ccb\")))"),
+  ("strings and numbers",
+    "(assert (or (distinct (str.to_code \"a\") 97) (distinct (str.from_code 98) \"b\") (distinct (str.to_int \"12\") 12)
+      (distinct (str.from_int 7) \"7\") (str.is_digit \"a\") (not (str.is_digit \"5\")) (distinct (_ char #x61) \"a\")))"),
+  ("the order of strings",
+    "(assert (or (not (str.< \"a\" \"ab\")) (str.< \"a\" \"a\") (not (str.<= \"a\" \"a\")) (str.<= \"b\" \"ab\")))"),
+  ("a string that is not known",
+    "(declare-const x String) (declare-const y String) (assert (= (str.++ x \"a\" y) \"ba\")) (assert (distinct x \"b\"))"),
+  ("operators on a string that is not known",
+    "(declare-const x String) (assert (= x \"ab\")) (assert (or (distinct (str.at x 1) \"b\") (not (str.prefixof \"a\" x)) (not (str.suffixof \"b\" x)) (str.is_digit x) (str.<= x \"aa\")))"),
+  ("a function on strings",
+    "(define-fun f ((x String)) String (str.++ x \"a\")) (assert (= (f \"b\") (f \"c\")))"),
+  ("all strings",
+    "(assert (forall ((x String)) (= (str.len x) 0)))"),
+  ("regular expressions",
+    "(assert (or (not (str.in_re \"aab\" (re.++ (re.* (str.to_re \"a\")) (re.range \"b\" \"c\")))) (str.in_re \"\" (re.+ re.allchar))
+      (not (str.in_re \"\" (re.opt re.none))) (str.in_re \"a\" (re.comp re.all)) (str.in_re \"a\" (re.diff re.all (str.to_re \"a\")))
+      (not (str.in_re \"a\" (re.inter re.all (re.union re.none (str.to_re \"a\")))))))"),
+  ("a regular expression in a string",
+    "(assert (or (distinct (str.indexof_re \"aab\" (str.to_re \"b\") 0) 2) (distinct (str.replace_re \"aab\" (re.+ (str.to_re \"a\")) \"c\") \"cab\")
+      (distinct (str.replace_re_all \"aab\" (str.to_re \"a\") \"c\") \"ccb\")))"),
+  ("repeated regular expressions",
+    "(assert (or (not (str.in_re \"aa\" ((_ re.^ 2) (str.to_re \"a\")))) (str.in_re \"aaa\" ((_ re.loop 1 2) (str.to_re \"a\")))))"),
+  ("names of regular expressions",
+    "(define-fun r () RegLan (re.* (str.to_re \"ab\"))) (declare-const x String) (assert (let ((s (re.++ r r))) (str.in_re x s))) (assert (= x \"aba\"))"),
+  ("equal regular expressions",
+    "(define-fun r () RegLan (re.++ (str.to_re \"a\") re.allchar)) (assert (not (= r r (re.++ (str.to_re \"a\") re.allchar))))"),
+  ("the same regular expression",
+    "(assert (distinct re.allchar re.allchar))")]
 
 private def satCases : List (String × String) := [
   ("no assertions", ""),
@@ -169,7 +201,13 @@ private def satCases : List (String × String) := [
   ("bit-vectors", "(declare-const x (_ BitVec 4)) (assert (= (bvmul x #x3) #x1))"),
   ("overflow", "(declare-const x (_ BitVec 4)) (assert (bvslt (bvadd x #x1) x))"),
   ("different arrays", "(declare-const a (Array Int Int)) (declare-const b (Array Int Int))
-    (assert (distinct a b)) (assert (= (select a 0) (select b 0)))")]
+    (assert (distinct a b)) (assert (= (select a 0) (select b 0)))"),
+  ("strings",
+    "(declare-const x String) (assert (= (str.len x) 2)) (assert (str.contains x \"b\"))"),
+  ("a regular expression",
+    "(declare-const x String) (assert (str.in_re x (re.+ (re.range \"a\" \"c\")))) (assert (distinct x \"a\" \"b\" \"c\"))"),
+  ("parts of a string",
+    "(declare-const x String) (declare-const y String) (assert (= (str.++ x y) \"ab\")) (assert (distinct x \"\" \"ab\"))")]
 
 /-- `(or (or ... p))`, which Eremos reads as a term of size 2 ^ n. -/
 private def nested (n : Nat) : String :=
@@ -206,6 +244,12 @@ private def refused : List (String × String × String) := [
     "(define-fun f ((x Int)) Int (+ x y)) (declare-const y Int) (assert (= (f 1) y))"),
   ("Eremos cannot", "a function that is not used has a wrong sort",
     "(define-fun f ((x Int)) Bool x) (assert false)"),
+  ("Eremos cannot", "a regular expression that depends on a term",
+    "(declare-const x String) (assert (str.in_re \"a\" (str.to_re x)))"),
+  ("Eremos cannot", "`distinct` with three regular expressions", "(assert (distinct re.none re.all re.allchar))"),
+  -- Eremos reads the name `re.none` as the assertion that has it.
+  ("differently", "`:named` hides a regular expression",
+    "(assert (! (= 1 2) :named re.none)) (assert (= re.none re.none))"),
   ("Eremos cannot", "a quoted command", "(|assert| false)"),
   ("Eremos cannot", "a numeral with an underscore", "(assert (= (_ bv1_0 8) #x0a))"),
   ("Eremos cannot", "a sequence", "(declare-const x (Seq Int)) (assert (distinct x x))"),

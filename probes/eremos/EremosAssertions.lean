@@ -16,7 +16,7 @@ open Eremos (Node Op Srt Builder ReadM Global Item Locals)
 open Eremos.Reader (Task start run)
 open SmtLib (symbolName numeralValue literalValue)
 open SmtLib.Syntax (SortScope SortedVar Expr)
-open EremosNames (Top Within Agree SameName Barless)
+open EremosNames (Top Within Agree SameName ProperNames)
 open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
 open EremosSorts (atomOf_symbol atomOf_numeral ofSexp_reserved)
 open ReaderSyntax
@@ -28,27 +28,31 @@ attribute [local instance] EremosWords.style
 variable {real : Bool} {scope : SortScope} {n : Nat} {top : Top} {items : List (String × LogosTheories.Item)}
 
 /-- A term with `:named` gives its name to Eremos, and none to Noesis. -/
-theorem Within.named {b : Builder} {s : String} {i : Nat} (h : Within real scope n top items b) (hs : Name s)
-    (ht : Eremos.Reader.isTheorySymbol s = false) (hg : b.globals[s]? = none)
-       (hi : i < b.nodes.size) :
-    Within real scope n top items { b with globals := b.globals.insert s (.term i) } := by
-  have one : ∀ {x : String} {g : Global}, [(s, Global.term i)].lookup x = some g → x = s ∧ g = .term i := by
+theorem Within.named {b : Builder} {s : String} {j : Item} (h : Within real scope n top items b) (hs : Name s)
+    (ht : Eremos.Reader.isTheorySymbol s = false) (hc : Eremos.Reader.textConstant? s = none)
+    (hg : b.globals[s]? = none) (hj : Valid b j) :
+    Within real scope n top items { b with globals := b.globals.insert s (EremosNodes.named j) } := by
+  have one : ∀ {x : String} {g : Global}, [(s, EremosNodes.named j)].lookup x = some g → x = s ∧ g = EremosNodes.named j := by
     intro x g hx
     rw [List.lookup_cons] at hx
     split at hx
     · rename_i he
       exact ⟨eq_of_beq he, (Option.some.inj hx).symm⟩
     · contradiction
-  exact h.add (new := []) (.single hs ht (by simp) (.named hi) (by simp))
+  have same : SameName real top.items { b with globals := b.globals.insert s (EremosNodes.named j) } s none (EremosNodes.named j) := by
+    cases j with
+    | term i => exact .named (by simpa [Valid, itemNodes] using hj) hc
+    | regex => exact .namedRegex hc
+  exact h.add (new := []) (.single hs ht (by cases j <;> simp [EremosNodes.named]) same (by simp))
     (fun x g hx => by rw [(one hx).1]; exact h.known s hs hg)
     EremosNames.insert_lookup ⟨h.good.1, h.good.2, h.good.3, h.good.4, h.good.5⟩
     ⟨h.count, h.sameSorts, h.theorySorts⟩ rfl rfl rfl rfl rfl (.refl _) (fun _ _ _ h => h) (Nat.le_refl _)
-    fun x ps r t k hx => by cases (one hx).2
+    fun x ps r t k hx => by have := (one hx).2; cases j <;> cases this
 
 /-- A quantifier's patterns do not matter to Noesis. -/
 theorem split_term {x : Sexp} {t' : Eremos.Sexp} {ps : List (List Eremos.Sexp)} {F : Expr}
     (h : Eremos.Reader.splitPatterns (ofSexp x) = (t', ps)) (hF : SmtLib.Syntax.term x = some F) :
-    ∃ y, ofSexp y = t' ∧ SmtLib.Syntax.term y = some F ∧ sizeOf y ≤ sizeOf x ∧ (Barless x → Barless y) := by
+    ∃ y, ofSexp y = t' ∧ SmtLib.Syntax.term y = some F ∧ sizeOf y ≤ sizeOf x ∧ (ProperNames x → ProperNames y) := by
   unfold Eremos.Reader.splitPatterns at h
   split at h
   · rename_i t as hx
@@ -77,16 +81,16 @@ theorem read_quantifier {exist : Bool} {sc : Scope} {vs : List SortedVar} {G : E
     exact ⟨r', h1, rfl⟩
 
 /-- **Where Noesis reads a term and Eremos does too, it is the same term.** -/
-theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : ReadsSame real scope n top items x := by
+theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : ProperNames x) : ReadsSame real scope n top items x := by
   induction hz : sizeOf x using Nat.strongRecOn generalizing x with
   | ind k ih =>
   subst hz
-  replace ih : ∀ u, sizeOf u < sizeOf x → Barless u → ReadsSame real scope n top items u :=
+  replace ih : ∀ u, sizeOf u < sizeOf x → ProperNames u → ReadsSame real scope n top items u :=
     fun u hu hb => ih _ hu u hb rfl
   intro sc l b tasks done R r ha hs hm h
   obtain ⟨F, F', hF, he, hr⟩ := hm
   obtain ⟨q, b1, h1, h'⟩ := run_read h
-  have st := start_ok (Within.simple ha) h1
+  have st := start_ok ha.checking h1
   clear h1 h
   rename' h' => h
   generalize ht : ofSexp x = t at st
@@ -107,7 +111,7 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
       obtain rfl : F' = .atom a := by simpa using hF'
       simp only [LogosTheories.read, LogosTheories.readAtom, hn, Option.some.injEq] at hr
       subst hr
-      exact node (mkInt_ok ha.good h1) h fun _ hi => ⟨_, _, rfl, hi, rfl⟩
+      exact node (mkInt_ok ha.good h1) h fun _ hi => .term hi rfl
     | true =>
       obtain ⟨hn', hs', d, hd, hv⟩ := numeral_point hn
       obtain rfl : F' = .atom (a ++ ".0") := by simpa [hn] using hF'
@@ -115,7 +119,7 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
       cases hd.symm.trans hv'
       cases ht'
       rw [hv]
-      exact node (mkReal_ok ha.good h1) h fun _ hi => ⟨_, _, rfl, hi, rfl⟩
+      exact node (mkReal_ok ha.good h1) h fun _ hi => .term hi rfl
   | @symbol s j _ h1 =>
     obtain ⟨a, rfl, hat⟩ := ofSexp_atom ht (by simp)
     have hn := numeral_none hat (by simp)
@@ -221,12 +225,15 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
       exact ⟨m, h⟩
     · intro t' h'
       exact (Option.some.inj h').symm
-  | char h2 =>
+  | char hp h2 =>
     obtain ⟨us, rfl, hus⟩ := ofSexp_list ht
     obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
-    obtain ⟨g, us, rfl, hg, hus⟩ := ofSexps_cons hus
+    obtain ⟨g, us, rfl, hg, hzs⟩ := ofSexps_cons hus
     obtain rfl := ofSexp_reserved hu
+    obtain ⟨z, vs, rfl, hz, hnil⟩ := ofSexps_cons hzs
+    obtain rfl := ofSexps_nil hnil
     obtain ⟨a, rfl, hat⟩ := ofSexp_atom hg (by simp)
+    obtain ⟨e, rfl, hz⟩ := ofSexp_atom hz (by simp)
     obtain ⟨is, rfl, hsym, his⟩ := term_index hF
     obtain ⟨-, hname⟩ := name_ok hat hsym
     obtain ⟨es', rfl, hes⟩ := expands_indexed he
@@ -235,8 +242,21 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
     simp only [LogosTheories.read, LogosTheories.readAll, hd, Option.bind_eq_bind, Option.bind_some,
       Option.bind_none, Option.bind_eq_some_iff] at hr
     obtain ⟨g, hg, hr⟩ := hr
-    rw [show LogosTheories.Dialect.indexedBuilder a is = none from char_builder hname] at hg
-    contradiction
+    simp only [List.mapM_cons, List.mapM_nil, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at his
+    obtain ⟨i, h1, _, rfl, rfl⟩ := his
+    obtain ⟨c, hc, rfl⟩ : ∃ c, LogosTheories.charConstant [i] = some c ∧
+        LogosTheories.constantTerm (.String [c]) = g := by
+      have hg : EremosTerms.indexedBuilder a [i] = some g := hg
+      simp only [EremosTerms.indexedBuilder, hname, Option.bind_eq_bind, Option.bind_some] at hg
+      exact Option.map_eq_some_iff.mp hg
+    obtain rfl := char_index h1 hz hp hc
+    obtain ⟨s, h4, h5⟩ := mkText_ok ha.good h2
+    refine node ⟨h4, h5⟩ h fun hb hi => build_shows (fun M => ?_) hr hb (by simp) hi ?_
+    · obtain ⟨m, -, h⟩ := LogosTheories.Dialect.indexedBuilder_agrees hg M
+      exact ⟨m, h⟩
+    · intro t' h'
+      exact (Option.some.inj h').symm
   | @letE bs body hn =>
     obtain ⟨us, rfl, hus⟩ := ofSexp_list ht
     obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
@@ -269,7 +289,7 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
     obtain ⟨y, us, rfl, rfl, hus⟩ := ofSexps_cons hus
     obtain rfl := ofSexp_reserved hu
     exact ih y (by simp; omega) (hbar.mem (by simp)) ha hs ⟨F, F', term_note hF, he, hr⟩ h
-  | @named _ as s hl hd hmem =>
+  | @named _ as s hl hd hmem hshown =>
     obtain ⟨us, rfl, hus⟩ := ofSexp_list ht
     obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
     obtain ⟨y, us, rfl, rfl, has⟩ := ofSexps_cons hus
@@ -282,10 +302,14 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
       obtain ⟨u, hu, hs⟩ := List.mem_map.mp hmem
       obtain ⟨a, rfl, hat⟩ := ofSexp_atom hs (by simp)
       exact (hbar.mem (by simp [hu])).symbol hat
-    obtain ⟨i, s, rfl, hi, hsort⟩ := hj
-    refine ⟨_, _, h3, ⟨Within.named hg.1 hname h1 h2 (hg.1.good.size ▸ hi.lt), ⟨hg.2.nodes, hg.2.sorts, hg.2.scopes⟩⟩,
-      i, s, rfl, ?_, hsort⟩
-    exact ⟨hi.sort, hi.term⟩
+    have hc := hshown (by
+      have := hbar.shown
+      simp only [ofSexp, ofSexps, EremosNames.hides, EremosNames.hidesAny, Bool.or_eq_false_iff] at this
+      exact has ▸ this.2.2)
+    refine ⟨_, _, h3, ⟨Within.named hg.1 hname h1 hc h2 (hj.valid hg.1.good), ⟨hg.2.nodes, hg.2.sorts, hg.2.scopes⟩⟩, ?_⟩
+    cases hj with
+    | term hi hsort => exact .term ⟨hi.sort, hi.term⟩ hsort
+    | regex h hs => exact .regex h hs
   | @quantifier exist xs body body' ps l' Ts _ hn hx hp =>
     obtain ⟨us, rfl, hus⟩ := ofSexp_list ht
     obtain ⟨u, us, rfl, hu, hus⟩ := ofSexps_cons hus
@@ -324,8 +348,8 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
       run_quantify (by simpa [List.length_flatten] using hk) h
     rw [List.reverse_reverse] at hts
     have hts := valid_terms hts hvalid
-    obtain ⟨_, srt, ha', hi, hsrt⟩ := hj.after hg2.1.good hg3.2
-    cases ha'
+    have hj := hj.after hg2.1.good hg3.2
+    cases hj with | @term _ srt _ hi hsrt =>
     have hsb : srt = .bool := by
       rw [hbool] at hsrt
       cases srt <;> first | rfl | (simp [Srt.toSmt] at hsrt)
@@ -338,7 +362,7 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
         obtain ⟨rfl, rfl⟩ := pure_ok.mp h3
         exact ⟨.refl hg.1.good, hi⟩
     obtain ⟨h7, h8⟩ := close_term h5.good h6 (h5.lt hts) h4
-    refine ⟨_, b5, h, hg.trans ((h5.trans h7).goes hg.1), k, .bool, rfl, ?_, ?_⟩
+    refine ⟨_, b5, h, hg.trans ((h5.trans h7).goes hg.1), .term (s := .bool) ?_ ?_⟩
     · dsimp only at h8
       rw [← hterm] at h8
       cases exist <;> exact h8
@@ -358,7 +382,7 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
     dsimp only at h
     -- Eremos reads the name, and then checks the sort.
     obtain ⟨q, b2, h1, h'⟩ := run_read h
-    have st := start_ok (Within.simple ha) h1
+    have st := start_ok ha.checking h1
     cases st with | @symbol _ j _ h1 =>
     obtain ⟨-, -, -, h⟩ := run_sort h'
     obtain ⟨hg, hj⟩ := ascribed_shows ha hs hname ((hbar.mem (by simp)).atom hname) h1 hr
@@ -397,10 +421,10 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
     obtain ⟨j, b2, h, hg2, hj⟩ := ih y (by simp; omega) (hbar.mem (by simp)) ha hs ⟨G, G', hG, hG', hr1⟩ h
     obtain ⟨js, i, b3, hj', h3, h⟩ := run_node h
     have hty := hj.typed hg2.1.good
-    obtain ⟨i', srt, rfl, hi, hsrt⟩ := hj
-    obtain rfl : js = [i'] := by
+    obtain ⟨i', rfl, rfl⟩ : ∃ i', js = [i'] ∧ j = .term i' := by
       rcases js with _ | ⟨a, _ | ⟨b, js⟩⟩ <;> simp at hj' ⊢
-      exact hj'.symm
+      exact hj'
+    cases hj with | term hi hsrt =>
     obtain ⟨h5, h6⟩ := datatype_shows (same_test d c) hg2.1.good (.cons hi .nil) (by simp [sorts, hsrt]) rfl
       (by simpa using hty) hr h3
     exact ⟨_, b3, h, hg2.trans (h5.goes hg2.1), h6⟩
@@ -426,20 +450,21 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
       Option.bind_none, Option.bind_eq_some_iff, Option.some.injEq] at hr
     obtain ⟨_, ⟨r1, hr1, rfl⟩, g, hg, hr⟩ := hr
     obtain ⟨j, b2, h, hg2, hj⟩ := ih y (by simp; omega) (hbar.mem (by simp)) ha hs ⟨G, G', hG, hG', hr1⟩ h
-    rcases run_indexed h with ⟨i, k, b3, rfl, h3, h⟩ | ⟨e, _, rfl, -⟩
-    · obtain ⟨_, srt, hi', hi, hsrt⟩ := id hj
-      cases hi'
+    have hty : ∀ r' ∈ [r1], __smtx_typeof r'.term = r'.sort := by
+      intro r' hr'
+      obtain rfl := List.mem_singleton.mp hr'
+      exact hj.typed hg2.1.good
+    have hbuilds : ∀ M, ∃ m, LogosTheories.Builds M m g := fun M =>
+      let ⟨m, _, h⟩ := LogosTheories.Dialect.indexedBuilder_agrees hg M
+      ⟨m, h⟩
+    rcases run_indexed h with ⟨i, k, b3, rfl, h3, h⟩ | ⟨e, s, rfl, hloop, h⟩
+    · cases hj with | term hi hsrt =>
       obtain ⟨srt', t', h4, h5, h6⟩ := indexed_fits hg2.1.good hi (indices_ok his hns) hname hg h3
-      refine ⟨_, b3, h, hg2.trans (h5.goes hg2.1), build_shows (fun M => ?_) hr h5.good ?_ h6 ?_⟩
-      · obtain ⟨m, -, h⟩ := LogosTheories.Dialect.indexedBuilder_agrees hg M
-        exact ⟨m, h⟩
-      · intro r' hr'
-        obtain rfl := List.mem_singleton.mp hr'
-        exact hj.typed hg2.1.good
-      · intro t'' h''
-        exact h4 t'' (by simpa [hsrt] using h'')
-    · obtain ⟨_, _, h', -⟩ := hj
-      contradiction
+      refine ⟨_, b3, h, hg2.trans (h5.goes hg2.1), build_shows hbuilds hr h5.good hty h6 fun t'' h'' => ?_⟩
+      exact h4 t'' (by simpa [hsrt] using h'')
+    · cases hj with | regex h1 h2 =>
+      exact ⟨_, b2, h, hg2, build_item hbuilds hr hg2.1.good hty fun t ht =>
+        loop_item hname (indices_ok his hns) hg h1 hloop ht⟩
   | @app s args task hn hl happ =>
     obtain ⟨us, rfl, hus⟩ := ofSexp_list ht
     obtain ⟨u, ys, rfl, hu, rfl⟩ := ofSexps_cons hus
@@ -461,7 +486,7 @@ theorem reads_same (hw : Bodies real n top) (x : Sexp) (hbar : Barless x) : Read
 
 /-- **The bodies of functions are read alike.** A body uses only functions defined before it. -/
 theorem bodies_same (items : List (String × LogosTheories.Item)) (level : Nat) : Bodies real n ⟨items, level⟩ := by
-  suffices h : ∀ (k : Nat) (scope : SortScope) (items0 : List (String × LogosTheories.Item)) (x : Sexp), Barless x →
+  suffices h : ∀ (k : Nat) (scope : SortScope) (items0 : List (String × LogosTheories.Item)) (x : Sexp), ProperNames x →
       Reads real scope n ⟨items, k⟩ items0 x from fun k _ => h k
   intro k
   induction k using Nat.strongRecOn with
@@ -568,7 +593,7 @@ theorem shows_typed {b : Builder} {is : List Item} {rs : List Read}
 
 /-- **An assertion that both read has the same term.** -/
 theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a : Nat}
-    (ha : Agree real scope n items b) (hbar : Barless x)
+    (ha : Agree real scope n items b) (hbar : ProperNames x)
     (hd : ¬NotedDistinct x) (hF : SmtLib.Syntax.term x = some F) (he : ExpandsTerm real scope F F')
     (hr : LogosTheories.readAssertion { items } F' = some r)
     (h : Eremos.Reader.readAssertion (ofSexp x) b = .ok (a, b')) :
@@ -581,9 +606,11 @@ theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a :
         | .regex _ => Eremos.Reader.malformed "a regular expression where a term is expected") b1 =
             .ok (a, b')) :
       Agree real scope n items b' ∧ Adds b b' ∧ a < b'.nodes.size ∧ term b'.nodes a = r.term := by
-    obtain ⟨i, s, rfl, hi, -⟩ := hj
-    obtain ⟨rfl, rfl⟩ := pure_ok.mp h
-    exact ⟨hg.agree, hg.2, hg.1.good.size ▸ hi.lt, hi.term⟩
+    cases hj with
+    | term hi =>
+      obtain ⟨rfl, rfl⟩ := pure_ok.mp h
+      exact ⟨hg.agree, hg.2, hg.1.good.size ▸ hi.lt, hi.term⟩
+    | regex => exact (malformed_ok.mp h).elim
   generalize hx : ofSexp x = e at h
   unfold Eremos.Reader.readAssertion at h
   split at h
@@ -607,18 +634,17 @@ theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a :
     have hm := means_all hes hes' hrs
     obtain ⟨is, b2, h1, hg1, hi⟩ := reads_shown (fun y hy => reads_same hbodies y (hbar.mem (.tail _ hy))) ha start hm h1
     obtain ⟨is', i, b3, h2, h3, h5⟩ := run_distinct h1
-    obtain ⟨js', xs, rfl, hj, hsorts, hterms⟩ := shows_all hi
-    have hlen : js'.length = ys.length := by
-      have := hi.length_eq.trans hm.length_eq.symm
-      simpa using this
-    have h3le : 3 ≤ js'.length := by
+    have hlen : is.length = ys.length := hi.length_eq.trans hm.length_eq.symm
+    rw [List.append_nil, List.take_of_length_le (by simp [hlen]), List.reverse_reverse] at h2
+    subst h2
+    obtain ⟨xs, hj, hsorts, hterms⟩ := shows_all hi
+    rw [List.length_map] at hlen
+    have h3le : 3 ≤ is'.length := by
       rw [hlen]
       have := congrArg List.length hys
       rw [ofSexps_eq] at this
       simp at this
       omega
-    rw [List.append_nil, List.take_of_length_le (by simp [hlen]), List.reverse_reverse] at h2
-    obtain rfl : js' = is' := List.map_injective_iff.mpr (fun _ _ h => by cases h; rfl) h2
     obtain ⟨s, t', h6, h7, h8⟩ := mkAllDistinct_ok hg1.1.good hj h3le (by decide) h3
     rw [List.append_nil, List.drop_of_length_le (by simp [hlen]), run] at h5
     obtain ⟨rfl, rfl⟩ := pure_ok.mp h5

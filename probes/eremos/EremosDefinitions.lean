@@ -18,7 +18,7 @@ open Eremos (Node Op Srt Builder ReadM Global Item Locals)
 open Eremos.Reader (Task run)
 open SmtLib (symbolName)
 open SmtLib.Syntax (SortScope SortExpr SortedVar Expr)
-open EremosNames (Agree SameName NewNames Barless checkFresh_ok insert_lookup)
+open EremosNames (Agree SameName NewNames ProperNames checkFresh_ok insert_lookup)
 open EremosLexer (ofSexp ofSexps)
 open ReaderSyntax
 open EremosSyntax
@@ -43,7 +43,8 @@ theorem checkBody_same {x : String} {params : List (String × Srt)} {result : Sr
 theorem define_parts {x : String} {ps : List Eremos.Sexp} {srt body : Eremos.Sexp} {b b' : Builder} {u : Unit}
     (h : Eremos.Reader.define x ps srt body b = .ok (u, b')) :
     Eremos.Reader.isTheorySymbol x = false ∧ b.globals[x]? = none ∧
-      ((ps = [] ∧ ∃ r, Eremos.Reader.readRegex body b = .ok r) ∨
+      ((ps = [] ∧ srt = .symbol "RegLan" ∧ ∃ e b1, Eremos.Reader.readRegex body b = .ok (e, b1) ∧
+          b' = { b1 with globals := b1.globals.insert x (.regex e) }) ∨
         ∃ result, Eremos.Reader.readSort srt b = .ok (result, b) ∧
           ((ps = [] ∧ ∃ i b1, Eremos.Reader.readTerm body result b = .ok (i, b1) ∧
               b' = { b1 with globals := b1.globals.insert x (.term i) }) ∨
@@ -112,16 +113,16 @@ theorem define_parts {x : String} {ps : List Eremos.Sexp} {srt body : Eremos.Sex
   dsimp only at h2
   generalize hq : (srt, ps) = q at h2
   split at h2
-  · obtain ⟨-, rfl⟩ := Prod.mk.inj hq
-    obtain ⟨r, b2, h3, -⟩ := bind_ok.mp h2
-    exact .inl ⟨rfl, _, h3⟩
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj hq
+    obtain ⟨r, b2, h3, h4⟩ := bind_ok.mp h2
+    exact .inl ⟨rfl, rfl, r, b2, h3, (modify_ok.mp h4).symm⟩
   · exact .inr (regular h2)
 
 variable {real : Bool} {scope : SortScope} {n : Nat} {items : List (String × LogosTheories.Item)}
 
 /-- **Both read the same parameters.** -/
 theorem params_ok {b : Builder} (hr : Agree real scope n items b) : ∀ {xs : List Sexp} {vs vs' : List SortedVar}
-    {names : List String} {Ts : List SmtType} {params : List (String × Srt)}, (∀ x ∈ xs, Barless x) →
+    {names : List String} {Ts : List SmtType} {params : List (String × Srt)}, (∀ x ∈ xs, ProperNames x) →
     xs.mapM SmtLib.Syntax.sortedVar = some vs → ExpandsVars scope vs vs' → SmtLib.paramNames vs' = some names →
     (vs'.map (·.2)).mapM LogosTheories.sort = some Ts → List.Forall₂ (IsParam b) (xs.map ofSexp) params →
     names = params.map (·.1) ∧ Ts = params.map (·.2.toSmt) ∧ ∀ p ∈ params, Name p.1
@@ -170,8 +171,8 @@ theorem define_ok {b b' : Builder} {x : String} {ps : List Sexp} {y z : Sexp} {v
     {s s' : SortExpr} {F F' : Expr} {names : List String} {Ts : List SmtType} {T : SmtType} {item : LogosTheories.Item}
     {u : Unit} (hr : Agree real scope n items b) (hx : Name x) (hvs : ps.mapM SmtLib.Syntax.sortedVar = some vs)
     (hes : ExpandsVars scope vs vs') (hy : SmtLib.Syntax.sort y = some s) (he : Expands scope s s')
-    (hz : SmtLib.Syntax.term z = some F) (hF : ExpandsTerm real scope F F') (hbar : Barless z)
-    (hps : ∀ p ∈ ps, Barless p) (hnames : SmtLib.paramNames vs' = some names)
+    (hz : SmtLib.Syntax.term z = some F) (hF : ExpandsTerm real scope F F') (hbar : ProperNames z)
+    (hps : ∀ p ∈ ps, ProperNames p) (hnames : SmtLib.paramNames vs' = some names)
     (hTs : (vs'.map (·.2)).mapM LogosTheories.sort = some Ts) (hT : LogosTheories.sort s' = some T)
     (hi : readFunction items names Ts T F' = some item)
     (h : Eremos.Reader.define x (ps.map ofSexp) (ofSexp y) (ofSexp z) b = .ok (u, b')) :
@@ -199,33 +200,17 @@ theorem define_ok {b b' : Builder} {x : String} {ps : List Sexp} {y z : Sexp} {v
     rw [run] at h3
     obtain ⟨rfl, rfl⟩ := pure_ok.mp h3
     exact ⟨hg.agree, hg.2, hj⟩
-  rcases h with ⟨hp, r, h1⟩ | ⟨result, h1, ⟨hp, i, b1, h2, rfl⟩ | ⟨hp, params, h2, rfl⟩⟩
-  · -- A regular expression is not a term.
-    exfalso
-    obtain ⟨r0, _, h2, -⟩ := value (by simpa using hp)
-    unfold Eremos.Reader.readRegex at h1
-    obtain ⟨j, b1, h3, h4⟩ := bind_ok.mp h1
-    obtain ⟨-, -, i, s, rfl, -⟩ := body h2 h3
-    exact (malformed_ok.mp h4).elim
-  · obtain rfl : ps = [] := by simpa using hp
-    obtain ⟨rfl, -⟩ := EremosSorts.readSort_ok y hr.sorts hy he (sort_read hT) h1
-    obtain ⟨r0, r, h3, h4, rfl⟩ := value rfl
-    unfold Eremos.Reader.readTerm Eremos.Reader.runTerm at h2
-    obtain ⟨i', b2, h5, h6⟩ := bind_ok.mp h2
-    obtain ⟨j, b3, h7, h8⟩ := bind_ok.mp h5
-    obtain ⟨ha, had, i2, srt, rfl, hi2, hsrt⟩ := body h3 h7
-    obtain ⟨rfl, rfl⟩ := pure_ok.mp h8
-    obtain ⟨_, _, h9, h10⟩ := bind_ok.mp h6
-    obtain ⟨rfl, rfl⟩ := get_ok.mp h9
-    obtain ⟨hs, h11⟩ := refuse_ok h10
-    obtain ⟨rfl, rfl⟩ := pure_ok.mp h11
-    obtain rfl : srt = result := by simpa [hi2.sort] using hs
-    obtain rfl := castRead_self hsrt h4
-    refine ⟨Agree.add ha (new := [_]) (.single hx ht (by simp) ?_ fun y hy => ?_) (fun y g hy => ?_) insert_lookup
+  -- The name stands for what the body stands for.
+  have add : ∀ {g : Global} {b1 : Builder} {r : Read}, Agree real scope n items b1 → Adds b b1 → item = .term r →
+      SameName real ((x, item) :: items) { b1 with globals := b1.globals.insert x g } x (some (.term r)) g →
+      (∀ d c a, g ≠ .constructor d c a) → (∀ ps r t k, g ≠ .function ps r t k) →
+      Agree real scope n ((x, item) :: items) { b1 with globals := b1.globals.insert x g } := by
+    rintro g b1 r ha had rfl hs hg1 hg2
+    refine Agree.add ha (new := [_]) (.single hx ht hg1 ?_ fun y hy => ?_) (fun y g hy => ?_) insert_lookup
       ⟨ha.good.1, ha.good.2, ha.good.3, ha.good.4, ha.good.5⟩ ⟨ha.sorts.1, ha.sorts.2, ha.sorts.3⟩
-      rfl rfl rfl rfl rfl (.refl _) fun y ps r t k hy => ?_, had.nodes, fun _ => had.scopes⟩
+      rfl rfl rfl rfl rfl (.refl _) fun y ps r t k hy => ?_
     · rw [List.lookup_cons, beq_self_eq_true]
-      exact .term ⟨_, ⟨hi2.sort, hi2.term⟩, hsrt⟩
+      exact hs
     · rw [List.lookup_cons, beq_eq_false_iff_ne.mpr hy]
       rfl
     · rw [List.lookup_cons] at hy
@@ -235,7 +220,42 @@ theorem define_ok {b b' : Builder} {x : String} {ps : List Sexp} {y z : Sexp} {v
         exact hnew
       · contradiction
     · rw [List.lookup_cons] at hy
-      split at hy <;> cases hy
+      split at hy
+      · exact absurd (Option.some.inj hy) (hg2 _ _ _ _)
+      · contradiction
+  rcases h with ⟨hp, hy', e, b1, h1, rfl⟩ | ⟨result, h1, ⟨hp, i, b1, h2, rfl⟩ | ⟨hp, params, h2, rfl⟩⟩
+  · -- A regular expression.
+    obtain ⟨r0, r, h2, h5, rfl⟩ := value (by simpa using hp)
+    unfold Eremos.Reader.readRegex at h1
+    obtain ⟨j, b2, h3, h4⟩ := bind_ok.mp h1
+    obtain ⟨ha, had, hj⟩ := body h2 h3
+    cases hj with
+    | term => exact (malformed_ok.mp h4).elim
+    | regex h6 h7 =>
+    obtain ⟨rfl, rfl⟩ := pure_ok.mp h4
+    obtain rfl : T = .RegLan := by
+      obtain ⟨k, rfl, hk⟩ := EremosSorts.theory_sort hr.sorts hy he hy' (by decide) (by decide)
+      simpa [LogosTheories.readSort, hk] using (sort_read hT).symm
+    obtain rfl := castRead_self h7 h5
+    exact ⟨add ha had rfl (.regex h6 h7) (by simp) (by simp), had.nodes, fun _ => had.scopes⟩
+  · obtain rfl : ps = [] := by simpa using hp
+    obtain ⟨rfl, -⟩ := EremosSorts.readSort_ok y hr.sorts hy he (sort_read hT) h1
+    obtain ⟨r0, r, h3, h4, rfl⟩ := value rfl
+    unfold Eremos.Reader.readTerm Eremos.Reader.runTerm at h2
+    obtain ⟨i', b2, h5, h6⟩ := bind_ok.mp h2
+    obtain ⟨j, b3, h7, h8⟩ := bind_ok.mp h5
+    obtain ⟨ha, had, hj⟩ := body h3 h7
+    cases hj with
+    | regex => exact (malformed_ok.mp h8).elim
+    | @term _ srt _ hi2 hsrt =>
+    obtain ⟨rfl, rfl⟩ := pure_ok.mp h8
+    obtain ⟨_, _, h9, h10⟩ := bind_ok.mp h6
+    obtain ⟨rfl, rfl⟩ := get_ok.mp h9
+    obtain ⟨hs, h11⟩ := refuse_ok h10
+    obtain ⟨rfl, rfl⟩ := pure_ok.mp h11
+    obtain rfl : srt = result := by simpa [hi2.sort] using hs
+    obtain rfl := castRead_self hsrt h4
+    exact ⟨add ha had rfl (.term ⟨_, ⟨hi2.sort, hi2.term⟩, hsrt⟩) (by simp) (by simp), had.nodes, fun _ => had.scopes⟩
   · have hp : ps ≠ [] := by simpa using hp
     obtain ⟨rfl, -⟩ := EremosSorts.readSort_ok y hr.sorts hy he (sort_read hT) h1
     obtain ⟨rfl, rfl, hbars⟩ := params_ok hr hps hvs hes hnames hTs h2

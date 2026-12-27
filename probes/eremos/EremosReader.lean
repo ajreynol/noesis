@@ -20,7 +20,7 @@ open Eremos (Node Op Srt Builder ReadM Global Item Locals)
 open Eremos.Reader (Task start run)
 open SmtLib (symbolName numeralValue literalValue)
 open SmtLib.Syntax (SortScope SortedVar Expr)
-open EremosNames (Top Within SameName ofDatatype Barless)
+open EremosNames (Top Within SameName ofDatatype ProperNames)
 open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
 open EremosSorts (atomOf_symbol atomOf_numeral ofSexp_reserved)
 open ReaderSyntax
@@ -32,18 +32,13 @@ attribute [local instance] EremosWords.style
 
 /-! ## Terms that both read -/
 
-/-- The items are the terms `rs`. -/
-theorem shows_all {b : Builder} {is : List Item} {rs : List Read} (h : List.Forall₂ (Shows b) is rs)
-    :
-    ∃ js xs, is = js.map .term ∧ Are b js xs ∧ sorts xs = rs.map (·.sort) ∧
-      terms xs = rs.map (·.term) := by
-  induction h with
-  | nil => exact ⟨[], [], rfl, .nil, rfl, rfl⟩
-  | cons h _ ih =>
-    obtain ⟨i, s, rfl, hi, hs⟩ := h
-    obtain ⟨js, xs, rfl, hj, h1, h2⟩ := ih
-    exact ⟨i :: js, (s, _) :: xs, rfl, .cons hi hj, by simpa [sorts, hs] using h1, by
-      simpa [terms] using h2⟩
+/-- The nodes `js` are the terms `rs`. -/
+theorem shows_all {b : Builder} : ∀ {js : List Nat} {rs : List Read}, List.Forall₂ (Shows b) (js.map .term) rs →
+    ∃ xs, Are b js xs ∧ sorts xs = rs.map (·.sort) ∧ terms xs = rs.map (·.term)
+  | [], _, .nil => ⟨[], .nil, rfl, rfl⟩
+  | _ :: _, _, .cons (.term (s := s) hi hs) h =>
+    let ⟨xs, hj, h1, h2⟩ := shows_all h
+    ⟨(s, _) :: xs, .cons hi hj, by simpa [sorts, hs] using h1, by simpa [terms] using h2⟩
 
 theorem shows_valid {b : Builder} {is : List Item} {rs : List Read} (hb : Good b) (h : List.Forall₂ (Shows b) is rs) :
     ∀ i ∈ is, Valid b i := by
@@ -56,16 +51,14 @@ theorem shows_valid {b : Builder} {is : List Item} {rs : List Read} (hb : Good b
     · exact ih i hi
 
 /-- What an operator builds from terms with sorts. -/
-theorem build_shows {g : LogosTheories.Builder} {rs : List Read} {c i : Nat} {r : Read}
-    {b : Builder} {s : Srt} {t : SmtTerm}
+theorem build_item {g : LogosTheories.Builder} {rs : List Read} {c : Nat} {j : Item} {r : Read} {b : Builder}
     (hg : ∀ M, ∃ m, LogosTheories.Builds M m g) (h : build g rs c = some r) (hb : Good b)
-    (hrs : ∀ a ∈ rs, __smtx_typeof a.term = a.sort) (hi : Is b i (s, t))
-    (ht : ∀ t', g (rs.map (·.sort)) (rs.map (·.term)) = some t' → t' = t) :
-       Shows b (.term i) r := by
+    (hrs : ∀ a ∈ rs, __smtx_typeof a.term = a.sort)
+    (hi : ∀ t, g (rs.map (·.sort)) (rs.map (·.term)) = some t → IsItem b j t) : Shows b j r := by
   obtain ⟨m, hg⟩ := hg default
   simp only [build, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨u, hu, h⟩ := h
-  obtain rfl := ht u hu
+  replace hi := hi u hu
   split at h <;> try contradiction
   rename_i hsample
   simp only [Option.bind_eq_some_iff] at h
@@ -76,13 +69,23 @@ theorem build_shows {g : LogosTheories.Builder} {rs : List Read} {c i : Nat} {r 
     rw [LogosTheories.sortsOf, List.map_map]
     exact List.map_congr_left fun a ha => (hrs a ha).symm
   rw [hsorts] at hu hu' hsample
-  refine ⟨i, s, rfl, hi, ?_⟩
   obtain ⟨v, hv, hT⟩ := hg.sort hsample.symm hu
   rw [hu'] at hv
   obtain rfl := Option.some.inj hv
-  have := hb.typeof hi.sort
-  rw [hi.term] at this
-  exact hT.trans this
+  cases j with
+  | regex e => exact .regex hi (hT.trans (EremosTexts.regex?_sort hi))
+  | term i =>
+    obtain ⟨s, hi⟩ := hi
+    have := hb.typeof hi.sort
+    rw [hi.term] at this
+    exact .term hi (hT.trans this)
+
+theorem build_shows {g : LogosTheories.Builder} {rs : List Read} {c i : Nat} {r : Read}
+    {b : Builder} {s : Srt} {t : SmtTerm}
+    (hg : ∀ M, ∃ m, LogosTheories.Builds M m g) (h : build g rs c = some r) (hb : Good b)
+    (hrs : ∀ a ∈ rs, __smtx_typeof a.term = a.sort) (hi : Is b i (s, t))
+    (ht : ∀ t', g (rs.map (·.sort)) (rs.map (·.term)) = some t' → t' = t) : Shows b (.term i) r :=
+  build_item hg h hb hrs fun t' h' => ⟨s, ht t' h' ▸ hi⟩
 
 /-- What an operator of a datatype builds. -/
 theorem datatype_shows {d : Eremos.Datatype} {o : SmtLib.DatatypeOp} {op : Op} (hd : SameTerm d o op)
@@ -101,21 +104,35 @@ theorem builder_builds {x : String} {g : LogosTheories.Builder} (h : EremosTerms
   let ⟨m, _, h⟩ := LogosTheories.Dialect.builder_agrees h M
   ⟨m, h⟩
 
-/-- A file cannot declare a name that is a term by itself, and no operator is one on strings or has the
-name of a tester. -/
-theorem builder_symbol {x : String} {g : LogosTheories.Builder} (h : EremosTerms.builder x = some g)
-    :
-    (Eremos.Reader.isTheorySymbol x = true ∨ g [] [] = none) ∧ Eremos.Reader.textConstant? x = none
-       ∧
-      (Eremos.Reader.textOperators.find? (·.1 == x)) = none ∧ x.startsWith "is-" = false := by
-  obtain ⟨l, r, hl, -⟩ := List.lookup_eq_some_iff.mp h
-  have hm : (x, g) ∈ EremosTerms.builders ++ EremosWords.builders := by rw [hl]; simp
-  have all : ((EremosTerms.builders ++ EremosWords.builders).all fun p =>
-      (Eremos.Reader.isTheorySymbol p.1 || (p.2 [] []).isNone) &&
-         (Eremos.Reader.textConstant? p.1).isNone &&
-        (Eremos.Reader.textOperators.find? (·.1 == p.1)).isNone && !p.1.startsWith "is-") = true := by
-    decide +kernel
-  simpa [and_assoc] using List.all_eq_true.mp all _ hm
+/-- A file cannot declare a name that is a term by itself, and no operator has the name of a tester. -/
+theorem builder_symbol {x : String} {g : LogosTheories.Builder} (h : EremosTerms.builder x = some g) :
+    (Eremos.Reader.isTheorySymbol x = true ∨ (Eremos.Reader.textConstant? x).isSome ∨ g [] [] = none) ∧
+      x.startsWith "is-" = false := by
+  have mem {bs : List (String × LogosTheories.Builder)} (h : bs.lookup x = some g) : (x, g) ∈ bs := by
+    obtain ⟨l, r, hl, -⟩ := List.lookup_eq_some_iff.mp h
+    rw [hl]; simp
+  unfold EremosTerms.builder EremosTexts.builder at h
+  rcases Option.or_eq_some_iff.mp h with h | ⟨-, h⟩
+  · split at h
+    · rename_i hx
+      have all : (LogosTheories.builders.all fun p => !EremosTexts.expressions.contains p.1 ||
+          ((Eremos.Reader.textConstant? p.1).isSome || (p.2 [] []).isNone) && !p.1.startsWith "is-") = true := by
+        decide +kernel
+      have := List.all_eq_true.mp all _ (mem h)
+      rw [hx, Bool.not_true, Bool.false_or] at this
+      simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_true, Option.isNone_iff_eq_none] at this
+      exact ⟨.inr this.1, this.2⟩
+    · have all : (EremosTexts.builders.all fun p => (p.2 [] []).isNone && !p.1.startsWith "is-") = true := by
+        decide +kernel
+      have := List.all_eq_true.mp all _ (mem h)
+      simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at this
+      exact ⟨.inr (.inr this.1), this.2⟩
+  · have all : ((EremosTerms.builders ++ EremosWords.builders).all fun p =>
+        (Eremos.Reader.isTheorySymbol p.1 || (p.2 [] []).isNone) && !p.1.startsWith "is-") = true := by
+      decide +kernel
+    have := List.all_eq_true.mp all _ (mem h)
+    simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_true, Option.isNone_iff_eq_none] at this
+    exact ⟨this.1.imp id .inr, this.2⟩
 
 variable {real : Bool} {scope : SortScope} {n : Nat} {top : Top} {items : List (String × LogosTheories.Item)}
 
@@ -130,6 +147,14 @@ theorem symbol_shows {sc : Scope} {l : Locals} {b b' : Builder} {x : String} {j 
           Shows b' j r := by
   have hg := (stands_goes ha (hs.held ha.good) h).1
   refine ⟨hg, ?_⟩
+  -- A name from `:named` is not one of the theories.
+  have unnamed (h : (b.globals[x]?).isSome) (hc : Eremos.Reader.textConstant? x = none) (hr : (do build (← EremosTerms.builder x) []) = some r) : False := by
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
+    obtain ⟨g, hg, hr⟩ := hr
+    rcases (builder_symbol hg).1 with h1 | h1 | h1
+    · simp [ha.theory x h1] at h
+    · simp [hc] at h1
+    · simp [build, h1] at hr
   cases h with
   | bound h =>
     obtain ⟨r', hr' | hr', h⟩ := hs.bound x j h <;> rw [hr'] at hr <;> obtain rfl :=
@@ -142,7 +167,7 @@ theorem symbol_shows {sc : Scope} {l : Locals} {b b' : Builder} {x : String} {j 
     obtain rfl := Option.some.inj hr
     obtain ⟨s, h1, h2⟩ := mk0 ha.good hm
     obtain rfl := Option.some.inj h1
-    exact ⟨_, _, rfl, h2.2, rfl⟩
+    exact .term h2.2 rfl
   | term hl h =>
     rw [hs.free x hl] at hr
     have := ha.names x _ h
@@ -151,15 +176,17 @@ theorem symbol_shows {sc : Scope} {l : Locals} {b b' : Builder} {x : String} {j 
     | term h =>
       obtain rfl := Option.some.inj hr
       obtain ⟨s, h, hs⟩ := h
-      exact ⟨_, s, rfl, h, hs⟩
-    | named =>
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
-      obtain ⟨g, hg, hr⟩ := hr
-      rcases (builder_symbol hg).1 with h1 | h1
-      · have := ha.theory x h1
-        rw [h] at this
-        contradiction
-      · simp [build, h1] at hr
+      exact .term h hs
+    | named _ hc => exact (unnamed (by simp [h]) hc hr).elim
+  | expression hl h =>
+    rw [hs.free x hl] at hr
+    have := ha.names x _ h
+    generalize items.lookup x = o at hr this
+    cases this with
+    | regex h hs =>
+      obtain rfl := Option.some.inj hr
+      exact .regex h hs
+    | namedRegex hc => exact (unnamed (by simp [h]) hc hr).elim
   | constructor hl h hm =>
     rw [hs.free x hl] at hr
     have := ha.names x _ h
@@ -177,9 +204,8 @@ theorem symbol_shows {sc : Scope} {l : Locals} {b b' : Builder} {x : String} {j 
   | regex hl h ht =>
     rw [hs.free x hl, ha.known x hx h] at hr
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
-    obtain ⟨g, hg, -⟩ := hr
-    rw [(builder_symbol hg).2.1] at ht
-    contradiction
+    obtain ⟨g, hg, hr⟩ := hr
+    exact constant_shows ht hg hr
 
 /-- A constructor without fields is the same term under its other name. -/
 theorem constructorItem_value {g : SmtLib.DatatypeOp → LogosTheories.Builder} {c : Nat}
@@ -220,7 +246,7 @@ theorem ascribed_shows {sc : Scope} {l : Locals} {b b' : Builder} {f x : String}
   | bound h =>
     obtain ⟨r, hr, -⟩ := hs.bound x j h
     exact other (.inr ⟨r, hr⟩)
-  | const hl h | term hl h =>
+  | const hl h | term hl h | expression hl h =>
     refine other ?_
     rw [hs.free x hl]
     have := ha.names x _ h
@@ -274,9 +300,9 @@ theorem applyAll_exact {srt : Srt} : ∀ {params : List Srt} {rs : List Read} {f
 /-- With few terms, `distinct` is read alike everywhere. -/
 theorem build_distinct {rs : List Read} {c least : Nat} (h : rs.length < least) (h' : rs.length < 10) :
     build (EremosTerms.distinctTerm least) rs c =
-      build (LogosTheories.arithTerm EremosTerms.pairwiseTerm) rs c := by
+      build EremosTerms.differentTerm rs c := by
   have : ∀ ts, EremosTerms.distinctTerm least (rs.map (·.sort)) ts =
-      LogosTheories.arithTerm EremosTerms.pairwiseTerm (rs.map (·.sort)) ts := by
+      EremosTerms.differentTerm (rs.map (·.sort)) ts := by
     intro ts
     rw [EremosTerms.distinctTerm, ite_eq_right]
     simp only [List.length_map]
@@ -352,14 +378,18 @@ theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} 
     clear h
     rw [htake] at hj'
     rw [hdrop] at h2
+    subst hj'
     split at hr <;> try contradiction
-    obtain ⟨js, xs, rfl, hj, hs, hts⟩ := shows_all hv
-    obtain rfl : js' = js := (List.map_injective_iff.mpr (fun _ _ h => by cases h; rfl) hj').symm
+    obtain ⟨xs, hj, hs, hts⟩ := shows_all hv
     obtain ⟨h3, h4⟩ := datatype_shows hd ha.good hj hs hts hty hr h1
     exact ⟨_, b1, h2, h3.goes ha, h4⟩
-  obtain ⟨js, xs, rfl, hj, hs, hts⟩ := shows_all hv
-  have inj {js' : List Nat} (h : js.map Item.term = js'.map .term) : js' = js :=
-    (List.map_injective_iff.mpr (fun _ _ h => by cases h; rfl) h).symm
+  -- An operator with an expression among its arguments.
+  have text {g : LogosTheories.Builder} {i : Item} {b1 : Builder} (hf : TextAgrees s g)
+      (hg : ∀ M, ∃ m, LogosTheories.Builds M m g) (hr : build g rs c = some r)
+      (h1 : Eremos.Reader.applyTextOperator s is b = .ok (i, b1)) (h : run tasks (i :: done) b1 = .ok R) :
+      ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n top items b b1 ∧ Shows b1 i r := by
+    have h2 := (text_after ha.good (shows_valid ha.good hv) h1).1
+    exact ⟨i, b1, h, h2.goes ha, build_item hg hr h2.good hty (hf ha.good hv h1)⟩
   cases ht with
   | call hg hn =>
     subst hn
@@ -391,7 +421,7 @@ theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} 
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
     obtain ⟨g, hg, -⟩ := hr
     obtain ⟨g, hg⟩ := scope_operator hg
-    rw [(builder_symbol hg).2.2.2] at ht
+    rw [(builder_symbol hg).2] at ht
     contradiction
   | @declared params result hg hn =>
     subst hn
@@ -400,23 +430,28 @@ theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} 
     cases this
     obtain ⟨js', i, b1, hj', h1, h⟩ := run_node h
     rw [htake] at hj'
-    obtain rfl := inj hj'
+    subst hj'
+    obtain ⟨xs, hj, hs, hts⟩ := shows_all hv
     rw [hdrop] at h
     obtain ⟨srt, h2, h3, h4⟩ := mk_are ha.good hj h1
     simp only [Op.sort, Option.ite_none_right_eq_some, Option.some.injEq] at h2
     obtain ⟨⟨-, h5⟩, rfl⟩ := h2
     obtain ⟨h6, h7⟩ := applyAll_exact (srt := result) (params := params)
       (by rw [← hs, ← h5]; simp [sorts]) rfl hr
-    refine ⟨_, b1, h, h3.goes ha, i, _, rfl, ?_, h7⟩
+    refine ⟨_, b1, h, h3.goes ha, .term ?_ h7⟩
     rw [h6, ← hts]
     exact h4
   | text hg ht =>
     rw [ha0.known s hname hg] at hr
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
-    obtain ⟨g, hg, -⟩ := hr
-    obtain ⟨g, hg⟩ := scope_operator hg
-    rw [(builder_symbol hg).2.2.1] at ht
-    contradiction
+    obtain ⟨g, hg', hr⟩ := hr
+    obtain ⟨g, hg', hr⟩ := inner_builder hg' hr (by
+      rintro ⟨rfl, -⟩
+      exact absurd ht (by decide))
+    obtain ⟨i, b1, h1, h⟩ := run_text h
+    rw [htake] at h1
+    rw [hdrop] at h
+    exact text (text_agrees ht hg') (builder_builds hg') hr h1 h
   | distinct hg hs' hn hd0 =>
     subst hs'
     rw [ha0.known _ hname hg] at hr
@@ -428,7 +463,8 @@ theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} 
       exact Option.some.inj hg'
     obtain ⟨js', i, b1, hj', h1, h⟩ := run_distinct h
     rw [htake] at hj'
-    obtain rfl := inj hj'
+    subst hj'
+    obtain ⟨xs, hj, hs, hts⟩ := shows_all hv
     rw [hdrop] at h
     obtain ⟨srt, t, h2, h3, h4⟩ := mkAllDistinct_ok (least := 10) ha.good hj (by
       have : js'.length = k := by simpa using hk
@@ -446,9 +482,10 @@ theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} 
       rw [← hv.length_eq, hk, hd]
       exact hmany)
     obtain rfl : x = s := by simpa using List.find?_some ho
-    rcases run_operator h with ⟨js', i, b1, hj', h1, h⟩ | ⟨⟨r, hr⟩, -⟩
+    rcases run_operator h with ⟨js', i, b1, hj', h1, h⟩ | ⟨-, i, b1, h1, h⟩
     · rw [htake] at hj'
-      obtain rfl := inj hj'
+      subst hj'
+      obtain ⟨xs, hj, hs, hts⟩ := shows_all hv
       rw [hdrop] at h
       obtain ⟨srt, t, h2, h3, h4⟩ := operator_fits ho hg' ha.good hj (by
         have : js'.length = k := by simpa using hk
@@ -457,8 +494,12 @@ theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} 
         h2 t' ?_⟩
       rw [hs, hts]
       exact ht'
-    · rw [← List.mem_reverse, htake] at hr
-      simp at hr
+    · rw [htake] at h1
+      rw [hdrop] at h
+      refine text ?_ (builder_builds hg') hr h1 h
+      rcases table_text ho h1 with rfl | rfl <;> cases hg'
+      · exact same_agrees
+      · exact different_agrees
 
 /-- Where Noesis reads `x` and Eremos does too, it is the same term. -/
 def ReadsSame (real : Bool) (scope : SortScope) (n : Nat) (top : Top) (items : List (String × LogosTheories.Item))
@@ -492,7 +533,7 @@ theorem reads_shown {l : Locals} {sc : Scope} {tasks : List Task} {R : Item × B
 theorem literal_shows {b : Builder} {i : Nat} {s : Srt} {t : SmtTerm} (hb : Good b)
     (hi : Is b i (s, t)) :
     Shows b (.term i) ⟨t, __smtx_typeof t, [], 1⟩ := by
-  refine ⟨i, s, rfl, hi, ?_⟩
+  refine .term hi ?_
   have := hb.typeof hi.sort
   rwa [hi.term] at this
 
@@ -536,12 +577,12 @@ theorem literal_atom {a : String} {v : SmtLib.Literal} (h : literalValue a = som
 /-- The bindings of a `let` are terms that Noesis reads, with names that both read. -/
 theorem means_let {sc : Scope} : ∀ {ys : List Sexp} {bs : List (String × Eremos.Sexp)}
     {ds ds' : List (String × Expr)}
-    {rs : List (String × Read)}, (∀ y ∈ ys, Barless y) → ofSexps ys = bs.map binding →
+    {rs : List (String × Read)}, (∀ y ∈ ys, ProperNames y) → ofSexps ys = bs.map binding →
     SmtLib.Syntax.bindings ys = some ds →
     ExpandsBindings real scope ds ds' → LogosTheories.readBindings sc ds' = some rs →
     ∃ zs : List Sexp, zs.map ofSexp = bs.map (·.2) ∧ rs.map (·.1) = bs.map (·.1) ∧
       List.Forall₂ (Means real scope sc) zs (rs.map (·.2)) ∧ (∀ p ∈ rs, Name p.1) ∧
-      ∀ z ∈ zs, sizeOf z < sizeOf ys ∧ Barless z
+      ∀ z ∈ zs, sizeOf z < sizeOf ys ∧ ProperNames z
   | [], [], ds, ds', rs, _, _, h1, h2, h3 => by
     simp only [SmtLib.Syntax.bindings, Option.some.injEq] at h1
     subst h1
@@ -614,7 +655,7 @@ theorem closed_cons {T : Srt} {Ts : List Srt} {d : Nat} {t : SmtTerm} :
 theorem binds_same {f : Scope → Option Read} {xs : List Eremos.Sexp} {l l' : Locals}
     {b b' : Builder} {Ts : List Srt}
     (h : Binds xs l b l' Ts b') : ∀ {ys : List Sexp} {vs vs' : List SortedVar} {sc : Scope}
-       {r : Read}, (∀ y ∈ ys, Barless y) → ofSexps ys = xs →
+       {r : Read}, (∀ y ∈ ys, ProperNames y) → ofSexps ys = xs →
     ys.mapM SmtLib.Syntax.sortedVar = some vs → ExpandsVars scope vs vs' → Within real scope n top items b →
       InScope items sc l b →
     LogosTheories.readQuantifier f sc vs' = some r →
@@ -674,7 +715,7 @@ theorem binds_same {f : Scope → Option Read} {xs : List Eremos.Sexp} {l l' : L
               subst hj
               exact ⟨⟨.Var (Eremos.boundName l.depth) T.toSmt, T.toSmt,
                 [(Eremos.boundName l.depth, T.toSmt)], 1⟩,
-                .inl (by simp), i, T, rfl, h8, rfl⟩
+                .inl (by simp), .term h8 rfl⟩
             · rw [ite_eq_right (by simpa using hy)] at hj
               obtain ⟨r', hr', hs'⟩ := hs1.bound y j hj
               have : (y == x') = false := by simpa using Ne.symm hy
@@ -825,7 +866,10 @@ theorem word_builder {f s : String} {is : List String} {g : LogosTheories.Builde
     simp at hx
   simp only [EremosTerms.indexedBuilder, hf, Option.bind_eq_bind, Option.bind_some] at h
   split at h
-  · rename_i hx _
+  iterate 3
+    · rename_i hx _
+      exact (hne _ (by decide) hx).elim
+  · rename_i hx
     exact (hne _ (by decide) hx).elim
   unfold EremosWords.indexedBuilder at h
   split at h
@@ -849,22 +893,26 @@ theorem word_builder {f s : String} {is : List String} {g : LogosTheories.Builde
     · contradiction
   · contradiction
 
-/-- `(_ char #x41)` is not a term for this checker. -/
-theorem char_builder {f : String} {is : List String} (hf : symbolName f = some "char") :
-    EremosTerms.indexedBuilder f is = none := by
-  simp only [EremosTerms.indexedBuilder, hf, Option.bind_eq_bind, Option.bind_some]
-  split
-  · rename_i hx _
-    exact absurd hx (by decide)
-  unfold EremosWords.indexedBuilder
-  split
-  all_goals try (rename_i hx _; exact absurd hx (by decide))
-  unfold LogosTheories.bvConstant
-  split
-  · rw [ite_eq_left]
-    · rfl
-    · rw [String.startsWith_string_iff]
-      decide
-  · rfl
+/-- `(_ char #x41)` -/
+theorem char_index {e i a : String} {w m n : Nat} (h : SmtLib.Syntax.index (.atom e) = some i)
+    (he : atomOf e.toList = .other a) (ha : Eremos.Reader.parseBits a = some (w, m))
+    (hc : LogosTheories.charConstant [i] = some n) : m = n := by
+  obtain rfl : i = e := by
+    simp only [SmtLib.Syntax.index] at h
+    split at h
+    · exact (Option.some.inj h).symm
+    · contradiction
+  unfold LogosTheories.charConstant at hc
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hc
+  obtain ⟨v, h1, hc⟩ := hc
+  split at hc <;> try contradiction
+  split at hc <;> try contradiction
+  obtain rfl := Option.some.inj hc
+  obtain ⟨h2, h3⟩ := bits_ok h1
+  rw [h3] at he
+  obtain rfl := Eremos.Sexp.other.inj he
+  rw [h2] at ha
+  cases ha
+  rfl
 
 end Noesis.EremosNodes

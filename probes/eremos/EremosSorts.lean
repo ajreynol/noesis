@@ -220,6 +220,18 @@ theorem ofSexps_three {xs : List Sexp} {a b c : Eremos.Sexp} (h : ofSexps xs = [
   rcases xs with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | _⟩⟩⟩ <;> simp at h
   exact ⟨x, y, z, rfl, h⟩
 
+/-- A sort of the theory, which no text can declare. -/
+theorem theory_sort {x : Sexp} {scope : SortScope} {n : Nat} {b : Builder} {s s' : SortExpr} {m : String}
+    (hn : SortNames scope n b) (hs : SmtLib.Syntax.sort x = some s) (he : Expands scope s s')
+    (hx : ofSexp x = .symbol m) (hm : m ∈ theorySorts) (hmm : symbolName m = some m) :
+    ∃ k, s' = .name k ∧ symbolName k = some m := by
+  obtain ⟨a, rfl, ha⟩ := ofSexp_symbol hx
+  simp only [SmtLib.Syntax.sort, Option.map_eq_map, Option.map_eq_some_iff] at hs
+  obtain ⟨a', ha', rfl⟩ := hs
+  obtain ⟨rfl, k, hk⟩ := symbol_ok ha'
+  obtain rfl := ha k hk
+  exact expands_name hk hmm (hn.theory _ hm) he
+
 /-- **If Noesis reads a sort and Eremos does too, then it is the same one.** -/
 theorem readSort_ok : ∀ (x : Sexp) {scope : SortScope} {n : Nat} {b b' : Builder} {s s' : SortExpr}
     {T : SmtType} {srt : Srt}, SortNames scope n b → SmtLib.Syntax.sort x = some s →
@@ -232,29 +244,19 @@ theorem readSort_ok : ∀ (x : Sexp) {scope : SortScope} {n : Nat} {b b' : Build
   obtain ⟨hf, rfl⟩ := form _ h
   refine ⟨?_, rfl⟩
   clear h
-  -- A sort of the theory.
-  have theory : ∀ m, ofSexp x = .symbol m → m ∈ theorySorts → symbolName m = some m →
-      ∃ k, s' = .name k ∧ symbolName k = some m := by
-    intro m hx hm hmm
-    obtain ⟨a, rfl, ha⟩ := ofSexp_symbol hx
-    simp only [SmtLib.Syntax.sort, Option.map_eq_map, Option.map_eq_some_iff] at hs
-    obtain ⟨a', ha', rfl⟩ := hs
-    obtain ⟨rfl, k, hk⟩ := symbol_ok ha'
-    obtain rfl := ha k hk
-    exact expands_name hk hmm (hn.theory _ hm) he
   generalize ho : ofSexp x = o at hf
   cases hf with
   | bool =>
-    obtain ⟨k, rfl, hk⟩ := theory _ ho (by decide) (by decide)
+    obtain ⟨k, rfl, hk⟩ := theory_sort hn hs he ho (by decide) (by decide)
     simpa [LogosTheories.readSort, hk, Srt.toSmt] using hT.symm
   | int =>
-    obtain ⟨k, rfl, hk⟩ := theory _ ho (by decide) (by decide)
+    obtain ⟨k, rfl, hk⟩ := theory_sort hn hs he ho (by decide) (by decide)
     simpa [LogosTheories.readSort, hk, Srt.toSmt] using hT.symm
   | real =>
-    obtain ⟨k, rfl, hk⟩ := theory _ ho (by decide) (by decide)
+    obtain ⟨k, rfl, hk⟩ := theory_sort hn hs he ho (by decide) (by decide)
     simpa [LogosTheories.readSort, hk, Srt.toSmt] using hT.symm
   | string =>
-    obtain ⟨k, rfl, hk⟩ := theory _ ho (by decide) (by decide)
+    obtain ⟨k, rfl, hk⟩ := theory_sort hn hs he ho (by decide) (by decide)
     simpa [LogosTheories.readSort, hk, Srt.toSmt] using hT.symm
   | name h =>
     rename_i y

@@ -12,7 +12,7 @@ open SmtLib (symbolName numeralValue literalValue)
 open SmtLib.Syntax (Expr SortExpr SortScope SortedVar term terms bindings index sortedVar symbol)
 open EremosLexer (atomOf ofSexp ofSexps ofSexps_eq)
 open EremosSorts (atomOf_symbol ofSexp_reserved atomOf_list)
-open EremosNames (Barless)
+open EremosNames (ProperNames hides hidesAny)
 open ReaderSyntax
 
 /-! ## Shapes -/
@@ -63,10 +63,10 @@ theorem name_ok {a b s : String} (h : atomOf a.toList = .symbol s) (hn : symbol 
 
 /-! ## The names of a text -/
 
-theorem _root_.Noesis.EremosNames.Barless.symbol {a s : String} (h : Barless (.atom a)) (hs : atomOf a.toList = .symbol s) : Name s :=
-  h a.toList (by simp [Lexer.tokensOf]) s hs
+theorem _root_.Noesis.EremosNames.ProperNames.symbol {a s : String} (h : ProperNames (.atom a)) (hs : atomOf a.toList = .symbol s) : Name s :=
+  h.bars a.toList (by simp [Lexer.tokensOf]) s hs
 
-theorem _root_.Noesis.EremosNames.Barless.atom {a s : String} (h : Barless (.atom a)) (hs : symbolName a = some s) : Name s := by
+theorem _root_.Noesis.EremosNames.ProperNames.atom {a s : String} (h : ProperNames (.atom a)) (hs : symbolName a = some s) : Name s := by
   rcases atomOf_symbol hs with h1 | ⟨h1, -⟩
   · exact h.symbol h1
   · have all : ∀ w ∈ Eremos.Sexp.reservedWords, Name w := by decide
@@ -88,10 +88,21 @@ theorem mem_tokens {x : Sexp} {t : List Char} (ht : t ∈ Lexer.tokensOf x) : �
     · exact List.mem_append_left _ ht
     · exact List.mem_append_right _ (mem_tokens ht h)
 
-theorem _root_.Noesis.EremosNames.Barless.mem {x : Sexp} {xs : List Sexp} (h : Barless (.expr xs)) (hx : x ∈ xs) : Barless x :=
-  fun t ht => h t (by
+theorem _root_.Noesis.EremosNames.ProperNames.mem {x : Sexp} {xs : List Sexp} (h : ProperNames (.expr xs)) (hx : x ∈ xs) : ProperNames x where
+  bars t ht := h.bars t (by
     rw [Lexer.tokensOf]
     exact List.mem_append_left _ (.tail _ (mem_tokens ht hx)))
+  shown := by
+    have key : ∀ {xs : List Sexp}, hidesAny (ofSexps xs) = false → x ∈ xs → hides (ofSexp x) = false := by
+      intro xs h hx
+      induction xs with
+      | nil => cases hx
+      | cons y ys ih =>
+        simp only [ofSexps, hidesAny, Bool.or_eq_false_iff] at h
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact h.1.1
+        · exact ih h.2 hx
+    exact key (by simpa only [ofSexp, hides] using h.shown) hx
 
 theorem symbolStart_bar : Lexer.isSymbolStart '|' = false := by decide
 
@@ -136,8 +147,8 @@ theorem token_name {cs tok rest : List Char} (h : Lexer.Token .problem cs tok re
     · cases symbolChar_bar.symm.trans (h _ h1)
 
 /-- The names of a text have no bars in them. -/
-theorem barless_text {text : String} {xs : List Sexp} (h : Lexer.readText .problem text = some xs) :
-    ∀ x ∈ xs, Barless x := by
+theorem proper_text {text : String} {xs : List Sexp} (h : Lexer.readText .problem text = some xs)
+    (hs : ∀ x ∈ xs, hides (ofSexp x) = false) : ∀ x ∈ xs, ProperNames x := by
   obtain ⟨-, h⟩ := Lexer.readText_iff.mp h
   have key : ∀ {cs : List Char} {toks : List (List Char)}, Lexer.Lexes .problem cs toks →
       ∀ t ∈ toks, ∀ s, atomOf t = .symbol s → Name s := by
@@ -150,7 +161,7 @@ theorem barless_text {text : String} {xs : List Sexp} (h : Lexer.readText .probl
       rcases List.mem_cons.mp ht with rfl | ht
       · exact token_name h hs
       · exact ih t ht s hs
-  exact fun x hx t ht => key h t (mem_tokens ht hx)
+  exact fun x hx => ⟨fun t ht => key h t (mem_tokens ht hx), hs x hx⟩
 
 /-! ## Terms -/
 

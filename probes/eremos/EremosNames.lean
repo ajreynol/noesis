@@ -1,4 +1,5 @@
 import EremosSorts
+import EremosTexts
 import DatatypeSyntax
 
 /-!
@@ -27,8 +28,29 @@ def ofDatatype (d : Eremos.Datatype) : SmtLib.DatatypeOp → LogosTheories.Build
 /-- Node `i` is the term `r`. -/
 def Shown (b : Builder) (i : Nat) (r : Read) : Prop := ∃ s, Has b i s r.term ∧ r.sort = s.toSmt
 
-/-- No name in `x` has a bar in it. -/
-def Barless (x : Sexp) : Prop := ∀ t ∈ Lexer.tokensOf x, ∀ s, EremosLexer.atomOf t = .symbol s → Name s
+/-- `:named` gives the name of a constant of the theory of strings. -/
+def namesConstant : Eremos.Sexp → List Eremos.Sexp → Bool
+  | .keyword ":named", .symbol s :: _ => (Eremos.Reader.textConstant? s).isSome
+  | _, _ => false
+
+mutual
+
+/-- Whether a `:named` in the term hides a constant such as `re.none`. Eremos allows this, and the constant
+is then the term with the name. Noesis does not read names from `:named`. -/
+def hides : Eremos.Sexp → Bool
+  | .list xs => hidesAny xs
+  | _ => false
+
+def hidesAny : List Eremos.Sexp → Bool
+  | [] => false
+  | x :: xs => hides x || namesConstant x xs || hidesAny xs
+
+end
+
+/-- What the proofs need to know about the names in `x`. -/
+structure ProperNames (x : Sexp) : Prop where
+  bars : ∀ t ∈ Lexer.tokensOf x, ∀ s, EremosLexer.atomOf t = .symbol s → Name s
+  shown : hides (EremosLexer.ofSexp x) = false
 
 /-- What Noesis and Eremos agree on about the names at some place, besides what each name stands for.
 Functions have scopes before `level`. -/
@@ -62,15 +84,22 @@ inductive SameName (real : Bool) (top : List (String × Item)) (b : Builder) : S
   | selector {x : String} (d : Eremos.Datatype) (c field : Nat) : SameName real top b x
       (some (operatorItem (ofDatatype d) 1 (.selector c field))) (.selector d c field)
   /-- Noesis leaves out the names that `:named` gives, and refuses a text that uses one. -/
-  | named {x : String} {node : Nat} (h : node < b.nodes.size) : SameName real top b x none (.term node)
+  | named {x : String} {node : Nat} (h : node < b.nodes.size) (hx : Eremos.Reader.textConstant? x = none) :
+      SameName real top b x none (.term node)
   /-- A definition without parameters. -/
   | term {x : String} {node : Nat} {r : Read} (h : Shown b node r) :
       SameName real top b x (some (.term r)) (.term node)
+  /-- A regular expression with `:named`. -/
+  | namedRegex {x : String} {e : Eremos.Regex} (hx : Eremos.Reader.textConstant? x = none) :
+      SameName real top b x none (.regex e)
+  /-- A definition of a regular expression. -/
+  | regex {x : String} {e : Eremos.Regex} {r : Read} (h : EremosTexts.regex? r.term = some e)
+      (hs : r.sort = .RegLan) : SameName real top b x (some (.term r)) (.regex e)
   /-- A definition with parameters. Both read its body where it is used, and names stand there for what
   they did at the definition. -/
   | function {x : String} {scope : SortScope} {items : List (String × Item)} {names : Eremos.Names}
       {params : List (String × Srt)} {result : Srt} {y : Sexp} {F F' : SmtLib.Syntax.Expr} {k : Nat} (hx : Name x)
-      (hne : params ≠ []) (hps : ∀ p ∈ params, Name p.1) (hy : SmtLib.Syntax.term y = some F) (hbar : Barless y)
+      (hne : params ≠ []) (hps : ∀ p ∈ params, Name p.1) (hy : SmtLib.Syntax.term y = some F) (hbar : ProperNames y)
       (he : ExpandsTerm real scope F F') (hk : b.scopes[k]? = some names)
       (hs : SameScope scope items names.globals names.sortNames k)
       (hn : ∀ z g, names.globals[z]? = some g → SameName real top b z (items.lookup z) g)
@@ -165,8 +194,10 @@ theorem SameName.grow {top top' : List (String × Item)} (hb : Good b) (h1 : Gro
   | declared _ _ h => exact .declared _ _ h
   | constructor => exact .constructor _ _ _
   | selector => exact .selector _ _ _
-  | named h => exact .named (Nat.lt_of_lt_of_le h h1.size)
+  | named h hx => exact .named (Nat.lt_of_lt_of_le h h1.size) hx
   | term h => exact .term (h.grow hb h1 h2)
+  | namedRegex hx => exact .namedRegex hx
+  | regex h hs => exact .regex h hs
   | function hx hne hps hy hbar he hk hs _ ht ih =>
     exact .function hx hne hps hy hbar he (h3 _ _ hk) hs ih (h4 _ _ hx ht)
 
@@ -514,8 +545,10 @@ theorem Agree.logic {real : Bool} {scope : SortScope} {n : Nat} {items : List (S
     | declared _ _ h => exact .declared _ _ h
     | constructor => exact .constructor _ _ _
     | selector => exact .selector _ _ _
-    | named h => exact .named h
+    | named h hc => exact .named h hc
     | term h => obtain ⟨s, h, hs⟩ := h; exact .term ⟨s, ⟨h.sort, h.term⟩, hs⟩
+    | namedRegex hc => exact .namedRegex hc
+    | regex h hs => exact .regex h hs
     | function =>
       have := h2 _ _ _ _ rfl
       dsimp only at this

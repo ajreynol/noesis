@@ -319,9 +319,29 @@ theorem Step.swap {f : Nat → Nat → ReadM Nat} {P : Val → Val → Prop} {F 
     (h : Step f P F) : Step (fun i j => f j i) (fun x y => P y x) fun x y => F y x :=
   fun hb hx hy h' => h hb hy hx h'
 
-theorem agrees_eq : Agrees "=" (arithTerm (EremosTerms.chainTerm .eq)) (2 ≤ ·) :=
-  agrees_chain (P := fun x y => x.1 = y.1) (fun hb hx hy h => mkEq_ok hb hx hy h) (fun _ => rfl)
-    fun _ => rfl
+theorem not_regex (s : Srt) : s.toSmt ≠ .RegLan := by cases s <;> simp [Srt.toSmt]
+
+/-- No node is a regular expression, so an equation of nodes is one of any terms. -/
+theorem equal_eq {xs : List Val} (h : xs ≠ []) : EremosTerms.equalTerm (sorts xs) (terms xs) =
+    arithTerm (EremosTerms.chainTerm .eq) (sorts xs) (terms xs) := by
+  obtain ⟨x, xs, rfl⟩ := List.exists_cons_of_ne_nil h
+  exact ite_eq_right (by simp [sorts, not_regex])
+
+theorem different_eq (xs : List Val) : EremosTerms.differentTerm (sorts xs) (terms xs) =
+    arithTerm EremosTerms.pairwiseTerm (sorts xs) (terms xs) := by
+  unfold EremosTerms.differentTerm
+  split
+  · rename_i h _
+    rcases xs with _ | ⟨x, xs⟩
+    · simp [sorts] at h
+    · exact absurd (List.cons.inj h).1 (not_regex _)
+  · rfl
+
+theorem agrees_eq : Agrees "=" EremosTerms.equalTerm (2 ≤ ·) := by
+  intro b b' is xs k hb hx hl h
+  rw [equal_eq (by rintro rfl; cases hx; simp at hl)]
+  exact agrees_chain (x := "=") (f := Eremos.Reader.chain fun a b => Eremos.Reader.mk .eq [a, b] "=")
+    (P := fun x y => x.1 = y.1) (fun hb hx hy h => mkEq_ok hb hx hy h) (fun _ => rfl) (fun _ => rfl) hb hx hl h
 
 theorem agrees_le : Agrees "<=" (arithTerm (EremosTerms.chainTerm .leq)) (2 ≤ ·) :=
   agrees_chain le_step (fun _ => rfl) fun _ => rfl
@@ -686,11 +706,11 @@ theorem mkDistinct_ok {b b' : Eremos.Builder} {is : List Nat} {xs : List Val} {k
   rw [EremosTerms.pairwiseTerm, ← ht]
   exact congrArg _ (pairs_map _ (fun _ _ => rfl) xs).symm
 
-theorem agrees_distinct : Agrees "distinct" (arithTerm EremosTerms.pairwiseTerm) (2 ≤ ·) := by
+theorem agrees_distinct : Agrees "distinct" EremosTerms.differentTerm (2 ≤ ·) := by
   intro b b' is xs k hb hx hl h
   obtain ⟨js, b1, hb, hx, hl, h, last⟩ := cast_ok (fun _ => rfl) hb hx hl h
   obtain ⟨-, t, ht, hk⟩ := mkDistinct_ok hb hx hl h
-  exact ⟨_, t, (arith_eq _ _).trans ht, last hk⟩
+  exact ⟨_, t, ((different_eq _).trans (arith_eq _ _)).trans ht, last hk⟩
 
 theorem castTerm_same (T : SmtType) (t : SmtTerm) : LogosTheories.castTerm T T t = t := by
   unfold LogosTheories.castTerm LogosTheories.toRealTerm
@@ -818,7 +838,7 @@ theorem mkAllDistinct_ok {b b' : Eremos.Builder} {is : List Nat} {xs : List Val}
             exact h
       obtain ⟨-, t, ht, hk⟩ := mkDistinct_ok hb (.cons hy hys) (by omega) h
       refine ⟨_, t, ?_, ha.trans hk.1, hk.2⟩
-      rw [EremosTerms.distinctTerm, ite_eq_right, arith_eq, hr, ht]
+      rw [EremosTerms.distinctTerm, ite_eq_right, different_eq, arith_eq, hr, ht]
       rw [hcond]
       rintro (h | ⟨hn, h⟩)
       · exact hw (.inl (h y (by simp)))

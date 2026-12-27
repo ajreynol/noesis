@@ -20,8 +20,8 @@ shift 2
 src="$root/probes/eremos"
 # `solve` uses the proof that Eremos reads the right terms, so every mode needs its modules.
 modules=("${logos_reader[@]}" "$reader_syntax" "$datatype_syntax"
-  "$src"/Eremos{Lexer,Words,Terms,Theories,Nodes,Sorts,Names,Syntax,Blocks,Literals,Typing,Steps}.lean
-  "$src"/Eremos{Operators,WordOperators,Frames,OperatorFrames,TextFrames,Tasks,Calls,Patterns,Datatypes}.lean
+  "$src"/Eremos{Lexer,Words,Texts,Terms,Theories,Nodes,Sorts,Names,Syntax,Blocks,Literals,Typing,Steps}.lean
+  "$src"/Eremos{Operators,WordOperators,Frames,OperatorFrames,TextFrames,TextOperators,Expressions,Tasks,Calls,Patterns,Datatypes}.lean
   "$src"/Eremos{Reader,Assertions,BlockCommands,Definitions,Commands,Answers}.lean)
 build_modules "${modules[@]}"
 if [[ "$main" == Coverage ]]; then

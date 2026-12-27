@@ -1,12 +1,13 @@
 import EremosWords
+import EremosTexts
 
 /-!
 # The terms that Eremos reads
 
 Eremos has few operators, and its reader writes the others with them: `(< a b)` is
 `(not (<= b a))`, for example. It nests `and` and `+` to the left, without the units that CPC adds.
-`builders` has these terms for Booleans, integers and reals, and `EremosWords.lean` for
-bit-vectors. We prove that they mean what `Theories.lean` says. So `Reader.lean` can read a file as
+`builders` has these terms for Booleans, integers and reals, `EremosWords.lean` for
+bit-vectors, and `EremosTexts.lean` for strings. We prove that they mean what `Theories.lean` says. So `Reader.lean` can read a file as
 Eremos should, and the two readings can be compared.
 -/
 
@@ -47,6 +48,17 @@ def isDeclared : SmtType → Bool | .USort _ => true | _ => false
 
 def pairwiseTerm : Builder := fun _ ts => conjunction (pairs differTerm ts)
 
+/-- Whether terms are equal. For regular expressions, Eremos has a term of its own. -/
+def equalTerm : Builder := fun Ts ts =>
+  if Ts.all (· = .RegLan) then arithTerm (chainTerm EremosTexts.sameTerm) Ts ts
+  else arithTerm (chainTerm .eq) Ts ts
+
+/-- Whether terms are distinct. Eremos reads this for two regular expressions, and not for more. -/
+def differentTerm : Builder := fun Ts ts =>
+  match Ts, ts with
+  | [.RegLan, .RegLan], [a, b] => some (.not (EremosTexts.sameTerm a b))
+  | Ts, ts => arithTerm pairwiseTerm Ts ts
+
 def allDistinctTerm : Builder := fun _ ts => if ts.length < 2 then none else some (allDistinct ts)
 
 /-- Outside of quantifiers, Eremos has one node for `least` or more terms of a declared sort, or ten
@@ -54,7 +66,7 @@ or more numbers. -/
 def distinctTerm (least : Nat) : Builder := fun Ts ts =>
   if least ≤ Ts.length ∧ Ts.all isDeclared ∨ 10 ≤ Ts.length ∧ Ts.all isNumber then
     arithTerm allDistinctTerm Ts ts
-  else arithTerm pairwiseTerm Ts ts
+  else differentTerm Ts ts
 
 /-- `(and a)` is `(and a a)`. -/
 def orTwice (f : SmtTerm → SmtTerm → SmtTerm) : Builder := fun
@@ -99,8 +111,8 @@ def builders : List (String × Builder) := [
   ("or", orTwice .or),
   ("=>", rightTerm fun a b => .or (.not a) b),
   ("xor", leftTerm differTerm),
-  ("=", arithTerm (chainTerm .eq)),
-  ("distinct", arithTerm pairwiseTerm),
+  ("=", equalTerm),
+  ("distinct", differentTerm),
   ("ite", iteTerm),
   ("+", arithTerm (leftTerm .plus)),
   ("*", arithTerm (leftTerm .mult)),
@@ -119,7 +131,8 @@ def builders : List (String × Builder) := [
   ("select", selectTerm),
   ("store", storeTerm)]
 
-def builder (x : String) : Option Builder := (builders ++ EremosWords.builders).lookup x
+def builder (x : String) : Option Builder :=
+  (EremosTexts.builder x).or ((builders ++ EremosWords.builders).lookup x)
 
 def outerBuilder (x : String) : Option Builder :=
   if x = "distinct" then some (distinctTerm 10) else builder x
@@ -132,6 +145,9 @@ def indexedBuilder (f : String) (indices : List String) : Option Builder := do
   | "divisible", some [n] =>
     if n = 0 then none
     else some (unaryTerm fun a => .eq (.mod a (.Numeral n)) (.Numeral 0))
+  | "re.^", some [n] => some (unaryTerm (.re_exp (.Numeral n)))
+  | "re.loop", some [i, j] => some (unaryTerm (.re_loop (.Numeral i) (.Numeral j)))
+  | "char", _ => (charConstant indices).map fun n => constantTerm (.String [n])
   | x, _ => EremosWords.indexedBuilder x indices
 
 /-- How often a term repeats its arguments. -/
@@ -141,7 +157,7 @@ def copies (x : String) (indices : List String) (arguments : Nat) : Nat :=
   else if x = "distinct" then arguments - 1
   else if x = "abs" then 3
   else if x = "is_int" then 2
-  else EremosWords.copies x indices
+  else EremosWords.copies x indices * EremosTexts.copies x
 
 /-! ## Nesting to the left -/
 
@@ -518,6 +534,59 @@ private theorem allDistinct_ok :
       obtain rfl := Option.some.inj ht
       exact ⟨_, ite_eq_right h, (allDistinct_sort hs).symm⟩
 
+private theorem equal_ok : Builds M (arith (chain __smtx_model_eval_eq)) equalTerm where
+  eval {W ts t} hW hts ht := by
+    unfold equalTerm at ht
+    split at ht
+    · exact (Builds.arith (chain_ok (fun W a b => EremosTexts.sameTerm_eval W a b)
+        EremosTexts.sameTerm_sort)).eval hW hts ht
+    · exact (Builds.arith (chain_ok (fun _ _ _ => rfl) (by sorts))).eval hW hts ht
+  sort {ts ts' t} hs ht := by
+    unfold equalTerm at ht ⊢
+    split at ht
+    · rename_i h
+      obtain ⟨t', ht', hT⟩ := (Builds.arith (M := M) (chain_ok
+        (fun W a b => EremosTexts.sameTerm_eval W a b) EremosTexts.sameTerm_sort)).sort hs ht
+      exact ⟨t', (ite_eq_left h).trans ht', hT⟩
+    · rename_i h
+      obtain ⟨t', ht', hT⟩ := (Builds.arith (M := M) (chain_ok (g := .eq) (fun _ _ _ => rfl)
+        (by sorts))).sort hs ht
+      exact ⟨t', (ite_eq_right h).trans ht', hT⟩
+
+private theorem different_ok :
+    Builds M (arith fun _ => pairwise differ __smtx_model_eval_and (.Boolean true)) differentTerm where
+  eval {W ts t} hW hts ht := by
+    unfold differentTerm at ht
+    split at ht
+    · rename_i a b hs
+      obtain rfl := Option.some.inj ht
+      have h := (Builds.arith (M := M) pairwise_ok).eval (t := .not (.eq a b)) hW hts (by rw [hs]; rfl)
+      rw [h]
+      simp only [__smtx_model_eval, EremosTexts.sameTerm_eval]
+    · exact (Builds.arith pairwise_ok).eval hW hts ht
+  sort {ts ts' t} hs ht := by
+    unfold differentTerm at ht
+    split at ht
+    · rename_i a b h
+      obtain rfl := Option.some.inj ht
+      obtain ⟨a', _, rfl, ha, hr⟩ := sortsOf_cons hs
+      obtain ⟨b', _, rfl, hb, hr⟩ := sortsOf_cons hr
+      obtain rfl := sortsOf_nil hr
+      rw [h]
+      refine ⟨_, rfl, ?_⟩
+      simp only [__smtx_typeof.eq_def (.not _), EremosTexts.sameTerm_sort _ _ _ _ ha hb]
+    · rename_i hne
+      obtain ⟨t', ht', hT⟩ := (Builds.arith (M := M) pairwise_ok).sort hs ht
+      refine ⟨t', ?_, hT⟩
+      unfold differentTerm
+      split
+      · rename_i a' b' h
+        obtain ⟨a, _, rfl, _, hr⟩ := sortsOf_cons hs.symm
+        obtain ⟨b, _, rfl, _, hr⟩ := sortsOf_cons hr
+        obtain rfl := sortsOf_nil hr
+        exact absurd rfl (hne a b h)
+      · exact ht'
+
 private theorem distinct_ok (least : Nat) :
     Builds M (arith fun _ => pairwise differ __smtx_model_eval_and (.Boolean true))
       (distinctTerm least) where
@@ -525,7 +594,7 @@ private theorem distinct_ok (least : Nat) :
     unfold distinctTerm at ht
     split at ht
     · exact (Builds.arith allDistinct_ok).eval hW hts ht
-    · exact (Builds.arith pairwise_ok).eval hW hts ht
+    · exact different_ok.eval hW hts ht
   sort {ts ts' t} hs ht := by
     unfold distinctTerm at ht ⊢
     split at ht
@@ -533,7 +602,7 @@ private theorem distinct_ok (least : Nat) :
       obtain ⟨t', ht', hT⟩ := (Builds.arith (M := M) allDistinct_ok).sort hs ht
       exact ⟨t', (ite_eq_left h).trans ht', hT⟩
     · rename_i h
-      obtain ⟨t', ht', hT⟩ := (Builds.arith (M := M) pairwise_ok).sort hs ht
+      obtain ⟨t', ht', hT⟩ := (different_ok (M := M)).sort hs ht
       exact ⟨t', (ite_eq_right h).trans ht', hT⟩
 
 /-! ## Arithmetic -/
@@ -821,8 +890,7 @@ private theorem builders_ok (M : SmtModel) : ∀ x ∈ builders,
       (by sorts) (by simp [__smtx_model_eval_or, native_or])⟩,
     ⟨_, rfl, Builds.right (fun _ _ _ => rfl) (by sorts)⟩,
     ⟨_, rfl, Builds.left (fun _ _ _ => rfl) sorts_differ⟩,
-    ⟨_, rfl, Builds.arith (chain_ok (fun _ _ _ => rfl) (by sorts))⟩,
-    ⟨_, rfl, Builds.arith pairwise_ok⟩,
+    ⟨_, rfl, equal_ok⟩, ⟨_, rfl, different_ok⟩,
     ⟨_, rfl, Builds.ite⟩,
     ⟨_, rfl, skipOne (Builds.arith (joined plus_assoc plus_unit (fun _ _ _ => rfl) (by sorts)))
       arith_one⟩,
@@ -854,10 +922,24 @@ private theorem indexed_ok {f : String} {is : List String} {g : Builder}
     obtain rfl := Option.some.inj h
     simp only [indexed, hx, hn, Option.bind_eq_bind, Option.bind_some]
     exact ⟨_, ite_eq_right h0, Builds.unary (fun W a => divisible_eval W h0 a) (by sorts)⟩
+  · rename_i hn
+    obtain rfl := Option.some.inj h
+    simp only [indexed, hx, hn, Option.bind_eq_bind, Option.bind_some]
+    exact ⟨_, rfl, Builds.unary (fun _ _ => rfl) (by sorts)⟩
+  · rename_i hn
+    obtain rfl := Option.some.inj h
+    simp only [indexed, hx, hn, Option.bind_eq_bind, Option.bind_some]
+    exact ⟨_, rfl, Builds.unary (fun _ _ => rfl) (by sorts)⟩
+  · obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.mp h
+    simp only [indexed, hx, Option.bind_eq_bind, Option.bind_some]
+    exact ⟨_, by rw [hn]; rfl, Builds.constant fun _ => rfl⟩
   · exact EremosWords.indexed_ok M hx h
 
 private theorem builder_ok {x : String} {g : Builder} (h : builder x = some g)
     (M : SmtModel) : ∃ f, operators.lookup x = some f ∧ Builds M f g := by
+  unfold builder at h
+  rcases Option.or_eq_some_iff.mp h with h | ⟨_, h⟩
+  · exact EremosTexts.builder_ok h
   obtain ⟨l, r, hl, _⟩ := List.lookup_eq_some_iff.mp h
   rcases List.mem_append.mp (show (x, g) ∈ builders ++ EremosWords.builders by simp [hl]) with h | h
   · exact builders_ok M _ h

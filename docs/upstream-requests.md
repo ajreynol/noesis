@@ -90,7 +90,7 @@ attribute [local partial_fixpoint_monotone] Lean.Order.MonadTail.monotone_bind_r
 ```
 
 Eremos does this since [`1f6df91`](https://github.com/ajreynol/eremos/commit/1f6df91), and Noesis
-now [proves its reader correct](spec.md#eremos) for texts without definitions and datatypes.
+now [proves its reader correct](spec.md#eremos) for most texts.
 
 The other tools also call themselves in the middle of a computation, such as for each argument of a
 term. There `partial_fixpoint` does not apply in these monads, and Lean needs a measure that
@@ -155,6 +155,23 @@ logics by a name that *ends* in `LRA`, `NRA` or `RDL`. It reads integers in cvc5
 
 Noesis refuses such a file. We know of no wrong answer from this: sums, products and comparisons of
 whole numbers are the same for both. **Request.** Read numerals by the logic, with cvc5's rule.
+
+## Eremos: names of the theory of strings
+
+A text can give a name of the theory of strings to something else, also in a logic with strings:
+
+```smt2
+(set-logic ALL)
+(assert (! (= 1 2) :named re.none))
+(assert (= re.none re.none))
+(check-sat)
+```
+
+Eremos then reads `re.none` as the assertion. cvc5 1.5.0 refuses this file, and SMT-LIB does not allow it.
+Without strings in the logic such a name is free. Noesis reads no names from `:named`, so its proof about Eremos's
+reader leaves out these texts, and it refuses the file if a term changes. Checked with Eremos `c5f62ce`. We know of
+no wrong answer for a text that SMT-LIB allows. **Request.** Refuse the names of the theory of strings if the logic
+has strings, as Eremos does for `true` or `+`.
 
 ## Telos: a datatype called `Type`
 

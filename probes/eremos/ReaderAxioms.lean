@@ -8,7 +8,7 @@ open Noesis
 run_cmd Lean.Elab.Command.liftCoreM do
   for thm in #[``EremosNodes.mk_ok, ``EremosNodes.problem_terms, ``EremosSorts.readSort_ok,
       ``EremosBlocks.datatype_ok, ``EremosBlocks.datatypes_ok,
-      ``EremosNodes.reads_any, ``EremosNodes.reads_same, ``EremosNodes.bodies_same, ``EremosNodes.assertion_same,
+      ``EremosNodes.text_agrees, ``EremosNodes.reads_any, ``EremosNodes.reads_same, ``EremosNodes.bodies_same, ``EremosNodes.assertion_same,
       ``EremosNodes.define_ok,
       ``EremosCommands.readProblem?_terms] do
     let axioms ← Lean.collectAxioms thm
@@ -43,6 +43,10 @@ run_cmd do
       ("(declare-sort U 0) (declare-const a U) (assert (distinct a a)) (check-sat)", true),
       ("(declare-sort U 0) (declare-const a U) (assert (! (distinct a a) :weight 3)) (check-sat)", false),
       ("(declare-sort U 0) (declare-const a U) (assert (! (= a a) :weight 3)) (check-sat)", true),
-      ("(declare-const x Int) (assert (= (as x Int) 1)) (check-sat)", true)] do
+      ("(declare-const x Int) (assert (= (as x Int) 1)) (check-sat)", true),
+      ("(define-fun r () RegLan (re.+ (re.range \"a\" \"c\"))) (declare-const x String) (assert (str.in_re (str.++ x (_ char #x61)) r)) (check-sat)", true),
+      ("(assert (! (= re.none re.all) :named a)) (check-sat)", true),
+      -- `re.none` is the assertion for Eremos.
+      ("(assert (! (= re.none re.all) :named re.none)) (check-sat)", false)] do
     unless EremosTheories.covers text = expected do throwError "covered: {!expected}, expected {expected}: {text}"
   Lean.logInfo "the texts that the theorem covers are as expected"
