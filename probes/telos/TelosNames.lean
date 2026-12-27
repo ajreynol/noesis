@@ -293,10 +293,43 @@ theorem instance_read {i : SmtLib.Syntax.Instance} {T : SmtType} (h : LogosTheor
   · obtain ⟨rows, -, rfl⟩ := DatatypeSyntax.read_datatype h
     exact .inr ⟨_, _, rfl⟩
 
+/-- With a list of instances, nothing is said of the numbers of sorts. So `x` keeps the tables right if it only
+adds sorts to them. -/
+theorem good_quiet {α : Type} {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) {x : M α}
+    (hq : TelosTables.Quiet x) {s : Telos.Frontend.Elab.State} (hs : Good E s) :
+    match x s with | .ok _ s' | .error _ s' => Good E s' := by
+  have h1 := hq.run s
+  split <;> rename_i he <;> rw [he] at h1
+  all_goals
+    exact ⟨h1.globals.trans hs.globals, h1.commands.trans hs.commands, h1.real.trans hs.real, h1.input.trans hs.input,
+      fun h => by rw [hl] at h; contradiction,
+      by rw [h1.interned]; exact hs.interned, by rw [h1.bvars]; exact hs.bvars, by rw [h1.expansions]; exact hs.expansions⟩
+
+theorem yields_sortInstance {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) (id : Nat) (As : List TypeNode) :
+    Yields E (Telos.Frontend.Elab.sortInstance id As) fun T => W.final.sortInsts[(id, As)]? = some T := by
+  intro s hs
+  have h1 := good_quiet hl (TelosTables.quiet_sortInstance id As) hs
+  have h2 := TelosTables.sortInstance_run id As s
+  split <;> rename_i he <;> rw [he] at h1 h2
+  · exact fun hb => ⟨h1, hb.applied _ _ h2.2.1⟩
+  · exact fun _ => h1
+
+theorem yields_instanceOf {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) (nest t k : Nat) (As : List TypeNode) :
+    Yields E (Telos.Frontend.Elab.instanceOf nest t k As) fun T => W.final.instances[(t, k, As)]? = some T := by
+  intro s hs
+  have h1 := good_quiet hl ((TelosTables.quiet_nested nest).2 t k As) hs
+  have h2 := TelosTables.gives_instanceOf nest t k As s
+  unfold TelosTables.Gives at h2
+  split <;> rename_i he <;> rw [he] at h1 h2
+  · exact fun hb => ⟨h1, hb.instances _ _ h2⟩
+  · exact fun _ => h1
+
 /-- What the name of a sort expands to. -/
 theorem expand_name {a x : String} {s' : SortExpr} (hx : symbolName a = some x) (hn : Name x)
     (hs : SortsAgree W g scope) (h : Expands scope (.name a) s') :
-    ((∃ e, g (key x) = some e ∧ ∀ T, e = .sort T → IsSort T s') ∨ g (key x) = none ∧ x ∉ theorySorts) ∨
+    ((∃ e, g (key x) = some e ∧ (∀ T, e = .sort T → IsSort T s') ∧
+      ∀ t k, e = .ptype t k → ∃ is, W.listed = some is ∧ ∀ T, W.final.instances[(t, k, ([] : List TypeNode))]? = some T → IsSort T s') ∨
+        g (key x) = none ∧ x ∉ theorySorts) ∨
       g (key x) = none ∧ ∃ b, s' = .name b ∧ ∀ y, symbolName b = some y → y = x := by
   rcases h with h | ⟨rfl, rfl⟩
   · simp only [SortExpr.expand, hx, Option.bind_eq_bind, Option.bind_some] at h
@@ -310,7 +343,7 @@ theorem expand_name {a x : String} {s' : SortExpr} (hx : symbolName a = some x) 
       cases d with
       | declared n =>
         obtain rfl := Option.some.inj h
-        refine .inl (this.imp_left fun h => ⟨_, h, fun T hT T' hT' => ?_⟩)
+        refine .inl (this.imp_left fun h => ⟨_, h, fun T hT T' hT' => ?_, fun _ _ h => by cases h⟩)
         obtain rfl := Entry.sort.inj hT
         exact ⟨Option.some.inj hT', .sort⟩
       | defined ps s =>
@@ -318,16 +351,17 @@ theorem expand_name {a x : String} {s' : SortExpr} (hx : symbolName a = some x) 
         | nil =>
           obtain rfl := Option.some.inj h
           rcases this with ⟨T, h1, h2⟩ | h1
-          · exact .inl (.inl ⟨_, h1, fun T' hT => Entry.sort.inj hT ▸ h2⟩)
+          · exact .inl (.inl ⟨_, h1, fun T' hT => Entry.sort.inj hT ▸ h2, fun _ _ h => by cases h⟩)
           · exact .inl (.inr h1)
         | cons => exact this.elim
       | instances mine =>
         obtain ⟨⟨is, hw, rfl⟩, h1⟩ := this
         obtain ⟨i, hi, h2, h3, rfl⟩ := find_instance h
-        refine .inl (h1.imp_left fun ⟨e, h4, h5⟩ => ⟨e, h4, fun T hT => ?_⟩)
-        subst hT
-        cases h5 with
-        | sort h6 => exact made_sort hw hn hi h2 h6 (by rw [h3]; rfl)
+        refine .inl (h1.imp_left fun ⟨e, h4, h5⟩ => ⟨e, h4, fun T hT => ?_, fun t k hT => ⟨is, hw, fun T h6 => ?_⟩⟩) <;> subst hT
+        · cases h5 with
+          | sort h6 => exact made_sort hw hn hi h2 h6 (by rw [h3]; rfl)
+        · cases h5 with
+          | datatype h7 h8 h9 => exact made_sort hw hn hi h2 (.datatype h6 h7 h8 h9) (by rw [h3]; rfl)
   · exact .inr ⟨hs.sorts x hn, a, rfl, fun y hy => Option.some.inj (hy.symm.trans hx)⟩
 
 /-- The names of sorts that are not read here: functions as values, and tuples. -/
@@ -414,10 +448,14 @@ theorem yields_atomSort (hs : SortsAgree W g scope) {nest : Nat} {l : Telos.Fron
     exact yields_pure ⟨Option.some.inj hr, .boolean⟩
   · have ha := okName_ok hok hn
     rw [ha.canon] at h
-    rcases expand_name hn ha.name hs he with (⟨e, hsort, h1⟩ | ⟨hsort, h2⟩) | ⟨hsort, c, rfl, h2⟩
+    rcases expand_name hn ha.name hs he with (⟨e, hsort, h1, h3⟩ | ⟨hsort, h2⟩) | ⟨hsort, c, rfl, h2⟩
     · rw [h, hsort]
       cases e with
       | sort T => exact yields_pure (h1 T rfl _ hr)
+      | ptype t k =>
+        obtain ⟨is, h4, h5⟩ := h3 t k rfl
+        refine (yields_get (P := fun _ => True) fun _ _ => trivial).bind fun s _ => yields_ite (fun _ => ?_) fun _ => yields_throw
+        exact (yields_instanceOf h4 nest t k []).mono fun T hT => h5 T hT _ hr
       | _ => exact yields_throw
     · rw [h, hsort]
       · split
@@ -705,44 +743,6 @@ theorem yields_two {α β : Type} {u v : α} {f : α → M β} {P Q : β → Pro
       fun ts hts => yields_pure (by obtain ⟨t', rfl, h⟩ := hts; exact ⟨t, t', rfl, ht, h⟩)) fun _ => by keeps [hk _]
 
 /-! ## Sorts that a symbol makes of others -/
-
-/-- With a list of instances, nothing is said of the numbers of sorts. So `x` keeps the tables right if it only
-adds sorts to them. -/
-theorem good_quiet {α : Type} {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) {x : M α}
-    (hq : TelosTables.Quiet x) (hk : Keeps x) {s : Telos.Frontend.Elab.State} (hs : Good E s) :
-    match x s with | .ok _ s' | .error _ s' => Good E s' := by
-  have h1 := hq.run s
-  have h2 := hk.run s
-  split <;> rename_i he <;> rw [he] at h1 h2
-  all_goals
-    exact ⟨h1.globals.trans hs.globals, h1.commands.trans hs.commands, h1.real.trans hs.real, h1.input.trans hs.input,
-      fun h => by rw [hl] at h; contradiction, by have := h2.count; have := hs.named; omega,
-      by rw [h1.interned]; exact hs.interned, by rw [h1.bvars]; exact hs.bvars, by rw [h1.expansions]; exact hs.expansions⟩
-
-theorem yields_sortInstance {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) (id : Nat) (As : List TypeNode) :
-    Yields E (Telos.Frontend.Elab.sortInstance id As) fun T => W.final.sortInsts[(id, As)]? = some T := by
-  intro s hs
-  have h1 := good_quiet hl (TelosTables.quiet_sortInstance id As) (TelosTables.keeps_sortInstance id As) hs
-  have h2 := TelosTables.sortInstance_run id As s
-  split <;> rename_i he <;> rw [he] at h1 h2
-  · exact fun hb => ⟨h1, hb.applied _ _ h2.2.1⟩
-  · exact fun _ => h1
-
-theorem yields_instanceOf {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) (nest t k : Nat) (As : List TypeNode) :
-    Yields E (Telos.Frontend.Elab.instanceOf nest t k As) fun T => W.final.instances[(t, k, As)]? = some T := by
-  intro s hs
-  have h1 := good_quiet hl ((TelosTables.quiet_nested nest).2 t k As) (TelosTables.keeps_instanceOf nest t k As) hs
-  have h2 := TelosTables.makes_instance nest t k As s
-  unfold TelosTables.MakesAt at h2
-  split <;> rename_i he <;> rw [he] at h1 h2
-  · intro hb
-    -- Telos has lost no instance at the end. So it has not lost this one.
-    have h3 := (W.fits is hl).count
-    have h4 := h2.1.count
-    have h5 := hb.count
-    have h6 := hs.named
-    exact ⟨h1, hb.instances (by omega) _ _ (h2.2 (by omega))⟩
-  · exact fun _ => h1
 
 theorem yields_args {ys : List Telos.Sexp} {f : Telos.Sexp → M TypeNode} {Us : List SmtType}
     (h : List.Forall₂ (fun y U => Yields E (f y) fun T => T.asTy = U ∧ Plain T) ys Us)

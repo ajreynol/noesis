@@ -3,8 +3,8 @@ import TelosTables
 /-!
 # Reading a sort keeps the instances
 
-`keeps` proves this for a function by following its text. The functions that make instances need more:
-one that names some first and puts them in the table later has to put each of them there.
+`keeps` proves this for a function by following its text. The function that makes an instance needs more: it
+puts instances in the table that are not there yet, and what it gives is in the table then.
 -/
 
 namespace Noesis.TelosTables
@@ -27,8 +27,8 @@ macro "keeps_step" : tactic => `(tactic| first
   | with_reducible exact holds_throw _
   | with_reducible exact holds_get
   | keeps_known
-  | with_reducible exact holds_modify fun _ => Grows.other ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | with_reducible exact holds_modifyGet fun _ => Grows.other ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | with_reducible exact holds_modify fun _ => Grows.other ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | with_reducible exact holds_modifyGet fun _ => Grows.other ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
   | with_reducible exact holds_modify fun _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | with_reducible exact holds_modifyGet fun _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | with_reducible exact holds_throwBind _ _
@@ -100,7 +100,7 @@ macro_rules | `(tactic| keeps_known) => `(tactic| with_reducible exact holds_sor
 
 theorem keeps_warnFresh (x : String) : Keeps (warnFresh x) := by
   unfold warnFresh
-  exact holds_modify fun s => by dsimp only; split <;> exact Grows.other ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact holds_modify fun s => by dsimp only; split <;> exact Grows.other ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 macro_rules | `(tactic| keeps_known) => `(tactic| with_reducible exact keeps_warnFresh _)
 
 /-! ## Instances -/
@@ -111,7 +111,7 @@ theorem get_push {xs : Array α} {i : Nat} {d : α} (h : xs[i]? = some d) (y : �
   exact h
 
 theorem sortInstance_run (id : Nat) (args : List TypeNode) (s : State) : match sortInstance id args s with
-    | .ok T s' => Grows 0 0 s s' ∧ s'.sortInsts[(id, args)]? = some T ∧
+    | .ok T s' => Grows s s' ∧ s'.sortInsts[(id, args)]? = some T ∧
         ∃ sorts applied, s' = { s with sorts := sorts, sortInsts := applied }
     | .error _ s' => s' = s := by
   unfold sortInstance
@@ -125,7 +125,7 @@ theorem sortInstance_run (id : Nat) (args : List TypeNode) (s : State) : match s
         sortInsts := st.sortInsts.insert (id, args) (.sort i) }
       return .sort i : M TypeNode) s with | .ok T s' => _ | .error _ s' => _
   cases h : s.sortInsts[(id, args)]? with
-  | some T => exact ⟨Grows.refl 0 s, h, s.sorts, s.sortInsts, rfl⟩
+  | some T => exact ⟨Grows.refl s, h, s.sorts, s.sortInsts, rfl⟩
   | none =>
     dsimp only
     change match (match s.sorts[id - 1]? with
@@ -139,7 +139,7 @@ theorem sortInstance_run (id : Nat) (args : List TypeNode) (s : State) : match s
     cases s.sorts[id - 1]? with
     | none => rfl
     | some d =>
-      refine ⟨⟨Nat.le_refl _, fun _ _ _ h => h, fun k T hk => ?_, fun _ _ h => h, fun i d hd => ?_, fun _ _ h => h, fun _ _ h => h⟩, ?_, _,
+      refine ⟨⟨fun _ _ h => h, fun k T hk => ?_, fun _ _ h => h, fun i d hd => ?_, fun _ _ h => h, fun _ _ h => h⟩, ?_, _,
         _, rfl⟩
       · change (s.sortInsts.insert (id, args) _)[k]? = _
         rw [Std.HashMap.getElem?_insert]
@@ -160,25 +160,25 @@ theorem keeps_sortInstance (id : Nat) (args : List TypeNode) : Keeps (sortInstan
   · exact this.1
   · dsimp only at this
     rw [this]
-    exact Grows.refl 0 s
+    exact Grows.refl s
 macro_rules | `(tactic| keeps_known) => `(tactic| with_reducible exact keeps_sortInstance _ _)
 
-/-- The instances that are named in `ex` are so in `ex'`, with the same numbers. -/
-def Names (key : Nat × List TypeNode) (ex : Explore) : Prop := ex.keys[0]? = some key
+theorem keeps_reference (t : Nat) (tpl : Template) (ex : Explore) (src : Option Nat) (k : Nat) (args : List TypeNode) :
+    Keeps (refInstance t tpl ex src k args) := by unfold refInstance; keeps
 
 theorem quiet_reference (t : Nat) (tpl : Template) (ex : Explore) (src : Option Nat) (k : Nat) (args : List TypeNode) :
     Quiet (refInstance t tpl ex src k args) := by unfold refInstance; keeps
 
-theorem quiet_replace {σ : Type} {member : String → Option Nat} {place : σ → Nat → List Telos.Sexp → M (σ × Telos.Sexp)}
-    (hp : ∀ st k args, Quiet (place st k args)) : ∀ (s : Telos.Sexp) (st : σ), Quiet (replaceMembers member place st s)
+theorem holds_replace {σ : Type} {member : String → Option Nat} {place : σ → Nat → List Telos.Sexp → M (σ × Telos.Sexp)}
+    (hp : ∀ st k args, Holds R (place st k args)) : ∀ (s : Telos.Sexp) (st : σ), Holds R (replaceMembers member place st s)
   | .atom a, st => by
     unfold replaceMembers
     split
     · exact hp _ _ _
     · exact holds_pure _
   | .expr xs, st => by
-    have h : ∀ x ∈ xs, ∀ st, Quiet (replaceMembers member place st x) := fun x _ st => quiet_replace hp x st
-    have loop : Quiet (do
+    have h : ∀ x ∈ xs, ∀ st, Holds R (replaceMembers member place st x) := fun x _ st => holds_replace hp x st
+    have loop : Holds R (do
         let r ← forIn' xs (st, (#[] : Array Telos.Sexp)) fun x _ r => do
           let (st', x') ← replaceMembers member place r.1 x
           pure (ForInStep.yield (st', r.2.push x'))
@@ -191,81 +191,74 @@ theorem quiet_replace {σ : Type} {member : String → Option Nat} {place : σ �
       · exact loop
     · exact loop
 
-theorem keepsBy_reference (t : Nat) (tpl : Template) (ex : Explore) (src : Option Nat) (k : Nat) (args : List TypeNode)
-    {key : Nat × List TypeNode} (h : Names key ex) :
-    KeepsBy ex.keys.size (refInstance t tpl ex src k args) (fun r => r.1.keys.size) fun r => Names key r.1 := by
+/-! ### The instance that is asked for is the first one -/
+
+/-- The first instance that Telos has named in `ex` is the one for `key`. -/
+def Names (key : Nat × List TypeNode) (ex : Explore) : Prop := ex.keys[0]? = some key
+
+theorem gives_reference {t : Nat} {tpl : Template} {ex : Explore} {src : Option Nat} {k : Nat} {args : List TypeNode}
+    {key : Nat × List TypeNode} (h : Names key ex) (s : State) :
+    Gives s (refInstance t tpl ex src k args) fun r _ => Names key r.1 := by
   unfold refInstance
-  refine KeepsBy.bind (holds_get.more) fun s _ => ?_
+  refine gives_any.bind fun s1 _ _ => ?_
   dsimp only
   split
-  · exact keepsBy_pure (Nat.le_refl _) h
+  · exact gives_pure h
   · split
-    · cases src <;> exact keepsBy_pure (Nat.le_refl _) h
-    · refine KeepsBy.bind (μ := fun _ => ex.keys.size + 1) (P := fun _ => True) ⟨fun s => ?_⟩ fun id _ => ?_
-      · exact ⟨⟨by change s.instCount + s.instances.size + _ ≤ s.instCount + 1 + s.instances.size + _; omega, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-          fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, trivial⟩
-      · have h2 : (ex.keys.push (k, args))[0]? = some key := by
-          rw [Array.getElem?_push]
-          have := (Array.getElem?_eq_some_iff.mp h).1
-          rw [ite_eq_right (by omega)]
-          exact h
-        cases src <;> exact keepsBy_pure (by simp) h2
+    · cases src <;> exact gives_pure h
+    · refine gives_any.bind fun id _ _ => ?_
+      have h2 : (ex.keys.push (k, args))[0]? = some key := get_push h _
+      cases src <;> exact gives_pure h2
 
-theorem keepsBy_replace {σ : Type} {μ : σ → Nat} {J : σ → Prop} {member : String → Option Nat}
+theorem gives_replace {σ : Type} {J : σ → Prop} {member : String → Option Nat}
     {place : σ → Nat → List Telos.Sexp → M (σ × Telos.Sexp)}
-    (hp : ∀ st k args, J st → KeepsBy (μ st) (place st k args) (fun r => μ r.1) fun r => J r.1) : ∀ (s : Telos.Sexp) (st : σ),
-    J st → KeepsBy (μ st) (replaceMembers member place st s) (fun r => μ r.1) fun r => J r.1
-  | .atom a, st, h => by
+    (hp : ∀ st k args s, J st → Gives s (place st k args) fun r _ => J r.1) : ∀ (x : Telos.Sexp) (st : σ) (s : State),
+    J st → Gives s (replaceMembers member place st x) fun r _ => J r.1
+  | .atom a, st, s, h => by
     unfold replaceMembers
     split
-    · exact hp _ _ _ h
-    · exact keepsBy_pure (Nat.le_refl _) h
-  | .expr xs, st, h => by
-    have loop : KeepsBy (μ st) (do
+    · exact hp _ _ _ _ h
+    · exact gives_pure h
+  | .expr xs, st, s, h => by
+    have loop : Gives s (do
         let r ← forIn' xs (st, (#[] : Array Telos.Sexp)) fun x _ r => do
           let (st', x') ← replaceMembers member place r.1 x
           pure (ForInStep.yield (st', r.2.push x'))
-        pure (r.1, Telos.Sexp.expr r.2.toList)) (fun r => μ r.1) fun r => J r.1 := by
-      refine (keepsBy_forIn' (μ := fun r : σ × Array Telos.Sexp => μ r.1) (J := fun r => J r.1) (b := (st, #[])) h fun x hx r hr => ?_).bind fun r hr =>
-        keepsBy_pure (Nat.le_refl _) hr
-      exact (keepsBy_replace hp x r.1 hr).bind fun r hr => keepsBy_pure (Nat.le_refl _) hr
+        pure (r.1, Telos.Sexp.expr r.2.toList)) fun r _ => J r.1 := by
+      refine (gives_forIn' (J := fun (r : σ × Array Telos.Sexp) _ => J r.1) (b := (st, #[])) h fun x hx r s hr => ?_).bind
+        fun r _ hr => gives_pure hr
+      exact (gives_replace hp x r.1 s hr).bind fun r _ hr => gives_pure hr
     unfold replaceMembers
     split
     · split
-      · exact hp _ _ _ h
+      · exact hp _ _ _ _ h
       · exact loop
     · exact loop
 
-/-- What is needed of the sorts of a field: to read the arguments of an instance keeps the instances. -/
-theorem keepsBy_field {t : Nat} {tpl : Template} {nest i : Nat} {env : Scope} {member : String → Option Nat}
-    {key : Nat × List TypeNode} (hr : ∀ upto l s, Keeps (readSortIn nest upto l s)) (ty : Telos.Sexp) (ex : Explore)
-    (h : Names key ex) :
-    KeepsBy ex.keys.size (replaceMembers member (fun ((ex, bindings, n) : Explore × Telos.Frontend.NameMap Entry × Nat)
-      (k : Nat) (args : List Telos.Sexp) => do
-        let args ← args.mapM fun x => readSortIn nest tpl.upto env x
-        let (ex, T) ← refInstance t tpl ex (some i) k args
-        let x := s!" ref{n}"
-        return ((ex, bindings.insert x (.sort T), n + 1), Telos.Sexp.atom x)) (ex, env.bindings, 0) ty)
-      (fun r => r.1.1.keys.size) fun r => Names key r.1.1 := by
-  refine keepsBy_replace (σ := Explore × Telos.Frontend.NameMap Entry × Nat) (μ := fun r => r.1.keys.size) (J := fun r => Names key r.1) (fun st k args hst => ?_) ty
-    (ex, env.bindings, 0) h
-  refine KeepsBy.bind (holds_mapM fun x _ => hr _ _ _).more fun args _ => ?_
-  exact (keepsBy_reference t tpl st.1 (some i) k args hst).bind fun r h => keepsBy_pure (Nat.le_refl _) h
+/-- How Telos replaces an instance in the sort of a field. -/
+def putRef (nest t : Nat) (tpl : Template) (i : Nat) (env : Scope) : Explore × Telos.Frontend.NameMap Entry × Nat → Nat →
+    List Telos.Sexp → M ((Explore × Telos.Frontend.NameMap Entry × Nat) × Telos.Sexp) :=
+  fun (ex, bindings, n) k args => do
+    let args ← args.mapM fun x => readSortIn nest tpl.upto env x
+    let (ex, T) ← refInstance t tpl ex (some i) k args
+    let x := s!" ref{n}"
+    return ((ex, bindings.insert x (.sort T), n + 1), Telos.Sexp.atom x)
+
+theorem gives_field {t : Nat} {tpl : Template} {nest i : Nat} {env : Scope} {member : String → Option Nat}
+    {key : Nat × List TypeNode} (ty : Telos.Sexp) (ex : Explore) (h : Names key ex) (s : State) :
+    Gives s (replaceMembers member (putRef nest t tpl i env) (ex, env.bindings, 0) ty) fun r _ => Names key r.1.1 := by
+  refine gives_replace (J := fun r : Explore × Telos.Frontend.NameMap Entry × Nat => Names key r.1) (fun st k args s hst => ?_) ty _ s h
+  exact gives_any.bind fun args _ _ => (gives_reference hst _).bind fun r _ h => gives_pure h
 
 /-- The first instance that is named is the one that is asked for. -/
 theorem reference_first (t : Nat) (tpl : Template) (k : Nat) (args : List TypeNode) {s : State}
-    (h : s.instances[(t, k, args)]? = none) : match refInstance t tpl {} none k args s with
-    | .ok r s' => Grows 0 r.1.keys.size s s' ∧ Names (k, args) r.1
-    | .error _ s' => Grows 0 0 s s' := by
+    (h : s.instances[(t, k, args)]? = none) : Gives s (refInstance t tpl {} none k args) fun r _ => Names (k, args) r.1 := by
   unfold refInstance
-  change match (match s.instances[(t, k, args)]? with | some T => _ | _ => _ : M (Explore × TypeNode)) s with
-    | .ok r s' => _ | .error _ s' => _
+  refine gives_get ?_
   rw [h]
   dsimp only
   rw [Array.findIdx?_empty]
-  change Grows 0 1 s _ ∧ _
-  refine ⟨⟨by change s.instCount + s.instances.size + 1 ≤ s.instCount + 1 + s.instances.size + _; omega, fun _ _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩, rfl⟩
+  exact gives_any.bind fun id _ _ => gives_pure rfl
 
 theorem holds_readSortIn {nest : Nat} (hi : ∀ t k args, Holds R (instanceOf nest t k args))
     (ha : ∀ id args, Holds R (sortInstance id args)) (upto : Nat) (l : Scope) : ∀ s, Holds R (readSortIn nest upto l s)
@@ -283,246 +276,224 @@ theorem holds_readSortIn {nest : Nat} (hi : ∀ t k args, Holds R (instanceOf ne
       keeps [hi _ _ _, ha _ _, h _ (List.mem_cons_of_mem _ (by exact Subtype.property _))]
     · exact holds_unsupported _
 
-/-! ### Building the instances that were named -/
+/-! ### The table of the instances -/
 
-/-- What `x` gives is in the table for `key`, if no instance is named in vain from now on. -/
-def Places (m : Nat) (x : M TypeNode) (key : Nat × Nat × List TypeNode) : Prop := ∀ s, match x s with
-  | .ok T s' => s.instCount + s'.instances.size = s'.instCount + s.instances.size + m → s'.instances[key]? = some T
-  | .error .. => True
-
-theorem KeepsBy.places {m : Nat} {x : M α} {f : α → M TypeNode} {μ : α → Nat} {P : α → Prop} {key : Nat × Nat × List TypeNode}
-    (h : KeepsBy m x μ P) (hf : ∀ a, P a → KeepsBy (μ a) (f a) (fun _ => 0) fun _ => True)
-    (hp : ∀ a, P a → Places (μ a) (f a) key) : Places m (x >>= f) key := by
-  intro s
-  have h1 := h.run s
-  change match EStateM.bind x f s with | .ok b s' => _ | .error .. => _
-  unfold EStateM.bind
-  cases hx : x s with
-  | ok a s1 =>
-    rw [hx] at h1
-    have h2 := (hf a h1.2).run s1
-    have h3 := hp a h1.2 s1
-    dsimp only at h1 ⊢
-    split <;> rename_i he <;> rw [he] at h2 h3
-    · intro heq
-      have h4 := h1.1.count
-      have h5 := h2.1.count
-      exact h3 (by omega)
-    · trivial
-  | error e s1 => trivial
-
-/-- What puts the `j`th instance in the table. -/
+/-- What puts the `j`th instance in the table, unless it is there. -/
 def place (t : Nat) (ex : Explore) (built : Array (Option TypeNode)) (name : Nat → String) (j : Nat) (_ : PUnit) :
     M (ForInStep PUnit) :=
   match ex.keys[j]? with
-  | some (k', as) => match built.getD j none with
-    | some T => do
-      modify fun st => { st with
-        instances := st.instances.insert (t, k', as) T,
-        instOf := st.instOf.insert (name j) (t, k', as) }
-      pure (ForInStep.yield PUnit.unit)
-    | _ => pure (ForInStep.yield PUnit.unit)
+  | some (k', as) => do
+    if (← get).instances.contains (t, k', as) then pure (ForInStep.yield PUnit.unit)
+    else match built.getD j none with
+      | some T => do
+        modify fun st => { st with
+          instances := st.instances.insert (t, k', as) T,
+          instOf := st.instOf.insert (name j) (t, k', as) }
+        pure (ForInStep.yield PUnit.unit)
+      | _ => pure (ForInStep.yield PUnit.unit)
   | _ => pure (ForInStep.done PUnit.unit)
 
 variable {t : Nat} {ex : Explore} {built : Array (Option TypeNode)} {name : Nat → String}
 
-theorem keepsBy_insert (key : Nat × Nat × List TypeNode) (T : TypeNode) (x : String) (m : Nat) :
-    KeepsBy (m + 1) (modify fun st => { st with instances := st.instances.insert key T, instOf := st.instOf.insert x key })
-      (fun _ => m) fun _ => True := by
-  refine ⟨fun s => ?_⟩
-  have hs := Std.HashMap.size_insert (m := s.instances) (k := key) (v := T)
-  refine ⟨⟨?_, fun he k U hk => ?_, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h⟩, trivial⟩
-  · change s.instCount + (s.instances.insert key T).size + m ≤ s.instCount + s.instances.size + (m + 1)
-    split at hs <;> omega
-  · change s.instCount + (s.instances.insert key T).size + m = s.instCount + s.instances.size + (m + 1) at he
-    change (s.instances.insert key T)[k]? = some U
-    split at hs
-    · omega
-    · rename_i hn
-      rw [Std.HashMap.getElem?_insert]
-      split
-      · rename_i hk'
-        obtain rfl := eq_of_beq hk'
-        exact absurd (Std.HashMap.mem_iff_isSome_getElem?.mpr (by rw [hk]; rfl)) hn
-      · exact hk
-
-theorem keepsBy_place (j : Nat) (b : PUnit) (m : Nat) :
-    KeepsBy (m + 1) (place t ex built name j b) (fun _ => m) fun _ => True := by
-  unfold place
+theorem grows_insert {s : State} {key : Nat × Nat × List TypeNode} (h : s.instances.contains key = false) (T : TypeNode)
+    (x : String) : Grows s { s with instances := s.instances.insert key T, instOf := s.instOf.insert x key } := by
+  refine ⟨fun k U hk => ?_, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+  change (s.instances.insert key T)[k]? = some U
+  rw [Std.HashMap.getElem?_insert]
   split
-  · split
-    · exact (keepsBy_insert _ _ _ m).bind fun _ _ => keepsBy_pure (Nat.le_refl _) trivial
-    · exact keepsBy_pure (Nat.le_succ _) trivial
-  · exact keepsBy_pure (Nat.le_succ _) trivial
+  · rename_i he
+    obtain rfl := eq_of_beq he
+    rw [Std.HashMap.contains_eq_isSome_getElem?, hk] at h
+    contradiction
+  · exact hk
 
-/-- The loop that puts the instances in the table. -/
-theorem keepsBy_loop : KeepsBy ex.keys.size (forIn [:ex.keys.size] PUnit.unit (place t ex built name)) (fun _ => 0)
-    fun _ => True := by
-  rw [Std.Legacy.Range.forIn_eq_forIn_range']
-  have := keepsBy_places (xs := List.range' 0 [:ex.keys.size].size 1) (b := PUnit.unit) (f := place t ex built name)
-    fun j _ b m => keepsBy_place j b m
-  simpa using this
+/-- What the round for `key` does in the state `s`. -/
+theorem place_run {j k : Nat} {args : List TypeNode} (h : ex.keys[j]? = some (k, args)) (b : PUnit) (s : State) :
+    place t ex built name j b s = .ok (.yield PUnit.unit) (match s.instances.contains (t, k, args), built.getD j none with
+      | false, some T => { s with
+          instances := s.instances.insert (t, k, args) T, instOf := s.instOf.insert (name j) (t, k, args) }
+      | _, _ => s) := by
+  unfold place
+  rw [h]
+  dsimp only
+  change (if s.instances.contains (t, k, args) = true then (pure (ForInStep.yield PUnit.unit) : M (ForInStep PUnit)) else _) s = _
+  cases s.instances.contains (t, k, args) with
+  | true => rfl
+  | false => cases built.getD j none <;> rfl
 
-/-- The first instance is in the table after it. -/
-theorem places_loop {k : Nat} {args : List TypeNode} (h : Names (k, args) ex) : Places ex.keys.size (do
-    forIn [:ex.keys.size] PUnit.unit (place t ex built name)
-    match built.getD 0 none with
-      | some T => pure T
-      | _ => throw "internal error: an instance was not built") (t, k, args) := by
-  have hn : ex.keys.size = ex.keys.size - 1 + 1 := by
-    have := (Array.getElem?_eq_some_iff.mp h).1
-    omega
+theorem keeps_place (j : Nat) (b : PUnit) : Keeps (place t ex built name j b) := by
+  refine ⟨fun s => ?_⟩
+  cases h : ex.keys[j]? with
+  | none =>
+    unfold place
+    rw [h]
+    exact Grows.refl s
+  | some key =>
+    rw [place_run h]
+    dsimp only
+    cases hc : s.instances.contains (t, key.1, key.2) with
+    | true => exact Grows.refl s
+    | false =>
+      cases built.getD j none with
+      | none => exact Grows.refl s
+      | some T => exact grows_insert hc T _
+
+theorem keeps_places {n : Nat} : Keeps (forIn [:n] PUnit.unit (place t ex built name)) := holds_range fun _ _ => keeps_place _ _
+
+/-- Telos gives the first instance, which is in the table then. If it was there before, Telos has not built another. -/
+theorem gives_places {k : Nat} {args : List TypeNode} (h : Names (k, args) ex) {s : State}
+    (hb : ∀ T, s.instances[(t, k, args)]? = some T → built.getD 0 none = some T) : Gives s (do
+      forIn [:ex.keys.size] PUnit.unit (place t ex built name)
+      match built.getD 0 none with
+        | some T => pure T
+        | _ => throw "internal error: an instance was not built") fun T s' => s'.instances[(t, k, args)]? = some T := by
   cases hT : built.getD 0 none with
-  | none => exact KeepsBy.places keepsBy_loop (fun _ _ => keepsBy_throw) fun _ _ _ => trivial
+  | none => exact gives_any.bind fun _ _ _ => gives_throw
   | some T =>
+    refine Gives.bind (P := fun _ s' => s'.instances[(t, k, args)]? = some T) ?_ fun _ _ h => gives_pure h
     have hl : List.range' 0 [:ex.keys.size].size 1 = 0 :: List.range' 1 (ex.keys.size - 1) 1 := by
+      have := (Array.getElem?_eq_some_iff.mp h).1
       have : [:ex.keys.size].size = ex.keys.size - 1 + 1 := by simp; omega
       rw [this, List.range'_succ]
-    intro s
-    let s1 : State := { s with
-      instances := s.instances.insert (t, k, args) T, instOf := s.instOf.insert (name 0) (t, k, args) }
-    have h1 : (forIn [:ex.keys.size] PUnit.unit (place t ex built name) >>= fun _ => (pure T : M TypeNode)) s =
-        (forIn (List.range' 1 (ex.keys.size - 1) 1) PUnit.unit (place t ex built name) >>= fun _ => (pure T : M TypeNode)) s1 := by
-      rw [Std.Legacy.Range.forIn_eq_forIn_range', hl, List.forIn_cons]
-      have h0 : place t ex built name 0 PUnit.unit s = .ok (.yield PUnit.unit) s1 := by
-        unfold place
-        rw [h, hT]
-        rfl
-      change EStateM.bind (EStateM.bind (place t ex built name 0 PUnit.unit) _) _ s = _
-      unfold EStateM.bind
-      rw [h0]
-      rfl
-    have h2 := (keepsBy_places (xs := List.range' 1 (ex.keys.size - 1) 1) (b := PUnit.unit) (f := place t ex built name)
-      fun j _ b m => keepsBy_place j b m).run s1
-    have h3 := (keepsBy_insert (t, k, args) T (name 0) (ex.keys.size - 1)).run s
-    replace h3 : Grows (ex.keys.size - 1 + 1) (ex.keys.size - 1) s s1 := h3.1
-    dsimp only
-    change match (forIn [:ex.keys.size] PUnit.unit (place t ex built name) >>= fun _ => (pure T : M TypeNode)) s with
-      | .ok T s' => _ | .error .. => _
-    rw [h1]
-    change match EStateM.bind (forIn (List.range' 1 (ex.keys.size - 1) 1) PUnit.unit (place t ex built name))
-      (fun _ => (pure T : M TypeNode)) s1 with | .ok T s' => _ | .error .. => _
-    unfold EStateM.bind
-    cases hx : (forIn (List.range' 1 (ex.keys.size - 1) 1) PUnit.unit (place t ex built name) : M PUnit) s1 with
-    | error => trivial
-    | ok b s2 =>
-      rw [hx] at h2
-      intro he
-      change s.instCount + s2.instances.size = s2.instCount + s.instances.size + ex.keys.size at he
-      have h4 := h2.1.count
-      have h5 := h3.count
-      rw [List.length_range'] at h4
-      refine h2.1.instances (by rw [List.length_range']; omega) _ _ ?_
-      change (s.instances.insert (t, k, args) T)[_]? = _
-      simp
+    rw [Std.Legacy.Range.forIn_eq_forIn_range', hl, List.forIn_cons]
+    refine Gives.bind (P := fun r s' => r = .yield PUnit.unit ∧ s'.instances[(t, k, args)]? = some T) ?_ fun r s1 hr => ?_
+    · unfold Gives
+      rw [place_run h]
+      simp only [hT]
+      cases hc : s.instances.contains (t, k, args) with
+      | true =>
+        obtain ⟨U, hU⟩ := Option.isSome_iff_exists.mp (Std.HashMap.contains_eq_isSome_getElem?.symm.trans hc)
+        exact ⟨trivial, by rw [← hT, hb U hU]; exact hU⟩
+      | false =>
+        refine ⟨trivial, ?_⟩
+        change (s.instances.insert (t, k, args) T)[_]? = _
+        simp
+    · obtain ⟨rfl, h1⟩ := hr
+      refine gives_forIn (J := fun _ s' => s'.instances[(t, k, args)]? = some T) h1 fun j _ b s2 h2 => ?_
+      have := (keeps_place (t := t) (ex := ex) (built := built) (name := name) j b).run s2
+      unfold Gives
+      split <;> rename_i he <;> rw [he] at this
+      · exact this.instances _ _ h2
+      · trivial
 
-/-- `x` keeps the instances, and what it gives is in the table for `key`. -/
-structure Makes (m : Nat) (x : M TypeNode) (key : Nat × Nat × List TypeNode) : Prop where
-  keeps : KeepsBy m x (fun _ => 0) fun _ => True
-  places : Places m x key
+/-- What Telos has already of the instances `keys`. -/
+theorem gives_known {γ : Type} {f : γ → State → Option TypeNode} {xs : Array γ} (s : State) :
+    Gives s (xs.mapM fun x => do return f x (← get)) fun ys s' => s' = s ∧ ys = xs.map (f · s) := by
+  have : ∀ (xs : List γ), Gives s (xs.mapM fun x => do return f x (← get)) fun ys s' => s' = s ∧ ys = xs.map (f · s) := by
+    intro xs
+    induction xs with
+    | nil => rw [List.mapM_nil]; exact gives_pure ⟨rfl, rfl⟩
+    | cons x xs ih =>
+      rw [List.mapM_cons]
+      refine Gives.bind (P := fun y s' => s' = s ∧ y = f x s) ⟨rfl, rfl⟩ fun y s' hy => ?_
+      obtain ⟨rfl, rfl⟩ := hy
+      refine ih.bind fun ys s' hys => ?_
+      obtain ⟨rfl, rfl⟩ := hys
+      exact gives_pure ⟨rfl, rfl⟩
+  rw [Array.mapM_eq_mapM_toList, ← bind_pure_comp]
+  refine (this xs.toList).bind fun ys s' hys => ?_
+  obtain ⟨rfl, rfl⟩ := hys
+  exact gives_pure ⟨rfl, by cases xs; simp⟩
 
-theorem KeepsBy.makes {m : Nat} {x : M α} {f : α → M TypeNode} {μ : α → Nat} {P : α → Prop} {key : Nat × Nat × List TypeNode}
-    (h : KeepsBy m x μ P) (hf : ∀ a, P a → Makes (μ a) (f a) key) : Makes m (x >>= f) key :=
-  ⟨h.bind fun a ha => (hf a ha).keeps, h.places (fun a ha => (hf a ha).keeps) fun a ha => (hf a ha).places⟩
-
-/-- What `Makes 0 x key` says of one state. -/
-def MakesAt (s : State) (x : M TypeNode) (key : Nat × Nat × List TypeNode) : Prop := match x s with
-  | .ok T s' => Grows 0 0 s s' ∧
-      (s.instCount + s'.instances.size = s'.instCount + s.instances.size → s'.instances[key]? = some T)
-  | .error _ s' => Grows 0 0 s s'
-
-theorem makesAt_get {s : State} {F : State → M TypeNode} {key : Nat × Nat × List TypeNode} (h : MakesAt s (F s) key) :
-    MakesAt s (get >>= F) key := h
-
-theorem makes_reference {tpl : Template} {k : Nat} {args : List TypeNode} {s : State}
-    (h : s.instances[(t, k, args)]? = none) {F : Explore × TypeNode → M TypeNode}
-    (hF : ∀ r, Names (k, args) r.1 → Makes r.1.keys.size (F r) (t, k, args)) :
-    MakesAt s (refInstance t tpl {} none k args >>= F) (t, k, args) := by
-  have h1 := reference_first t tpl k args h
-  unfold MakesAt
-  change match EStateM.bind (refInstance t tpl {} none k args) F s with | .ok b s' => _ | .error _ s' => _
-  unfold EStateM.bind
-  cases hx : refInstance t tpl {} none k args s with
-  | error e s1 => rw [hx] at h1; exact h1
-  | ok r s1 =>
-    rw [hx] at h1
-    obtain ⟨h1, h2⟩ := h1
-    have h3 := (hF r h2).keeps.run s1
-    have h4 := (hF r h2).places s1
-    dsimp only at h3 h4 ⊢
-    split <;> rename_i he <;> rw [he] at h3 h4
-    · refine ⟨h1.trans h3.1, fun heq => h4 ?_⟩
-      have h5 := h1.count
-      have h6 := h3.1.count
-      omega
-    · exact h1.trans h3
-
-theorem makes_instanceOf {nest : Nat} (hr : ∀ upto l s, Keeps (readSortIn nest upto l s)) (t k : Nat) (args : List TypeNode)
-    (s : State) : MakesAt s (instanceOf (nest + 1) t k args) (t, k, args) := by
+theorem keeps_instanceSucc {nest : Nat} (hr : ∀ upto l s, Keeps (readSortIn nest upto l s)) (t k : Nat) (args : List TypeNode) :
+    Keeps (instanceOf (nest + 1) t k args) := by
   unfold instanceOf
-  refine makesAt_get ?_
+  have field : ∀ (tpl : Template) (i : Nat) (env : Scope) (st : Explore × Telos.Frontend.NameMap Entry × Nat) (k : Nat)
+      (args : List Telos.Sexp), Keeps (putRef nest t tpl i env st k args) := fun tpl i env st k args =>
+    (holds_mapM fun x _ => hr _ _ _).bind fun _ => (keeps_reference _ _ _ _ _ _).bind fun _ => holds_pure _
+  repeat' first
+    | with_reducible exact hr _ _ _
+    | with_reducible exact keeps_reference _ _ _ _ _ _
+    | exact holds_replace (field _ _ _) _ _
+    | exact keeps_places
+    | keeps_step
+
+theorem gives_instanceSucc {nest : Nat} (t k : Nat) (args : List TypeNode) (s : State) :
+    Gives s (instanceOf (nest + 1) t k args) fun T s' => s'.instances[(t, k, args)]? = some T := by
+  unfold instanceOf
+  refine gives_get ?_
   cases h : s.instances[(t, k, args)]? with
-  | some T => exact ⟨Grows.refl 0 s, fun _ => h⟩
+  | some T => exact h
   | none =>
-    refine makesAt_get ?_
+    refine gives_get ?_
     cases s.templates[t]? with
-    | none => exact Grows.refl 0 s
+    | none => trivial
     | some tpl =>
-      refine makes_reference h fun ⟨ex, T0⟩ h1 => ?_
+      refine Gives.bind (reference_first t tpl k args h) fun ⟨ex, T0⟩ s1 h1 => ?_
       dsimp only at h1 ⊢
       rw [Std.Legacy.Range.forIn_eq_forIn_range']
-      refine KeepsBy.makes (keepsBy_forIn (β := Explore × Array (List (List TypeNode))) (μ := fun r => r.1.keys.size)
-        (J := fun r => Names (k, args) r.1) (b := (ex, #[])) h1 fun i _ ⟨ex, fields⟩ h1 => ?_) fun ⟨ex, fields⟩ h1 => ?_
+      refine Gives.bind (gives_forIn (β := Explore × Array (List (List TypeNode))) (J := fun r _ => Names (k, args) r.1)
+        (b := (ex, #[])) h1 fun i _ ⟨ex, fields⟩ s2 h1 => ?_) fun ⟨ex, fields⟩ s2 h1 => ?_
       · dsimp only at h1 ⊢
         split
         · split
-          · refine KeepsBy.bind (keepsBy_forIn (β := Explore × List (List TypeNode)) (μ := fun r => r.1.keys.size)
-              (J := fun r => Names (k, args) r.1) (b := (ex, [])) h1 fun c _ ⟨ex, cs⟩ h1 => ?_) fun ⟨ex, cs⟩ h1 =>
-              keepsBy_pure (Nat.le_refl _) h1
-            refine KeepsBy.bind (keepsBy_forIn (β := Explore × List TypeNode) (μ := fun r => r.1.keys.size)
-              (J := fun r => Names (k, args) r.1) (b := (ex, [])) h1 fun f _ ⟨ex, fs⟩ h1 => ?_) fun ⟨ex, fs⟩ h1 =>
-              keepsBy_pure (Nat.le_refl _) h1
-            refine KeepsBy.bind (keepsBy_field hr _ ex h1) fun r h1 => ?_
-            exact (hr _ _ _).more.bind fun T _ => keepsBy_pure (Nat.le_refl _) h1
-          · exact KeepsBy.bind (P := fun _ => False) (μ := fun _ => 0) keepsBy_throw fun _ h => h.elim
-        · exact keepsBy_pure (Nat.le_refl _) h1
+          · refine Gives.bind (gives_forIn (β := Explore × List (List TypeNode)) (J := fun r _ => Names (k, args) r.1)
+              (b := (ex, [])) h1 fun c _ ⟨ex, cs⟩ s3 h1 => ?_) fun ⟨ex, cs⟩ _ h1 => gives_pure h1
+            refine Gives.bind (gives_forIn (β := Explore × List TypeNode) (J := fun r _ => Names (k, args) r.1)
+              (b := (ex, [])) h1 fun f _ ⟨ex, fs⟩ s4 h1 => ?_) fun ⟨ex, fs⟩ _ h1 => gives_pure h1
+            refine Gives.bind (gives_field _ ex h1 _) fun r _ h1 => ?_
+            exact gives_any.bind fun T _ _ => gives_pure h1
+          · exact gives_throw
+        · exact gives_pure h1
       · dsimp only at h1 ⊢
         split
-        · exact KeepsBy.makes (P := fun _ => False) (μ := fun _ => 0) keepsBy_throw fun _ h => h.elim
-        · refine KeepsBy.makes (Holds.more (by keeps)) fun built _ => ?_
-          refine ⟨keepsBy_loop.bind fun _ _ => ?_, places_loop h1⟩
+        · exact gives_throw
+        · refine Gives.bind (gives_known s2) fun built s3 h2 => ?_
+          obtain ⟨rfl, rfl⟩ := h2
+          -- What was built before stays.
+          have h3 : ∀ T, s3.instances[(t, k, args)]? = some T →
+              (ex.keys.map fun x => s3.instances[(t, x.1, x.2)]?).getD 0 none = some T := by
+            intro T hT
+            rw [Array.getD_eq_getD_getElem?, Array.getElem?_map, h1]
+            exact hT
+          generalize (ex.keys.map fun x => s3.instances[(t, x.1, x.2)]?) = known at h3 ⊢
+          let J : Array (Option TypeNode) → State → Prop := fun b s =>
+            ∀ T, s.instances[(t, k, args)]? = some T → b.getD 0 none = some T
+          rw [Std.Legacy.Range.forIn_eq_forIn_range']
+          refine Gives.bind (gives_forIn (J := J) h3 fun _ _ b s4 h4 => ?_) fun b s4 h4 => gives_places h1 h4
+          rw [Std.Legacy.Range.forIn_eq_forIn_range']
+          refine Gives.bind (gives_forIn (J := J) h4 fun i _ b s5 h5 => ?_) fun b s5 h5 => gives_pure h5
           split
-          · exact keepsBy_pure (Nat.le_refl _) trivial
-          · exact keepsBy_throw
+          · rename_i hc
+            -- What is built now was not there.
+            refine Gives.bind (gives_forIn (J := fun b' s => s = s5 ∧ J b' s) ⟨rfl, h5⟩ fun m hm b' s6 ⟨h6, h7⟩ =>
+              gives_pure ⟨h6, fun T hT => ?_⟩) fun b s6 h6 => gives_pure h6.2
+            subst h6
+            have h8 := List.all_eq_true.mp (Bool.and_eq_true_iff.mp hc).1 m hm
+            have h9 : m ≠ 0 := by
+              rintro rfl
+              rw [h5 T hT] at h8
+              contradiction
+            have h10 := h7 T hT
+            simp only [ForInStep.value, Array.getD_eq_getD_getElem?, Array.set!_eq_setIfInBounds,
+              Array.getElem?_setIfInBounds_ne h9] at h10 ⊢
+            exact h10
+          · exact gives_pure h5
 
-theorem makes_zero (t k : Nat) (args : List TypeNode) (s : State) : MakesAt s (instanceOf 0 t k args) (t, k, args) := by
+theorem gives_zero (t k : Nat) (args : List TypeNode) (s : State) :
+    Gives s (instanceOf 0 t k args) fun T s' => s'.instances[(t, k, args)]? = some T := by
   unfold instanceOf
-  refine makesAt_get ?_
+  refine gives_get ?_
   cases h : s.instances[(t, k, args)]? with
-  | some T => exact ⟨Grows.refl 0 s, fun _ => h⟩
-  | none => exact Grows.refl 0 s
+  | some T => exact h
+  | none => trivial
 
-theorem keeps_makesAt {x : M TypeNode} {key : Nat × Nat × List TypeNode} (h : ∀ s, MakesAt s x key) : Keeps x := by
-  refine ⟨fun s => ?_⟩
-  have := h s
-  unfold MakesAt at this
-  split <;> rename_i he <;> rw [he] at this
-  · exact this.1
-  · exact this
+/-- **The instance that Telos gives is in its table.** -/
+theorem gives_instanceOf : ∀ (nest t k : Nat) (args : List TypeNode) (s : State),
+    Gives s (instanceOf nest t k args) fun T s' => s'.instances[(t, k, args)]? = some T
+  | 0 => gives_zero
+  | _ + 1 => gives_instanceSucc
 
-theorem keeps_nested : ∀ nest, (∀ upto l s, Keeps (readSortIn nest upto l s)) ∧
-    ∀ t k args s, MakesAt s (instanceOf nest t k args) (t, k, args)
-  | 0 => ⟨holds_readSortIn (fun t k args => keeps_makesAt (makes_zero t k args)) keeps_sortInstance, makes_zero⟩
+theorem keeps_nested : ∀ nest, (∀ upto l s, Keeps (readSortIn nest upto l s)) ∧ ∀ t k args, Keeps (instanceOf nest t k args)
+  | 0 => by
+    have h : ∀ t k args, Keeps (instanceOf 0 t k args) := fun t k args => by unfold instanceOf; keeps
+    exact ⟨holds_readSortIn h keeps_sortInstance, h⟩
   | nest + 1 =>
-    have h := makes_instanceOf (keeps_nested nest).1
-    ⟨holds_readSortIn (fun t k args => keeps_makesAt (h t k args)) keeps_sortInstance, h⟩
-
-theorem makes_instance (nest t k : Nat) (args : List TypeNode) (s : State) :
-    MakesAt s (instanceOf nest t k args) (t, k, args) := (keeps_nested nest).2 t k args s
+    have h := keeps_instanceSucc (keeps_nested nest).1
+    ⟨holds_readSortIn h keeps_sortInstance, h⟩
 
 theorem keeps_instanceOf (nest t k : Nat) (args : List TypeNode) : Keeps (instanceOf nest t k args) :=
-  keeps_makesAt (makes_instance nest t k args)
+  (keeps_nested nest).2 t k args
 macro_rules | `(tactic| keeps_known) => `(tactic| with_reducible exact keeps_instanceOf _ _ _ _)
 
 theorem keeps_sortIn (nest upto : Nat) (l : Scope) (s : Telos.Sexp) : Keeps (readSortIn nest upto l s) :=
@@ -562,7 +533,7 @@ theorem quiet_nested : ∀ nest, (∀ upto l s, Quiet (readSortIn nest upto l s)
               let x := s!" ref{n}"
               return ((ex, bindings.insert x (.sort T), n + 1), Telos.Sexp.atom x)) := fun tpl i env st k args =>
         (holds_mapM fun x _ => hr _ _ _).bind fun _ => (quiet_reference _ _ _ _ _ _).bind fun _ => holds_pure _
-      keeps [hr _ _ _, quiet_reference _ _ _ _ _ _, quiet_replace (place _ _ _) _ _]
+      keeps [hr _ _ _, quiet_reference _ _ _ _ _ _, holds_replace (place _ _ _) _ _]
     exact ⟨holds_readSortIn h quiet_sortInstance, h⟩
 
 end Noesis.TelosTables

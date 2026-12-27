@@ -250,10 +250,10 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
         refine (yields_intern _).bind fun bv hbv => ?_
         subst hbv
         refine (yields_modifyGet (P := fun m => ∀ (k : String × String × Nat) (n : Node), m[k]? = some n → E.bvars k n)
-          fun s1 h21 => ⟨⟨h21.globals, h21.commands, h21.real, h21.input, h21.sorts, h21.named, h21.interned, by simp, h21.expansions⟩, h21.bvars⟩).bind
+          fun s1 h21 => ⟨⟨h21.globals, h21.commands, h21.real, h21.input, h21.sorts, h21.interned, by simp, h21.expansions⟩, h21.bvars⟩).bind
             fun m hm => ?_
         refine Yields.bind (P := fun _ => True) (yields_modify (fun s1 h21 => ⟨h21.globals, h21.commands, h21.real,
-          h21.input, h21.sorts, h21.named, h21.interned, fun k n hk => ?_, h21.expansions⟩) trivial) fun _ _ => ?_
+          h21.input, h21.sorts, h21.interned, fun k n hk => ?_, h21.expansions⟩) trivial) fun _ _ => ?_
         · dsimp only at hk
           rw [Std.HashMap.getElem?_insert] at hk
           split at hk
@@ -276,7 +276,7 @@ theorem yields_quant {univ : Bool} {vs : List Telos.Sexp} {b : Telos.Sexp}
     cases h5
     obtain rfl := Option.some.inj h6
     refine Yields.bind (P := fun _ => True) (yields_modifyGet (fun s hs => ⟨⟨hs.globals, hs.commands, hs.real, hs.input,
-      hs.sorts, hs.named, hs.interned, hs.bvars, hs.expansions⟩, trivial⟩)) fun q _ => ?_
+      hs.sorts, hs.interned, hs.bvars, hs.expansions⟩, trivial⟩)) fun q _ => ?_
     refine (yields_mkApp _ _).bind fun bvl hbvl => ?_
     replace hbvl : bvl = binder done := by rw [hbvl, h3]; rfl
     subst hbvl

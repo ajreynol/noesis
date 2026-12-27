@@ -19,6 +19,8 @@ def tree := "(declare-datatypes ((Tree 0) (Forest 0))
 
 def list := "(declare-datatypes ((List 1)) ((par (X) ((nil) (cons (hd X) (tl (List X))))))) "
 
+def nested (fields : String) := s!"(declare-datatypes ((P 1) (D 0) (U 0)) ((par (X) ((p (x X)))) ((d {fields})) ((a) (b)))) (declare-const e D) "
+
 def f := "(declare-fun f (Int) Int) "
 
 run_cmd do
@@ -78,6 +80,13 @@ run_cmd do
       ("(declare-datatypes ((A 1) (B 0)) ((par (X) ((a (x X) (b B)))) ((c) (d (y (A Bool)))))) (declare-const z B) (assert (= z (d (a true c)))) (check-sat)", some 2),
       -- A constructor does not use the parameter.
       ("(declare-datatype E (par (X Y) ((l (x X)) (r (y Y))))) (declare-const e (E Int Bool)) (assert (= (x e) 1)) (check-sat)", some 1),
+      -- An instance is the sort of a field and an argument of another instance.
+      (nested "(f (P Int)) (g (P (P Int)))" ++ "(assert (= (f e) (x (g e)))) (check-sat)", some 4),
+      (nested "(g (P (P Int))) (f (P Int))" ++ "(assert (= (f e) (x (g e)))) (check-sat)", some 4),
+      -- So is a datatype without parameters of the same block.
+      (nested "(h (P U)) (k U)" ++ "(assert (= (x (h e)) (k e) a)) (check-sat)", some 3),
+      (nested "(k U) (h (P U))" ++ "(declare-const z (P D)) (assert (= (k (x z)) (as b U))) (check-sat)", some 4),
+      ("(declare-datatypes ((D 0) (P 1)) (((a) (d (f (P D)))) (par (X) ((p (x X)))))) (declare-const e D) (assert (= e a)) (check-sat)", none),
       -- What does not depend on parameters needs no list.
       ("(declare-const x Int) (assert (> x 0)) (check-sat)", some 0),
       -- Constructors with their sorts.

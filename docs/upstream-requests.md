@@ -71,14 +71,14 @@ a regression for a reference-declared symbol used in a CPC assumption.
 **Request to Kairos and Logos. Resolved in Eremos and Telos.** Noesis wants to
 [prove that each parser is correct](spec.md#what-comes-next). Lean gives a `partial def` no
 equations, so nothing can be proved about one, nor about a function that calls it. Please define
-the functions that read a problem without `partial`. Checked on 2026-12-25, and Telos on 2026-12-26:
+the functions that read a problem without `partial`. Checked on 2026-12-25, and Telos on 2026-12-27:
 
 | tool | files | `partial` functions |
 | --- | --- | ---: |
 | Eremos `c5f62ce` | `Eremos/Sexp.lean`, `Eremos/Reader.lean` | 0 |
 | Kairos `7169328` | `Kairos/Reference.lean` | 4 |
 | Logos `0f941182` | `Logos/Sexp.lean`, `Logos/Parser/Core.lean`, `Logos/Parser/Datatypes.lean` | 37 |
-| Telos `7b30394` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 0 |
+| Telos `cfd11ed` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 0 |
 
 A `while` loop is no obstacle in Lean 4.36. For a function whose recursive calls all come last,
 as in Eremos, `partial_fixpoint` in place of `partial` gives the equations and needs no proof of
@@ -201,8 +201,9 @@ how many commands come before. No file that cvc5 accepts was known to be affecte
 
 ## Telos: an instance that is made twice
 
-**Not reported yet.** Found with Telos `7b30394`. This file is `unsat`, as `f2` of `e` gives a
-`(P (P Int))` and its field `x` a `(P Int)`:
+**Resolved** by [`cfd11ed`](https://github.com/ajreynol/telos/commit/cfd11ed).
+Telos `7b30394` refused this file. It is `unsat`, as `f2` of `e` gives a `(P (P Int))` and its field
+`x` a `(P Int)`:
 
 ```smt2
 (set-logic ALL)
@@ -216,13 +217,12 @@ how many commands come before. No file that cvc5 accepts was known to be affecte
 (check-sat)
 ```
 
-cvc5 1.5.0 answers `unsat`. Telos refuses the file, since `an assertion is not a well-typed formula`.
-If a field of a block applies a datatype of the same block inside another one, then `instanceOf` makes
-`(P Int)` twice, with two names, and the second replaces the first in the table. The two are different
-sorts, so the last two assertions are ill-typed. No wrong answer can come of it, as far as we know.
-The proof about Telos's parser needs that each instance is made once, which `solve` checks.
-
-**Request.** In `instanceOf`, look in the table again before an instance is added to it.
+If a field of a block applied a datatype of the same block inside another one, then Telos made
+`(P Int)` twice, with two names, and the second replaced the first in the table. The two were different
+sorts, so the last two assertions were ill-typed. No wrong answer is known to have come of it. Telos now
+uses an instance that was made meanwhile, and never replaces one. So the proof about its parser no longer
+needs a check that each was made once. Telos also declares all names of a block first, so that an
+argument can name a later datatype of the block.
 
 ## cvc5: a declared sort with a built-in name
 

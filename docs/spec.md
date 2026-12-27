@@ -848,8 +848,8 @@ The [runner](../probes/telos/run.sh) builds the shared Logos module and
 the solver integration in `.lake/build/probes`. It needs no Kairos build.
 The [tests](../probes/telos/SolverTests.lean) audit the axioms of all three
 theorems and allow only `propext`, `Classical.choice` and `Quot.sound`.
-On 2026-12-26, all 46 cases passed against the Telos verification
-build at `7b30394` with Logos `0f941182`. The 37 solver tests cover 14 `unsat` answers,
+On 2026-12-27, all 46 cases passed against the Telos verification
+build at `cfd11ed` with Logos `0f941182`. The 37 solver tests cover 14 `unsat` answers,
 10 `sat` answers, one `unknown` under a resource limit, nine rejected
 problems and three deliberate mismatches between text and parsed script.
 
@@ -951,7 +951,7 @@ test the theorems: where neither holds, Noesis gives no answer. On 2026-12-26
 `regress1` at `94cdee7037`. They have 3,247 problems of up to 300 kB with one query, no `push`,
 `pop` or `reset`, and an expected answer of `sat` or `unsat`. The safe mode of cvc5 1.5.0 accepts
 2,263 of them without the options that a test gives on its command line, and only those count.
-With Telos `7b30394`, on 2026-12-27:
+With Telos `cfd11ed`, on 2026-12-27:
 
 | result | files |
 | --- | ---: |
@@ -1031,7 +1031,7 @@ the check.
 The Kairos runs need the compiled Mathlib module `Mathlib.Analysis.Real.Cardinality`, which
 Kairos itself does not use. Mathlib's cache has it.
 
-The [Telos tests](../probes/telos/TheoryTests.lean) cover 47 `unsat` answers,
+The [Telos tests](../probes/telos/TheoryTests.lean) cover 49 `unsat` answers,
 11 `sat` answers, 27 refusals, ten deliberate mismatches and the size limit. The
 [Kairos tests](../probes/kairos/TheoryTests.lean) cover 19 cvc5 proofs, one proof with a numeral in a logic of reals, ten
 deliberate mismatches and three refusals. Both fail if a theorem depends on an
@@ -1060,7 +1060,7 @@ Otherwise `solve` compares.
 [list of the instances](#theories-through-logos) that the text uses. `readScript_terms_generic` is the
 same theorem about such texts, with `okScript true` and one more hypothesis, `fits is f = true`. Here
 `is` is the list, and `f` has the tables of Telos at the end of the text. The program `fits` checks that
-each instance that Telos made is in the list, with the same sort, and that Telos made none twice.
+each instance that Telos made is in the list, with the same sort.
 `solve` searches for a list and runs `fits`, so the search is not trusted. If the list does not fit,
 then `solve` compares the terms.
 
@@ -1111,7 +1111,7 @@ The proof follows Telos through the text:
   [`TelosReaderTables.lean`](../probes/telos/TelosReaderTables.lean),
   [`TelosTermTables.lean`](../probes/telos/TelosTermTables.lean) and
   [`TelosCommandTables.lean`](../probes/telos/TelosCommandTables.lean): an instance that Telos made
-  once stays in its tables, in any text.
+  stays in its tables, in any text.
   [`TelosInstances.lean`](../probes/telos/TelosInstances.lean) has `fits`, and
   [`TelosInference.lean`](../probes/telos/TelosInference.lean) and
   [`TelosGenericBlocks.lean`](../probes/telos/TelosGenericBlocks.lean) prove that Telos then uses the

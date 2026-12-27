@@ -16,6 +16,9 @@ private def lists := "(declare-datatypes ((List 1))
   ((par (T) ((nil) (cons (head T) (tail (List T)))))))"
 private def pairs := "(declare-datatypes ((Pair 2)) ((par (X Y) ((pair (fst X) (snd Y))))))"
 private def boxes := "(declare-datatypes ((Box 1)) ((par (T) ((empty) (box (open T))))))"
+-- `(P Int)` is the sort of a field and an argument of another instance. Telos once made two sorts of it.
+private def parametric := "(declare-datatypes ((P 1) (D 0) (U 0)) ((par (X) ((p (x X))))
+  ((d (f (P Int)) (g (P (P Int))) (h (P U)) (k U))) ((a) (b)))) (declare-const e D)"
 -- Telos once gave wrong answers for a datatype of this name.
 private def type := "(declare-datatypes ((Type 0)) (((a) (b)))) (declare-const x Type) (declare-const p Bool)"
 
@@ -81,6 +84,10 @@ private def unsatCases : List (String × String) := [
   ("a parameter for one datatype of two", "(declare-datatypes ((A 1) (B 0))
       ((par (T) ((a (val T)))) ((b (field (A Int))))))
     (assert (= (val (field (b (a 1)))) 2))"),
+  ("an instance that is also an argument", parametric ++ "
+    (assert (= (g e) (p (f e)))) (assert (distinct (f e) (x (g e))))"),
+  ("a datatype of the block as an argument", parametric ++ "
+    (assert (= (h e) (p (k e)))) (assert (distinct (x (h e)) (k e)))"),
   ("defined sort of an instance", lists ++ " (define-sort Ints () (List Int))
     (declare-const x Ints) (assert (= x (cons 1 x)))"),
   ("quantifier over an instance", boxes ++ " (declare-fun p ((Box Int)) Bool)

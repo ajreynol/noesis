@@ -16,7 +16,7 @@ open Smtm SmtEval Eo
 open SmtLib.Syntax (SortScope)
 open Telos (Node Op Kind TypeNode DtDecl)
 open Telos.Frontend (unquote sexpText)
-open Telos.Frontend.Elab (M Entry canon sourceName mkDt)
+open Telos.Frontend.Elab (M Entry Globals canon sourceName mkDt)
 open TelosState TelosNodes TelosNames TelosVariables TelosDeclarations TelosCommands TelosBlocks
 open TelosTables (Keeps)
 
@@ -25,6 +25,34 @@ variable {W : Whole} {α β : Type} {E : Env W}
 /-! ## Entries that are added one by one -/
 
 /-- `E` with the entries `es`, before the command ends. -/
+def pushes (E : Env W) (es : List (String × Entry)) : Env W := { E with globals := es.foldl (push E.now) E.globals }
+
+/-- If `x` succeeds, then it has added the entries `es`. -/
+def Binds (E : Env W) (x : M α) (es : List (String × Entry)) (P : α → Prop) : Prop :=
+  ∀ es0, Moves (pushes E es0) (pushes E (es0 ++ es)) x P
+
+theorem find_push {now : Nat} : ∀ (es : List (String × Entry)) (g : Globals), (es.map (·.1)).Nodup →
+    (∀ d ∈ es, (es.foldl (push now) g).find? d.1 =
+      some ((now, d.2 :: (((g.find? d.1).getD []).head?.map (·.2)).getD []) :: (g.find? d.1).getD [])) ∧
+      ∀ k ∉ es.map (·.1), (es.foldl (push now) g).find? k = g.find? k
+  | [], _, _ => ⟨fun _ h => (List.not_mem_nil h).elim, fun _ _ => rfl⟩
+  | d :: es, g, h => by
+    rw [List.map_cons, List.nodup_cons] at h
+    obtain ⟨h1, h2⟩ := find_push es (push now g d) h.2
+    rw [List.foldl_cons]
+    refine ⟨fun c hc => ?_, fun k hk => ?_⟩
+    · rcases List.mem_cons.mp hc with rfl | hc
+      · rw [h2 _ h.1]
+        unfold push
+        rw [find_insert, ite_eq_left rfl]
+      · have h3 : d.1 ≠ c.1 := fun h3 => h.1 (h3 ▸ List.mem_map.mpr ⟨c, hc, rfl⟩)
+        rw [h1 c hc, show (push now g d).find? c.1 = g.find? c.1 by unfold push; rw [find_insert, ite_eq_right h3]]
+    · rw [List.map_cons, List.mem_cons, not_or] at hk
+      rw [h2 k hk.2]
+      unfold push
+      rw [find_insert, ite_eq_right fun h => hk.1 h.symm]
+
+/-- The same if all names are new and different. -/
 def adds (E : Env W) (es : List (String × Entry)) : Env W :=
   { E with globals := es.foldl (fun g d => g.insert d.1 [(E.now, [d.2])]) E.globals }
 
@@ -32,46 +60,49 @@ def adds (E : Env W) (es : List (String × Entry)) : Env W :=
 def Unused (E : Env W) (es : List (String × Entry)) : Prop :=
   (es.map (·.1)).Nodup ∧ ∀ d ∈ es, E.globals.find? d.1 = none
 
-/-- If `x` succeeds, then it has added the entries `es`, provided that their names are new. -/
-def Binds (E : Env W) (x : M α) (es : List (String × Entry)) (P : α → Prop) : Prop :=
-  ∀ es0, Unused E (es0 ++ es) → Moves (adds E es0) (adds E (es0 ++ es)) x P
+theorem push_all {now : Nat} : ∀ {es : List (String × Entry)} {g : Globals}, (es.map (·.1)).Nodup → (∀ d ∈ es, g.find? d.1 = none) →
+    es.foldl (push now) g = es.foldl (fun g d => g.insert d.1 [(now, [d.2])]) g
+  | [], _, _, _ => rfl
+  | d :: es, g, h, hn => by
+    rw [List.map_cons, List.nodup_cons] at h
+    have h1 : push now g d = g.insert d.1 [(now, [d.2])] := by unfold push; rw [hn d (.head _)]; rfl
+    rw [List.foldl_cons, List.foldl_cons, h1]
+    refine push_all h.2 fun c hc => ?_
+    rw [find_insert, ite_eq_right fun h3 : d.1 = c.1 => h.1 (h3 ▸ List.mem_map.mpr ⟨c, hc, rfl⟩)]
+    exact hn c (.tail _ hc)
 
-theorem Unused.left {es es' : List (String × Entry)} (h : Unused E (es ++ es')) : Unused E es :=
-  ⟨by have := h.1; rw [List.map_append] at this; exact this.of_append_left, fun d hd => h.2 d (List.mem_append_left _ hd)⟩
+theorem Unused.pushes {es : List (String × Entry)} (h : Unused E es) : pushes E es = adds E es := by
+  unfold TelosBinds.pushes adds
+  rw [push_all h.1 h.2]
 
 theorem Binds.bind {x : M α} {f : α → M β} {es es' : List (String × Entry)} {P : α → Prop} {Q : β → Prop}
     (h : Binds E x es P) (hf : ∀ a, P a → Binds E (f a) es' Q) (hk : ∀ a, Keeps (f a) := by keeps) : Binds E (x >>= f) (es ++ es') Q := by
-  intro es0 hu
-  rw [← List.append_assoc] at hu ⊢
-  exact (h es0 hu.left).bind fun a ha => hf a ha _ hu
+  intro es0
+  rw [← List.append_assoc]
+  exact (h es0).bind fun a ha => hf a ha _
 
 theorem binds_yields {x : M α} {f : α → M β} {es : List (String × Entry)} {P : α → Prop} {Q : β → Prop}
     (h : ∀ E : Env W, Yields E x P) (hf : ∀ a, P a → Binds E (f a) es Q) (hk : ∀ a, Keeps (f a) := by keeps) : Binds E (x >>= f) es Q :=
-  fun es0 hu => (h _).moves.bind fun a ha => hf a ha es0 hu
+  fun es0 => (h _).moves.bind fun a ha => hf a ha es0
 
 theorem binds_pure {a : α} {P : α → Prop} (h : P a) : Binds E (pure a) [] P := by
-  intro es0 _
+  intro es0
   rw [List.append_nil]
   exact (yields_pure h).moves
 
 theorem Binds.mono {x : M α} {es : List (String × Entry)} {P Q : α → Prop} (h : Binds E x es P)
-    (hq : ∀ a, P a → Q a) : Binds E x es Q := fun es0 hu => (h es0 hu).mono hq
+    (hq : ∀ a, P a → Q a) : Binds E x es Q := fun es0 => (h es0).mono hq
 
 theorem Binds.last {x : M α} {es : List (String × Entry)} {P : α → Prop} (h : Binds E x (es ++ []) P) :
     Binds E x es P := by rwa [List.append_nil] at h
 
 theorem binds_bind (name : String) (e : Entry) :
     Binds E (Telos.Frontend.Elab.bind name e) [(canon name, e)] fun _ => True := by
-  intro es0 hu
-  have hd := hu.1
-  rw [List.map_append, List.nodup_append] at hd
-  have hf : (adds E es0).globals.find? (canon name) = none := by
-    refine ((find_all (fun e => [(E.now, [e])]) es0 E.globals hd.1).2 _ fun h => ?_).trans (hu.2 (canon name, e) (by simp))
-    exact hd.2.2 _ h _ (by simp) rfl
-  have key := moves_bind (E := adds E es0) (e := e) hf
-  have : adds E (es0 ++ [(canon name, e)]) =
-      { adds E es0 with globals := (adds E es0).globals.insert (canon name) [((adds E es0).now, [e])] } := by
-    unfold adds
+  intro es0
+  have key := moves_push (E := pushes E es0) (name := name) (e := e)
+  have : pushes E (es0 ++ [(canon name, e)]) =
+      { pushes E es0 with globals := push (pushes E es0).now (pushes E es0).globals (canon name, e) } := by
+    unfold pushes
     rw [List.foldl_append]
     rfl
   rw [this]
@@ -245,10 +276,10 @@ theorem steps_block {names : List String} {ctors : List Constructors} {P : List 
     rw [hc, order_eq names ctors _ fun cs => ?_]
     · rw [ite_eq_left (by simp)]
       refine (Yields.moves (P := P) hf).bindSteps fun fields hfields => ?_
-      refine Moves.steps (P := fun _ => True) ?_ ⟨fields, hfields, rfl⟩
+      refine Moves.steps (P := fun _ => True) ?_ ⟨fields, hfields, (hu fields).pushes⟩
       refine Binds.last (Binds.bind (P := fun _ => True) (binds_forIn (g := fun i => entriesOf (names.getD i "")
         (ctors.getD i []) (sortAt names fields (orderOf names ctors) i)) fun i _ => ?_) fun _ _ => binds_pure trivial)
-          [] (hu fields)
+          []
       exact Binds.last ((binds_entries _ _ _).bind fun _ _ => binds_pure rfl)
     · unfold refsOf
       refine List.map_congr_left fun c _ => List.filterMap_congr fun f _ => ?_

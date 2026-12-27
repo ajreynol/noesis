@@ -72,7 +72,7 @@ theorem yields_tester {f c y : String} {is : List Telos.Sexp} {i : Item} {r : Re
         (by rw [hc.canon]; exact yields_globalEntries _) fun es hes => ?_
       rw [hes, h1]
       refine yields_ite (fun _ => yields_fail) fun _ => ?_
-      refine (yields_filterOne' (P := (Shows · r)) ?_).bind fun ns hns => ?_
+      refine (yields_filterOne (P := (Shows · r)) ?_).bind fun ns hns => ?_
       · have := h2 E hlen hcs hr
         cases e <;> exact this
       · obtain ⟨n, rfl, hn⟩ := hns

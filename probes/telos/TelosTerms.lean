@@ -283,7 +283,7 @@ theorem yields_let (hs : Inside E scope sc l bound) {bs : List Sexp} {y : Sexp} 
         intro q
         refine (ht hs h18 ⟨e, e', h20, h23, h26⟩).bind fun v hv => ?_
         refine Yields.bind (P := fun _ => True) (yields_modify (fun s h => ⟨h.globals, h.commands, h.real, h.input,
-          h.sorts, h.named, h.interned, h.bvars, h.expansions⟩) trivial) fun _ _ => ?_
+          h.sorts, h.interned, h.bvars, h.expansions⟩) trivial) fun _ _ => ?_
         exact yields_pure ⟨_, rfl, cs, es2, es2', rs2, _, rfl, fun c hc => h11 c (by simp [hc]), h21, h24, h27,
           h15.letE ha hlit hlook hwords hv _, h16⟩
       refine yields_ite (fun _ => yields_fail) fun _ => ?_

@@ -79,6 +79,8 @@ structure State where
   next : Nat
   /-- How many sorts there are of a `declare-sort`, applications included. -/
   sorts : Nat := 0
+  /-- The instances that are being built, each for an argument of the one before it. -/
+  building : List (String × List SortExpr) := []
 
 abbrev SearchM := StateT State Option
 
@@ -214,9 +216,13 @@ partial def applySymbol (f : String) (args : List SortExpr) : SearchM SortExpr :
       return .declared number
 
 /-- The instance of `f`, a datatype of `block`, for `args`. Collect the instances of the block
-that it needs, and then declare together those that need each other. -/
+that it needs, and then declare together those that need each other. An instance that is an
+argument of another is built first, and must not need the one that is being built. -/
 partial def build (block : List (String × Datatype)) (f : String) (args : List SortExpr) :
     SearchM SortExpr := do
+  let outer := (← get).building
+  if outer.length > 20 || outer.contains (f, args) then failure
+  modify fun s => { s with building := (f, args) :: outer }
   let mut keys : Array (String × List SortExpr) := #[(f, args)]
   let mut fields : Array (List (List SortExpr)) := #[]
   while fields.size < keys.size do
@@ -238,7 +244,10 @@ partial def build (block : List (String × Datatype)) (f : String) (args : List 
   let reach := (Array.range keys.size).map (reachable edges)
   let together (i : Nat) : List Nat := (List.range keys.size).filter fun j =>
     (reach.getD i []).contains j && (reach.getD j []).contains i
-  let mut done : List (Nat × SortExpr) := []
+  -- Some may have been built meanwhile, for the arguments of others.
+  let found := (← get).found
+  let mut done : List (Nat × SortExpr) := keys.toList.zipIdx.filterMap fun ((x, args), i) => do
+    return (i, (← found.find? fun k => k.symbol = x ∧ k.args = args).sort)
   for _ in [0:keys.size] do
     for i in [0:keys.size] do
       if (done.lookup i).isSome then continue
@@ -254,6 +263,7 @@ partial def build (block : List (String × Datatype)) (f : String) (args : List 
         let some k := (← get).found.find? fun k => k.symbol = x ∧ k.args = args | failure
         done := (j, k.sort) :: done
   let some s := done.lookup 0 | failure
+  modify fun s => { s with building := outer }
   return s
 
 /-- A field of a datatype of `block`. The instances of the block in it become holes. -/
@@ -266,19 +276,18 @@ partial def field (block : List (String × Datatype)) (keys : Array (String × L
     else return (keys, ← resolve here (.name x))
   | .app f args => do
     let f ← symbolName f
+    if (block.lookup f).isSome then return ← instance_ keys f (← args.mapM (resolve here))
     let mut keys := keys
     let mut sorts : List SortExpr := []
     for s in args do
       let (keys', s) ← field block keys here s
       keys := keys'
       sorts := sorts ++ [s]
-    if (block.lookup f).isSome then instance_ keys f sorts
-    else return (keys, ← applySymbol f sorts)
+    return (keys, ← applySymbol f sorts)
   | s => return (keys, s)
 where
   instance_ (keys : Array (String × List SortExpr)) (x : String) (args : List SortExpr) :
       SearchM (Array (String × List SortExpr) × SortExpr) := do
-    if args.any fun s => !(holes s).isEmpty then failure
     if let some i := (← get).found.find? fun i => i.symbol = x ∧ i.args = args then
       return (keys, i.sort)
     match keys.findIdx? (· = (x, args)) with

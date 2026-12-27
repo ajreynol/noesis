@@ -309,14 +309,7 @@ theorem filterMapM_none {α β : Type} {f : α → M (Option β)} : ∀ {xs : Li
     rw [List.filterMapM_cons, h x (by simp), pure_bind]
     exact filterMapM_none fun y hy => h y (by simp [hy])
 
-theorem yields_filterOne {α β : Type} {f : α → M (Option β)} {x : α} {b : β}
-    (h : Yields E (f x) (· = some b)) : Yields E ([x].filterMapM f) (· = [b]) := by
-  rw [List.filterMapM_cons, List.filterMapM_nil]
-  refine h.bind fun o ho => ?_
-  rw [ho]
-  exact yields_pure rfl
-
-theorem yields_filterOne' {α β : Type} {f : α → M (Option β)} {x : α} {P : β → Prop}
+theorem yields_filterOne {α β : Type} {f : α → M (Option β)} {x : α} {P : β → Prop}
     (h : Yields E (f x) fun o => ∃ b, o = some b ∧ P b) : Yields E ([x].filterMapM f) fun ys => ∃ b, ys = [b] ∧ P b := by
   rw [List.filterMapM_cons, List.filterMapM_nil]
   refine h.bind fun o ho => ?_
@@ -350,7 +343,7 @@ theorem yields_atom_some {a : String} {e : Entry} {P : Node → Prop} (h : meani
   · rename_i hm
     obtain rfl := Option.some.inj hm
     rcases he with ⟨n, he, -⟩ | ⟨he, -⟩ <;> contradiction
-  refine Yields.bind (P := fun ns => ∃ n, ns = [n] ∧ P n) (yields_filterOne' ?_) fun bound hb => ?_
+  refine Yields.bind (P := fun ns => ∃ n, ns = [n] ∧ P n) (yields_filterOne ?_) fun bound hb => ?_
   · rcases he with ⟨n, rfl, hn⟩ | ⟨he, h1⟩
     · exact yields_pure ⟨n, rfl, hn⟩
     · cases e <;> first | contradiction | exact Yields.map (h1.mono fun m hm => ⟨m, rfl, hm⟩)

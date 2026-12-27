@@ -18,7 +18,7 @@ open ReaderSyntax DatatypeSyntax
 open LogosTheories (Read Item build datatypeName namedItem operatorItem datatypeTerm)
 open Telos (Node Op Kind TypeNode DtDecl)
 open Telos.Frontend (unquote sexpText)
-open Telos.Frontend.Elab (M Entry canon sourceName)
+open Telos.Frontend.Elab (M Entry Globals canon sourceName)
 open TelosState TelosNames TelosDatatypes TelosAtoms TelosScopes TelosDeclarations TelosCommands TelosBlocks TelosBinds
 open TelosFields TelosSorts
 
@@ -362,8 +362,9 @@ variable {mean : String → SmtLib.Syntax.SortDef} {scope' : SortScope}
 
 /-- **What a block declares, Telos and Noesis have the same for.** -/
 theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk seen B) (ho : order.Perm (List.range B.length))
-    {new : List (String × Item)} (ha : Agrees W B S mean new) (hd : (new.map (·.1)).Nodup) (hs : After B mean scope scope') :
-    Top (declared E (keyed (newIn B order S)) n scope') real scope' n (new.reverse ++ items) (blockNames B ++ seen) taken := by
+    {g : Globals} (hg : Adds E g (newIn B order S)) {new : List (String × Item)} (ha : Agrees W B S mean new)
+    (hd : (new.map (·.1)).Nodup) (hs : After B mean scope scope') :
+    Top (after E g n scope') real scope' n (new.reverse ++ items) (blockNames B ++ seen) taken := by
   have hperm := newIn_names ho S
   have hmem : ∀ y, y ∈ (newIn B order S).map (·.1) ↔ y ∈ blockNames B := fun y => hperm.mem_iff
   have hfresh : ∀ y ∈ blockNames B, Fresh seen y := by
@@ -418,9 +419,9 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk se
     · obtain ⟨-, rfl⟩ := SmtLib.Syntax.SortDef.defined.inj (h3.symm.trans (Option.some.inj hs'))
       exact h4
     · cases h3.symm.trans (Option.some.inj hs')
-  refine h.extend n (fun d hd => hfresh _ (hin hd)) (hperm.nodup_iff.mpr hB.nodup) (fun y hy => ?_) (fun y hn hy => ?_)
+  refine h.extendIn n _ hg (fun d hd => hfresh _ (hin hd)) (fun y hy => ?_) (fun y hn hy => ?_)
     (fun ⟨y, e⟩ he => ?_) (fun y hy i hl => ?_) (fun y hy z i hl => ?_) (fun y s hs' => ?_) (fun y s hs' => ?_) (fun y => ?_)
-    fun ⟨y, e⟩ hd u ps re b he => ?_
+    (fun _ h => h) fun ⟨y, e⟩ hd u ps re b he => ?_
   · rw [hs, ite_eq_right]
     intro h1
     obtain ⟨i, d, -, -, h2⟩ := hsortName h1
@@ -475,7 +476,8 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk se
       · exact (tester_other h2).elim
       · exact (tester_ascribed h2).elim
       · obtain rfl := tester_inj h2
-        exact .inr ⟨_, (mem_newIn ho).mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩, h3⟩
+        exact .inr ⟨_, (mem_newIn ho).mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩,
+          (part_other (ha.constructor m d hd' j c hc).1).1, h3⟩
   · -- A constructor with its sort.
     rw [lookup_append] at hl
     cases h1 : new.reverse.lookup (ascribedName y z) with
@@ -492,7 +494,8 @@ theorem Top.symbolsIn (h : Top E real scope n items seen taken) (hB : NamesOk se
       · exact absurd h2.symm (name_ascribed (hsame _ (atom_selector hc hs')).name)
       · exact (ascribed_updater h2).elim
       · obtain ⟨rfl, rfl⟩ := ascribed_both hy (hsame _ (atom_constructor hc)).name h2
-        exact .inr ⟨_, (mem_newIn ho).mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩, h3⟩
+        exact .inr ⟨_, (mem_newIn ho).mpr ⟨m, d, hd', mem_newOf.mpr (.inr ⟨j, c, hc, .inl ⟨rfl, rfl⟩⟩)⟩,
+          (part_other (ha.constructor m d hd' j c hc).1).1, h3⟩
       · exact (tester_ascribed h2.symm).elim
   · rw [hs] at hs'
     split at hs'
@@ -538,6 +541,14 @@ theorem later_symbols (h : Top E real scope n items seen taken) (hB : NamesOk se
       · exact .inr ⟨.inr (.inr ⟨is, h2, congrArg some h3⟩), (hnew y h1).2⟩
     · rw [ite_eq_right h1]
       exact .inl hy
+
+theorem adds_symbols (hB : NamesOk seen B) (ho : order.Perm (List.range B.length)) :
+    Adds E ((keyed (newIn B order S)).foldl (fun g d => g.insert d.1 [(E.commands, [d.2])]) E.globals) (newIn B order S) := by
+  have hperm := newIn_names ho S
+  refine adds_declared (fun d hd => ?_) (hperm.nodup_iff.mpr hB.nodup)
+  obtain ⟨a, ha, he⟩ := List.mem_map.mp (hperm.mem_iff.mp (List.mem_map.mpr ⟨d, hd, rfl⟩))
+  obtain ⟨h1, h2, -, h3⟩ := okNew_ok (hB.new a ha)
+  exact he ▸ (okBind_fresh h1 h2 h3).name
 
 theorem unused_symbols (h : Top E real scope n items seen taken) (hB : NamesOk seen B) (ho : order.Perm (List.range B.length)) :
     Unused E (keyed (newIn B order S)) := by
@@ -644,7 +655,7 @@ theorem steps_datatypes (h : Top E real scope n items seen taken) (hB : BlockOk 
   have hT : ∀ i d, B[i]? = some d → IsSort (telosSort B fields i) (.datatype (nameOf d.1) sorts) := fun i d hi =>
     sort_same h.inside.sorts h.closed hB.sorts hnd hB.fields h1 hr.names h2 hr.items.sort hf hi
   have hs : After B (fun x => .defined [] (.datatype x sorts)) scope (scopeAfter B sorts scope) := lookup_defines _ _ _
-  have key := Top.symbolsIn h hB.toNamesOk order_all (plain_agrees hr.items hT) hr.nodup hs
+  have key := Top.symbolsIn h hB.toNamesOk order_all (adds_symbols hB.toNamesOk order_all) (plain_agrees hr.items hT) hr.nodup hs
   refine Moves.steps ?_ key
   have := moves_next h (o := none) (es := keyed (plainIn B fields)) (m := n) (X := fun _ _ => False)
     (later_symbols h hB.toNamesOk hs fun _ _ => .inl ⟨_, rfl⟩)

@@ -152,7 +152,7 @@ theorem readInputs_eq (inputs : Array Input) :
   cases i <;> rfl
 
 theorem reach_endItem : Reach E endItem fun E' _ => E' = E :=
-  reach_modify fun _ hs => ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.named, hs.interned, hs.bvars, hs.expansions⟩
+  reach_modify fun _ hs => ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩
 
 theorem step_cmd {T : Env W → Prop} {s : Telos.Sexp} {P : Option Node → Prop} (h : Steps E T (Telos.Frontend.Elab.command s) P)
     (out : Out) : Reach E (step (.cmd s) out) fun E' r => T E' ∧ ∃ o, P o ∧
@@ -774,7 +774,7 @@ theorem loop_adds : ∀ {is : List Input} {out out' : Out} {s s' : Telos.Fronten
 /-- Telos has read the first inputs when it comes to the others, and keeps what it read. -/
 theorem loop_split : ∀ {is js : List Input} {out out' : Out} {s s' : Telos.Frontend.Elab.State},
     forIn (is ++ js) out step s = .ok out' s' → ∃ out1 s1 l, forIn is out step s = .ok out1 s1 ∧ out'.toList = out1.toList ++ l ∧
-      TelosTables.Grows 0 0 s1 s'
+      TelosTables.Grows s1 s'
   | [], js, out, out', s, s', h => by
     obtain ⟨l, hl⟩ := loop_adds h
     have hk : TelosTables.Keeps (forIn js out step) := by keeps

@@ -265,41 +265,6 @@ theorem yields_opAtom (upto : Nat) (name x : String) (hx : ∀ d ∈ look x, isP
     exact hn
   · exact yields_pure (by simp)
 
-theorem yields_op (upto : Nat) (name x : String) (hx : ∀ d ∈ look x, isPlain d = true) (cs : Array Node)
-    {flat : Array Decl → M (Option Node)}
-    (hflat : ∀ ds, ds.filter (fun d => d.indexArity > 0 && d.indexArity ≤ cs.size) = #[] →
-      Yields E (flat ds) (fun _ => False)) :
-    Yields E (match opTable[x]? with
-      | none => pure none
-      | some ds => match resolveOp ds 0 cs.size with
-        | some d => some <$> opApp upto name d #[] (pure []) cs
-        | none => flat ds)
-      (fun o => ∀ n, o = some n → opNode x cs.toList = some n) := by
-  rw [opTable_look]
-  by_cases hl : look x = []
-  · rw [ite_eq_left hl]
-    exact yields_pure (by simp)
-  rw [ite_eq_right hl]
-  dsimp only
-  split
-  · rename_i d hd
-    have hm : d ∈ look x := by
-      unfold resolveOp at hd
-      rcases orElse_some hd with h | h
-      · simpa using (Array.mem_filter.mp (Array.mem_of_find?_eq_some h)).1
-      · simpa using (Array.mem_filter.mp (Array.mem_of_find?_eq_some h)).1
-    refine ((yields_opApp upto name (hx d hm) _ _).mono fun n hn m hm => ?_).map
-    obtain rfl := Option.some.inj hm
-    unfold opNode
-    rw [show cs.toList.length = cs.size from rfl, hd]
-    exact hn
-  · refine (hflat _ ?_).mono fun _ h => h.elim
-    rw [Array.filter_eq_empty_iff]
-    intro d hd
-    have := hx d (by simpa using hd)
-    simp only [isPlain, Bool.and_eq_true, beq_iff_eq] at this
-    simp [this.1]
-
 /-! ## Operators with indices -/
 
 def indexNode (k : Kind) (is : List Int) (cs : List Node) : Option Node :=

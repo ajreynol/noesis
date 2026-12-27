@@ -49,8 +49,6 @@ def operator (T : TypeNode) (i : Nat) : Nat → Telos.Const
 
 /-- The instances `is` are what Telos has made by the end. -/
 structure Fit (is : List Instance) (f : State) : Prop where
-  /-- Every instance that Telos numbered is in its table. So it never lost one. -/
-  count : f.instCount = f.instances.size
   listed : ∀ a As T, Made f a As T → Proper T ∧ ∃ i ∈ is, Name i.symbol ∧ a = canon (unquote ("|" ++ i.symbol ++ "|")) ∧
     i.args.mapM readSort = some (As.map TypeNode.asTy) ∧ readSort i.sort = some T.asTy
   reads : ∀ i ∈ is, (∃ Us, i.args.mapM readSort = some Us) ∧ ∃ U, readSort i.sort = some U
@@ -118,7 +116,6 @@ def fits (is : List Instance) (f : State) : Bool :=
   match is.mapM entry with
   | none => false
   | some es =>
-    f.instCount == f.instances.size &&
     f.instances.toList.all (fun ((t, k, As), T) => match (f.templates[t]?).bind (·.members[k]?) with
       | some m => has es (canon m.name) As T
       | none => true) &&
@@ -200,9 +197,9 @@ theorem fits_ok {is : List Instance} {f : State} (h : fits is f = true) : Fit is
   unfold fits at h
   split at h <;> try contradiction
   rename_i es he
-  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h0⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := h
-  refine ⟨h1, fun a As T hm => ?_, fun i hi => ?_, fun k T hT => ?_, fun i hi j hj h8 h9 => ?_, fun s i j n hn => ?_, fun i hi j hj x d d' h8 h9 => ?_⟩
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨h2, h0⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := h
+  refine ⟨fun a As T hm => ?_, fun i hi => ?_, fun k T hT => ?_, fun i hi j hj h8 h9 => ?_, fun s i j n hn => ?_, fun i hi j hj x d d' h8 h9 => ?_⟩
   · cases hm with
     | datatype hT ht hk ha =>
       have := List.all_eq_true.mp h2 _ (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hT)

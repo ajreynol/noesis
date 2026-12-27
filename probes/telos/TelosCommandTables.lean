@@ -40,7 +40,7 @@ macro_rules | `(tactic| keeps_known) => `(tactic| with_reducible exact keeps_ins
 
 /-- A new block with parameters. -/
 theorem keeps_template (t : Template) : Keeps (modify fun st : State => { st with templates := st.templates.push t }) :=
-  holds_modify fun _ => ⟨Nat.le_refl _, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => get_push h _,
+  holds_modify fun _ => ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => get_push h _,
     fun _ _ h => h⟩
 macro_rules | `(tactic| keeps_known) => `(tactic| with_reducible exact keeps_template _)
 
@@ -59,7 +59,7 @@ macro_rules | `(tactic| keeps_known) => `(tactic| with_reducible exact keeps_dec
 theorem keeps_declareSort (x : String) (i : Nat) (b : Bool) : Keeps (modify fun st : State => { st with
     sorts := st.sorts.push (x, []),
     declaredSorts := if b then st.declaredSorts.push (x, i) else st.declaredSorts }) := by
-  refine holds_modify fun s => ⟨Nat.le_refl _, fun _ _ _ h => h, fun _ _ h => h, fun j d hd => ?_, fun _ _ h => get_push h _,
+  refine holds_modify fun s => ⟨fun _ _ h => h, fun _ _ h => h, fun j d hd => ?_, fun _ _ h => get_push h _,
     fun _ _ h => h, fun _ _ h => h⟩
   change (if b then s.declaredSorts.push (x, i) else s.declaredSorts)[j]? = some d
   split

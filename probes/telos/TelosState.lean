@@ -88,7 +88,7 @@ structure Whole where
 variable {W : Whole}
 
 /-- What is in the tables stays there until the end of the text. -/
-def Below (W : Whole) (s : State) : Prop := Grows 0 0 s W.final
+def Below (W : Whole) (s : State) : Prop := Grows s W.final
 
 theorem _root_.Noesis.TelosTables.Holds.below {x : M α} (h : Keeps x) {s : State} : match x s with
     | .ok _ s' | .error _ s' => Below W s' → Below W s := by
@@ -130,7 +130,6 @@ structure Good (E : Env W) (s : State) : Prop where
   input : s.cvc5Output = false
   /-- With parameters, the numbers of the sorts are those in the list. -/
   sorts : W.listed = none → s.sorts.size = E.sorts
-  named : s.instances.size ≤ s.instCount
   interned : ∀ (n m : Node), s.interned[(⟨n⟩ : Key)]? = some m → m = n
   bvars : ∀ (k : String × String × Nat) (n : Node), s.bvars[k]? = some n → E.bvars k n
   expansions : ∀ (q u : Nat) (ns : Array Key) (n : Node), s.expansions[(q, u, ns)]? = some n → E.expansions u ns n
@@ -227,7 +226,7 @@ def Env.view (E : Env W) (u : Nat) : Env W := { E with commands := u }
 
 theorem good_view {u : Nat} {s : State} : Good (E.view u) s ↔ Good E s := by
   constructor <;> intro h <;>
-    exact ⟨h.globals, h.commands, h.real, h.input, h.sorts, h.named, h.interned, h.bvars, h.expansions⟩
+    exact ⟨h.globals, h.commands, h.real, h.input, h.sorts, h.interned, h.bvars, h.expansions⟩
 
 theorem Yields.view {u : Nat} {x : M α} {P : α → Prop} (h : Yields (E.view u) x P) : Yields E x P := by
   intro s hs

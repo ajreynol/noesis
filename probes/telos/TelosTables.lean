@@ -5,8 +5,7 @@ import TelosTheories
 
 While Telos reads a text, it makes the instances that the text needs of its datatypes with parameters
 and of its declared sorts with arguments. It keeps them in tables. This file proves, for every function
-of the reader and for any text, that an instance stays in the tables once it is there, if none was made
-twice. Whether one was made twice can be seen at the end, by counting them.
+of the reader and for any text, that an instance stays in the tables once it is there.
 -/
 
 namespace Noesis.TelosTables
@@ -16,44 +15,25 @@ set_option autoImplicit false
 open Telos (Node Op Kind TypeNode)
 open Telos.Frontend.Elab
 
-/-- What does not get lost from `s` to `s'`. Telos has named `m` more instances in `s` than it has put
-in the table yet, and `m'` in `s'`. The first two parts are about how many it has named in vain: if that
-number stays the same, then so do the instances. -/
-structure Grows (m m' : Nat) (s s' : State) : Prop where
-  count : s.instCount + s'.instances.size + m' ≤ s'.instCount + s.instances.size + m
-  instances : s.instCount + s'.instances.size + m' = s'.instCount + s.instances.size + m →
-    ∀ (k : Nat × Nat × List TypeNode) T, s.instances[k]? = some T → s'.instances[k]? = some T
+/-- What does not get lost from `s` to `s'`. -/
+structure Grows (s s' : State) : Prop where
+  instances : ∀ (k : Nat × Nat × List TypeNode) T, s.instances[k]? = some T → s'.instances[k]? = some T
   applied : ∀ (k : Nat × List TypeNode) T, s.sortInsts[k]? = some T → s'.sortInsts[k]? = some T
   declared : ∀ (i : Nat) d, s.declaredSorts[i]? = some d → s'.declaredSorts[i]? = some d
   sorts : ∀ (i : Nat) d, s.sorts[i]? = some d → s'.sorts[i]? = some d
   templates : ∀ (i : Nat) t, s.templates[i]? = some t → s'.templates[i]? = some t
   operators : ∀ (k : String × Nat × Nat) n, s.dtOps[k]? = some n → s'.dtOps[k]? = some n
 
-theorem Grows.refl (m : Nat) (s : State) : Grows m m s s :=
-  ⟨Nat.le_refl _, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+theorem Grows.refl (s : State) : Grows s s :=
+  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
 
-theorem Grows.trans {m m' m'' : Nat} {s s' s'' : State} (h : Grows m m' s s') (h' : Grows m' m'' s' s'') :
-    Grows m m'' s s'' where
-  count := by have := h.count; have := h'.count; omega
-  instances he k T hk := by
-    have := h.count
-    have := h'.count
-    exact h'.instances (by omega) k T (h.instances (by omega) k T hk)
+theorem Grows.trans {s s' s'' : State} (h : Grows s s') (h' : Grows s' s'') : Grows s s'' where
+  instances k T hk := h'.instances k T (h.instances k T hk)
   applied k T hk := h'.applied k T (h.applied k T hk)
   declared i d hd := h'.declared i d (h.declared i d hd)
   sorts i d hd := h'.sorts i d (h.sorts i d hd)
   templates i t ht := h'.templates i t (h.templates i t ht)
   operators k n hn := h'.operators k n (h.operators k n hn)
-
-/-- Instances that never get into the table are named in vain. -/
-theorem Grows.drop {m m' m'' : Nat} {s s' : State} (h : Grows m m' s s') (hm : m'' ≤ m') : Grows m m'' s s' where
-  count := by have := h.count; omega
-  instances he := h.instances (by have := h.count; omega)
-  applied := h.applied
-  declared := h.declared
-  sorts := h.sorts
-  templates := h.templates
-  operators := h.operators
 
 /-- Every run of `x` goes from a state to one that `R` relates to it. -/
 structure Holds {α : Type} (R : State → State → Prop) (x : M α) : Prop where
@@ -61,7 +41,7 @@ structure Holds {α : Type} (R : State → State → Prop) (x : M α) : Prop whe
     | .ok _ s' | .error _ s' => R s s'
 
 /-- `x` keeps the instances. -/
-abbrev Keeps {α : Type} (x : M α) : Prop := Holds (Grows 0 0) x
+abbrev Keeps {α : Type} (x : M α) : Prop := Holds Grows x
 
 /-- What reading a sort does not change. -/
 structure Same (s s' : State) : Prop where
@@ -77,7 +57,7 @@ structure Same (s s' : State) : Prop where
 /-- `x` changes no other table than those of the instances. -/
 abbrev Quiet {α : Type} (x : M α) : Prop := Holds Same x
 
-variable {α β γ : Type} {m : Nat} {R : State → State → Prop}
+variable {α β γ : Type} {R : State → State → Prop}
 
 /-! ## Rules for both -/
 
@@ -86,7 +66,7 @@ class Steps (R : State → State → Prop) : Prop where
   refl : ∀ s, R s s
   trans : ∀ {s s' s''}, R s s' → R s' s'' → R s s''
 
-instance : Steps (Grows 0 0) := ⟨Grows.refl 0, Grows.trans⟩
+instance : Steps Grows := ⟨Grows.refl, Grows.trans⟩
 
 instance : Steps Same := ⟨fun _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, fun h h' => ⟨h'.1.trans h.1, h'.2.trans h.2,
   h'.3.trans h.3, h'.4.trans h.4, h'.5.trans h.5, h'.6.trans h.6, h'.7.trans h.7, h'.8.trans h.8⟩⟩
@@ -206,102 +186,65 @@ theorem holds_modifyGet {f : State → α × State} (h : ∀ s, R s (f s).2) : H
 theorem holds_modify {f : State → State} (h : ∀ s, R s (f s)) : Holds R (modify f) := ⟨fun s => h s⟩
 
 /-- A change of other parts of the state keeps the instances. -/
-theorem Grows.other {s s' : State} (h : s'.instances = s.instances ∧ s'.instCount = s.instCount ∧
-    s'.sortInsts = s.sortInsts ∧ s'.declaredSorts = s.declaredSorts ∧ s'.sorts = s.sorts ∧ s'.templates = s.templates ∧
-    s'.dtOps = s.dtOps) :
-    Grows 0 0 s s' := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
-  exact ⟨by rw [h1, h2], fun _ => by rw [h1]; exact fun _ _ h => h, by rw [h3]; exact fun _ _ h => h,
-    by rw [h4]; exact fun _ _ h => h, by rw [h5]; exact fun _ _ h => h, by rw [h6]; exact fun _ _ h => h,
-    by rw [h7]; exact fun _ _ h => h⟩
+theorem Grows.other {s s' : State} (h : s'.instances = s.instances ∧ s'.sortInsts = s.sortInsts ∧
+    s'.declaredSorts = s.declaredSorts ∧ s'.sorts = s.sorts ∧ s'.templates = s.templates ∧ s'.dtOps = s.dtOps) :
+    Grows s s' := by
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
+  exact ⟨by rw [h1]; exact fun _ _ h => h, by rw [h2]; exact fun _ _ h => h, by rw [h3]; exact fun _ _ h => h,
+    by rw [h4]; exact fun _ _ h => h, by rw [h5]; exact fun _ _ h => h, by rw [h6]; exact fun _ _ h => h⟩
 
-/-! ## Instances that are still to be put in the table -/
+/-! ## What a run gives -/
 
-/-- `x` keeps the instances, and gives an `a` with `Q a`. There are `μ a` still to be put in the table. -/
-structure KeepsBy {α : Type} (m : Nat) (x : M α) (μ : α → Nat) (Q : α → Prop) : Prop where
-  run : ∀ s, match x s with
-    | .ok a s' => Grows m (μ a) s s' ∧ Q a
-    | .error _ s' => Grows m 0 s s'
+/-- If `x` succeeds from `s`, then `Q` holds for what it gives and for the state after it. -/
+def Gives (s : State) (x : M α) (Q : α → State → Prop) : Prop := match x s with
+  | .ok a s' => Q a s'
+  | .error .. => True
 
-theorem KeepsBy.bind {x : M α} {f : α → M β} {μ : α → Nat} {ν : β → Nat} {P : α → Prop} {Q : β → Prop}
-    (h : KeepsBy m x μ P) (hf : ∀ a, P a → KeepsBy (μ a) (f a) ν Q) : KeepsBy m (x >>= f) ν Q := by
-  refine ⟨fun s => ?_⟩
-  have h1 := h.run s
-  change match EStateM.bind x f s with | .ok b s' => _ | .error _ s' => _
+theorem Gives.bind {s : State} {x : M α} {f : α → M β} {P : α → State → Prop} {Q : β → State → Prop} (h : Gives s x P)
+    (hf : ∀ a s', P a s' → Gives s' (f a) Q) : Gives s (x >>= f) Q := by
+  unfold Gives at h
+  change match EStateM.bind x f s with | .ok b s' => _ | .error .. => _
   unfold EStateM.bind
   cases hx : x s with
-  | ok a s1 =>
-    rw [hx] at h1
-    have h2 := (hf a h1.2).run s1
-    dsimp only at h1 ⊢
-    split <;> rename_i he <;> rw [he] at h2
-    · exact ⟨h1.1.trans h2.1, h2.2⟩
-    · exact h1.1.trans h2
-  | error e s1 => rw [hx] at h1; exact h1
+  | ok a s1 => rw [hx] at h; exact hf a s1 h
+  | error e s1 => trivial
 
-theorem keepsBy_pure {a : α} {μ : α → Nat} {Q : α → Prop} (h : μ a ≤ m) (hq : Q a) : KeepsBy m (pure a) μ Q :=
-  ⟨fun s => ⟨(Grows.refl m s).drop h, hq⟩⟩
+theorem Gives.mono {s : State} {x : M α} {P Q : α → State → Prop} (h : Gives s x P) (hq : ∀ a s', P a s' → Q a s') :
+    Gives s x Q := by
+  unfold Gives at h ⊢
+  split <;> rename_i he <;> rw [he] at h
+  · exact hq _ _ h
+  · trivial
 
-theorem keepsBy_throw {e : String} {μ : α → Nat} {Q : α → Prop} : KeepsBy m (throw e) μ Q := ⟨fun s =>
-  (Grows.refl m s).drop (Nat.zero_le _)⟩
+theorem gives_pure {s : State} {a : α} {Q : α → State → Prop} (h : Q a s) : Gives s (pure a) Q := h
 
-theorem KeepsBy.mono {x : M α} {μ ν : α → Nat} {P Q : α → Prop} (h : KeepsBy m x μ P) (hν : ∀ a, P a → ν a ≤ μ a)
-    (hq : ∀ a, P a → Q a) : KeepsBy m x ν Q := by
-  refine ⟨fun s => ?_⟩
-  have := h.run s
-  split <;> rename_i he <;> rw [he] at this
-  · exact ⟨this.1.drop (hν _ this.2), hq _ this.2⟩
-  · exact this
+theorem gives_throw {s : State} {e : String} {Q : α → State → Prop} : Gives s (throw e) Q := trivial
 
-/-- What keeps the tables also does while there are more instances to put in them. -/
-theorem Holds.more {x : M α} (h : Keeps x) : KeepsBy m x (fun _ => m) fun _ => True := by
-  refine ⟨fun s => ?_⟩
-  have := h.run s
-  split <;> rename_i he <;> rw [he] at this <;> dsimp only at this ⊢
-  · exact ⟨⟨by have := this.count; omega, fun he => this.instances (by omega), this.applied, this.declared, this.sorts,
-      this.templates, this.operators⟩, trivial⟩
-  · exact ⟨by have := this.count; omega, fun h => this.instances (by have := this.count; omega), this.applied,
-      this.declared, this.sorts, this.templates, this.operators⟩
+theorem gives_get {s : State} {F : State → M α} {Q : α → State → Prop} (h : Gives s (F s) Q) : Gives s (get >>= F) Q := h
 
-theorem KeepsBy.keeps {x : M α} {Q : α → Prop} (h : KeepsBy 0 x (fun _ => 0) Q) : Keeps x := by
-  refine ⟨fun s => ?_⟩
-  have := h.run s
-  split <;> rename_i he <;> rw [he] at this
-  · exact this.1
-  · exact this
+theorem gives_any {s : State} {x : M α} : Gives s x fun _ _ => True := by
+  unfold Gives
+  split <;> trivial
 
-theorem keepsBy_forIn {f : γ → β → M (ForInStep β)} {μ : β → Nat} {J : β → Prop} : ∀ {xs : List γ} {b : β}, J b →
-    (∀ x ∈ xs, ∀ b, J b → KeepsBy (μ b) (f x b) (fun r => μ r.value) fun r => J r.value) →
-    KeepsBy (μ b) (forIn xs b f) μ J
-  | [], b, hj, _ => by rw [List.forIn_nil]; exact keepsBy_pure (Nat.le_refl _) hj
-  | x :: xs, b, hj, h => by
+/-- `J` is true before the loop, and each round keeps it. -/
+theorem gives_forIn {f : γ → β → M (ForInStep β)} {J : β → State → Prop} : ∀ {xs : List γ} {b : β} {s : State}, J b s →
+    (∀ x ∈ xs, ∀ b s, J b s → Gives s (f x b) fun r => J r.value) → Gives s (forIn xs b f) J
+  | [], b, s, hj, _ => by rw [List.forIn_nil]; exact gives_pure hj
+  | x :: xs, b, s, hj, h => by
     rw [List.forIn_cons]
-    refine (h x (.head _) b hj).bind fun r hr => ?_
+    refine (h x (.head _) b s hj).bind fun r s' hr => ?_
     cases r with
-    | done b => exact keepsBy_pure (Nat.le_refl _) hr
-    | yield b => exact keepsBy_forIn hr fun y hy => h y (.tail _ hy)
+    | done b => exact gives_pure hr
+    | yield b => exact gives_forIn hr fun y hy => h y (.tail _ hy)
 
-/-- A loop of which each round puts one instance in the table. -/
-theorem keepsBy_places {f : γ → β → M (ForInStep β)} : ∀ {xs : List γ} {b : β},
-    (∀ x ∈ xs, ∀ b m, KeepsBy (m + 1) (f x b) (fun _ => m) fun _ => True) →
-    KeepsBy xs.length (forIn xs b f) (fun _ => 0) fun _ => True
-  | [], b, _ => by rw [List.forIn_nil]; exact keepsBy_pure (Nat.le_refl _) trivial
-  | x :: xs, b, h => by
-    rw [List.forIn_cons]
-    refine (h x (.head _) b xs.length).bind fun r _ => ?_
-    cases r with
-    | done b => exact keepsBy_pure (Nat.zero_le _) trivial
-    | yield b => exact keepsBy_places fun y hy => h y (.tail _ hy)
-
-theorem keepsBy_forIn' {μ : β → Nat} {J : β → Prop} : ∀ {xs : List γ} {b : β}
-    {f : (x : γ) → x ∈ xs → β → M (ForInStep β)}, J b →
-    (∀ x hx b, J b → KeepsBy (μ b) (f x hx b) (fun r => μ r.value) fun r => J r.value) → KeepsBy (μ b) (forIn' xs b f) μ J
-  | [], b, f, hj, _ => by rw [List.forIn'_nil]; exact keepsBy_pure (Nat.le_refl _) hj
-  | x :: xs, b, f, hj, h => by
+theorem gives_forIn' {J : β → State → Prop} : ∀ {xs : List γ} {b : β} {s : State} {f : (x : γ) → x ∈ xs → β → M (ForInStep β)},
+    J b s → (∀ x hx b s, J b s → Gives s (f x hx b) fun r => J r.value) → Gives s (forIn' xs b f) J
+  | [], b, s, f, hj, _ => by rw [List.forIn'_nil]; exact gives_pure hj
+  | x :: xs, b, s, f, hj, h => by
     rw [List.forIn'_cons]
-    refine (h _ _ _ hj).bind fun r hr => ?_
+    refine (h _ _ _ _ hj).bind fun r s' hr => ?_
     cases r with
-    | done b => exact keepsBy_pure (Nat.le_refl _) hr
-    | yield b => exact keepsBy_forIn' hr fun y _ b hb => h _ _ b hb
+    | done b => exact gives_pure hr
+    | yield b => exact gives_forIn' hr fun y _ b s hb => h _ _ b s hb
 
 end Noesis.TelosTables

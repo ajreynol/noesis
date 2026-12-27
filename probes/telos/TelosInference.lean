@@ -83,10 +83,9 @@ attribute [local instance] TelosTheories.style
 
 variable {W : Whole} {E : Env W} {is : List SmtLib.Syntax.Instance}
 
-theorem yields_quiet {α : Type} (hl : W.listed = some is) {x : M α} (hq : Quiet x) (hk : Keeps x) :
-    Yields E x fun _ => True := by
+theorem yields_quiet {α : Type} (hl : W.listed = some is) {x : M α} (hq : Quiet x) : Yields E x fun _ => True := by
   intro s hs
-  have := good_quiet hl hq hk hs
+  have := good_quiet hl hq hs
   split <;> rename_i he <;> rw [he] at this
   · exact fun _ => ⟨this, trivial⟩
   · exact fun _ => this
@@ -100,9 +99,8 @@ theorem yields_inferInstance (hl : W.listed = some is) (t k i : Nat) (args : Arr
   · dsimp only
     split
     · refine yields_ite (fun _ => yields_fail) fun _ => ?_
-      refine (yields_quiet hl ?_ ?_).bind fun σ _ => ?_
+      refine (yields_quiet hl ?_).bind fun σ _ => ?_
       · keeps [TelosTables.holds_matchSort TelosTables.quiet_readSort _ _ _ _ _]
-      · keeps
       · split
         · exact (yields_instanceOf hl _ t k _).mono fun T hT => ⟨_, hT⟩
         · exact yields_throw
@@ -140,9 +138,9 @@ theorem good_instOp {T : TypeNode} {i : Nat} {j : Option Nat} {s : Telos.Fronten
       have h := yields_intern (E := E) c s hs
       rw [h1] at h
       intro hb
-      have hg := (h ((TelosTables.Grows.other ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ :
-        TelosTables.Grows 0 0 { s with interned := I } s).trans (hk.trans hb))).1
-      exact ⟨hg.globals, hg.commands, hg.real, hg.input, hg.sorts, hg.named, hg.interned, hg.bvars, hg.expansions⟩
+      have hg := (h ((TelosTables.Grows.other ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ :
+        TelosTables.Grows { s with interned := I } s).trans (hk.trans hb))).1
+      exact ⟨hg.globals, hg.commands, hg.real, hg.input, hg.sorts, hg.interned, hg.bvars, hg.expansions⟩
   | _ => exact fun _ => hs
 
 /-- The operator that Telos keeps is one of an instance in the list, which has the name of `T`. -/

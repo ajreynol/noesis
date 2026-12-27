@@ -1521,12 +1521,9 @@ theorem good_nothing : Good (W := W) nothing { cvc5Output := false } where
   real := rfl
   input := rfl
   sorts _ := rfl
-  named := Nat.le_refl _
   interned n m h := by simp at h
   bvars k n h := by simp at h
   expansions q u ns n h := by simp at h
-
-theorem no_entries (n : Nat) (k : String) : entries (nothing (W := W)).globals n k = [] := rfl
 
 theorem no_meanings (k : String) : meanings (W := W) nothing {} k = [] := rfl
 
@@ -1550,7 +1547,7 @@ theorem top_nothing : Top (W := W) nothing false [] 0 [] [] [] where
   now := rfl
   real := rfl
   count := rfl
-  once := fun k ds h => by cases h
+  before := fun k ds h => by cases h
   sorts := fun x h => absurd rfl h
   symbols := fun x _ h => absurd rfl h
   names := fun x h => by simp at h

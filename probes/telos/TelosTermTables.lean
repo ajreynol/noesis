@@ -30,7 +30,7 @@ theorem intern_bind (c : Node) (f : Node → M Node) (s : State) :
 
 /-- The operator that Telos gives is in its table. -/
 theorem instOp_run (T : TypeNode) (i : Nat) (j : Option Nat) (s : State) : match instOp T i j s with
-    | .ok n s' => Grows 0 0 s s' ∧ ∃ nm ds, T = .datatype nm ds ∧ s'.dtOps[(nm, i, j.elim 0 (· + 1))]? = some n
+    | .ok n s' => Grows s s' ∧ ∃ nm ds, T = .datatype nm ds ∧ s'.dtOps[(nm, i, j.elim 0 (· + 1))]? = some n
     | .error _ s' => s' = s := by
   cases T with
   | datatype nm ds =>
@@ -44,7 +44,7 @@ theorem instOp_run (T : TypeNode) (i : Nat) (j : Option Nat) (s : State) : match
         modify fun st => { st with dtOps := st.dtOps.insert (nm, i, j.elim 0 (· + 1)) n }
         return n : M Node) s with | .ok n s' => _ | .error _ s' => _
     cases h : s.dtOps[(nm, i, j.elim 0 (· + 1))]? with
-    | some n => exact ⟨Grows.refl 0 s, nm, ds, rfl, h⟩
+    | some n => exact ⟨Grows.refl s, nm, ds, rfl, h⟩
     | none =>
       dsimp only
       generalize Node.const _ = c
@@ -52,7 +52,7 @@ theorem instOp_run (T : TypeNode) (i : Nat) (j : Option Nat) (s : State) : match
         modify fun st => { st with dtOps := st.dtOps.insert (nm, i, j.elim 0 (· + 1)) n }
         return n) s
       rw [hr]
-      refine ⟨⟨Nat.le_refl _, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+      refine ⟨⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
         fun k n hk => ?_⟩, nm, ds, rfl, ?_⟩
       · change (s.dtOps.insert (nm, i, j.elim 0 (· + 1)) m)[k]? = _
         rw [Std.HashMap.getElem?_insert]
@@ -73,7 +73,7 @@ theorem keeps_instOp (T : TypeNode) (i : Nat) (j : Option Nat) : Keeps (instOp T
   · exact this.1
   · dsimp only at this
     rw [this]
-    exact Grows.refl 0 s
+    exact Grows.refl s
 macro_rules | `(tactic| keeps_known) => `(tactic| with_reducible exact keeps_instOp _ _ _)
 
 theorem keeps_instanceOfArg (t k : Nat) (a : Node) : Keeps (instanceOfArg t k a) := by unfold instanceOfArg; keeps

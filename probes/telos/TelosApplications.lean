@@ -47,7 +47,7 @@ theorem yields_loop {α β : Type} {I : List α → β → Prop} : ∀ {xs : Lis
 /-- A change to the parts of the state that the theorem does not mention. -/
 theorem yields_before {f : Telos.Frontend.Elab.State → Array Node} :
     Yields E (modify fun s => { s with before := f s }) (fun _ => True) :=
-  yields_modify (fun _ hs => ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.named, hs.interned, hs.bvars, hs.expansions⟩)
+  yields_modify (fun _ hs => ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩)
     trivial
 
 theorem yields_readArgs {ts : List Telos.Sexp} {rs : List Read} {read : (t : Telos.Sexp) → t ∈ ts → M Node}
@@ -152,10 +152,10 @@ theorem yields_macro (hs : InScope E scope sc l bound) {f x : String} {r : Read}
         pure n) (Shows · r) := by
     intro n hn
     refine (yields_modifyGet (P := fun m => ∀ (q u : Nat) (ns : Array Telos.Key) (n : Node), m[(q, u, ns)]? = some n →
-      E.expansions u ns n) fun s hs => ⟨⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.named, hs.interned, hs.bvars,
+      E.expansions u ns n) fun s hs => ⟨⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars,
         by simp⟩, hs.expansions⟩).bind fun m hm => ?_
     refine Yields.bind (P := fun _ => True) (yields_modify (fun s hs => ⟨hs.globals, hs.commands, hs.real, hs.input,
-      hs.sorts, hs.named, hs.interned, hs.bvars, fun q u' ns n' hq => ?_⟩) trivial) fun _ _ => yields_pure ?_
+      hs.sorts, hs.interned, hs.bvars, fun q u' ns n' hq => ?_⟩) trivial) fun _ _ => yields_pure ?_
     · dsimp only at hq
       rw [Std.HashMap.getElem?_insert] at hq
       split at hq
@@ -267,7 +267,7 @@ theorem yields_apply (hs : InScope E scope sc l bound) {f x : String} {r : Read}
         | e => tryCatch (some <$> Telos.Frontend.Elab.applyEntry (unquote f) e cs true)
             fun err => if [e].length == 1 then throw err else pure none : M (Option Node)))
           fun ms => ∃ m, ms = [m] ∧ Shows m r := by
-      refine yields_filterOne' ?_
+      refine yields_filterOne ?_
       rcases h2 with ⟨n, rfl⟩ | h2
       · exact Yields.tryCatch (Yields.map (h4.mono fun m hm => ⟨m, rfl, hm⟩)) fun _ => yields_throw
       · cases e <;> first

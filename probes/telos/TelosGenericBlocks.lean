@@ -20,7 +20,7 @@ open ReaderSyntax DatatypeSyntax GenericSyntax
 open LogosTheories (Read Item build instanceTerm namedItem operatorItem)
 open Telos (Node Op Kind TypeNode)
 open Telos.Frontend (unquote sexpText)
-open Telos.Frontend.Elab (M Entry canon Member Template)
+open Telos.Frontend.Elab (M Entry Globals canon Member Template)
 open TelosState TelosNames TelosDatatypes TelosAtoms TelosScopes TelosDeclarations TelosCommands TelosBlocks TelosBinds
 open TelosFields TelosSorts TelosBlockCommands TelosInference
 open TelosTables (Keeps)
@@ -109,16 +109,15 @@ def madeSort (W : Whole) (t k : Nat) : TypeNode := (W.final.instances[(t, k, ([]
 def genericSymbols (W : Whole) (t k : Nat) (ps : List String) : Symbols :=
   if ps.isEmpty then symbolsOf (madeSort W t k) else ⟨.ptype t k, .pcons t k, .psel t k⟩
 
+/-- The constructors and selectors of a datatype with parameters. -/
 theorem binds_family {β : Type} (name : String) (cs : Constructors) (t k : Nat) (r : β) : Binds E (do
-    Telos.Frontend.Elab.bind name (.ptype t k)
     forIn cs.zipIdx PUnit.unit fun c _ => do
       Telos.Frontend.Elab.bind c.1.1 (.pcons t k c.2)
       forIn c.1.2.zipIdx PUnit.unit fun s _ => do
         Telos.Frontend.Elab.bind s.1.1 (.psel t k c.2 s.2)
         pure (.yield PUnit.unit)
       pure (.yield PUnit.unit)
-    pure r) (entriesWith name cs ⟨.ptype t k, .pcons t k, .psel t k⟩) (· = r) := by
-  refine Binds.bind (es := [_]) (binds_bind _ _) fun _ _ => ?_
+    pure r) (entriesWith name cs ⟨.ptype t k, .pcons t k, .psel t k⟩).tail (· = r) := by
   refine Binds.last ?_
   refine Binds.bind (P := fun _ => True) (binds_forIn ?_) fun _ _ => binds_pure rfl
   rintro ⟨⟨c, sels⟩, i⟩ -
@@ -139,7 +138,7 @@ theorem steps_template {β : Type} {T : Env W → Prop} {tpl : Template} {f : Na
   intro s hs
   change match f s.templates.size { s with templates := s.templates.push tpl } with | .ok a s' => _ | .error .. => _
   have hg : Good E { s with templates := s.templates.push tpl } :=
-    ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.named, hs.interned, hs.bvars, hs.expansions⟩
+    ⟨hs.globals, hs.commands, hs.real, hs.input, hs.sorts, hs.interned, hs.bvars, hs.expansions⟩
   have hb1 := (hk s.templates.size).below (W := W) (s := { s with templates := s.templates.push tpl })
   split <;> rename_i he
   · intro hb
@@ -201,6 +200,9 @@ end
 
 /-- The end of `declareDatatypes`: Telos declares the datatypes of its new block `t`. -/
 def bindMembers (t : Nat) (members : List Member) : M PUnit := do
+  forIn members.zipIdx PUnit.unit fun x _ => do
+    Telos.Frontend.Elab.bind x.1.name (.ptype t x.2)
+    pure (.yield PUnit.unit)
   forIn members.zipIdx PUnit.unit fun x _ =>
     if x.1.params.isEmpty then do
       let T ← Telos.Frontend.Elab.instanceOf Telos.Frontend.Elab.maxNesting t x.2 []
@@ -215,7 +217,6 @@ def bindMembers (t : Nat) (members : List Member) : M PUnit := do
         pure ())
       pure (.yield PUnit.unit)
     else do
-      Telos.Frontend.Elab.bind x.1.name (.ptype t x.2)
       forIn x.1.ctors.zipIdx PUnit.unit fun c _ => do
         Telos.Frontend.Elab.bind c.1.1 (.pcons t x.2 c.2)
         forIn c.1.2.zipIdx PUnit.unit fun s _ => do
@@ -227,11 +228,22 @@ def bindMembers (t : Nat) (members : List Member) : M PUnit := do
 
 theorem keeps_members (t : Nat) (members : List Member) : Keeps (bindMembers t members) := by unfold bindMembers; keeps
 
+/-- What it adds for the member `p` after the names of all. -/
+def partsOf (W : Whole) (t : Nat) (p : Member × Nat) : List (String × Entry) :=
+  let es := entriesWith p.1.name p.1.ctors (genericSymbols W t p.2 p.1.params)
+  if p.1.params.isEmpty then es else es.tail
+
+/-- First the names of all datatypes, and then what belongs to each. -/
+def membersIn (W : Whole) (t : Nat) (members : List Member) : List (String × Entry) :=
+  (members.zipIdx.map fun p => (canon p.1.name, Entry.ptype t p.2)) ++ members.zipIdx.flatMap (partsOf W t)
+
 theorem binds_members {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) (t : Nat) (members : List Member) :
-    Binds E (bindMembers t members)
-      (members.zipIdx.flatMap fun p => entriesWith p.1.name p.1.ctors (genericSymbols W t p.2 p.1.params))
+    Binds E (bindMembers t members) (membersIn W t members)
         fun _ => ∀ p ∈ members.zipIdx, p.1.params = [] → ∃ T, W.final.instances[(t, p.2, ([] : List TypeNode))]? = some T := by
-  unfold bindMembers
+  unfold bindMembers membersIn
+  rw [← List.flatMap_singleton' (List.map _ _), List.flatMap_map]
+  refine Binds.bind (P := fun _ => True) (binds_forIn fun p _ => ?_) fun _ _ => ?_
+  · exact Binds.bind (es := [_]) (es' := []) (binds_bind _ _) fun _ _ => binds_pure rfl
   refine Binds.last (Binds.bind (binds_each (C := fun p => p.1.params = [] →
     ∃ T, W.final.instances[(t, p.2, ([] : List TypeNode))]? = some T) ?_) fun _ h => binds_pure h)
   rintro ⟨m, k⟩ -
@@ -239,19 +251,134 @@ theorem binds_members {is : List SmtLib.Syntax.Instance} (hl : W.listed = some i
   split
   · rename_i h
     refine binds_yields (fun _ => yields_instanceOf hl _ t k []) fun T hT => ?_
-    unfold genericSymbols
-    rw [ite_eq_left h, show madeSort W t k = T by unfold madeSort; rw [hT]; rfl]
+    unfold partsOf genericSymbols
+    dsimp only
+    rw [ite_eq_left h, ite_eq_left h, show madeSort W t k = T by unfold madeSort; rw [hT]; rfl]
     refine Binds.last (Binds.bind (binds_entries m.name m.ctors T) fun _ _ => ?_)
     exact binds_pure ⟨rfl, fun _ => ⟨T, hT⟩⟩
   · rename_i h
-    unfold genericSymbols
-    rw [ite_eq_right h]
+    unfold partsOf genericSymbols
+    dsimp only
+    rw [ite_eq_right h, ite_eq_right h]
     exact (binds_family m.name m.ctors t k _).mono fun _ hr => ⟨hr, fun h' => absurd (by rw [h']; rfl) h⟩
+
+/-! ### The table after it -/
+
+section
+
+variable {ι : Type} {L : List ι} {w : ι → List (String × Entry)} {hd first : ι → String × Entry} {c : ι → Bool}
+
+/-- `new` are the entries of a block. `first` are the names, which come before the rest. Those with `c` get another
+entry then. -/
+theorem find_family (hw : ∀ p, w p = hd p :: (w p).tail) (hk : ∀ p, (first p).1 = (hd p).1)
+    (hc : ∀ p, c p = false → first p = hd p) (hn : ((L.flatMap w).map (·.1)).Nodup) {now : Nat} {g : Globals}
+    (hg : ∀ d ∈ L.flatMap w, g.find? d.1 = none) :
+    let g' := (L.map first ++ L.flatMap fun p => if c p then w p else (w p).tail).foldl (push now) g
+    (∀ d ∈ L.flatMap w, ∃ more ds, g'.find? d.1 = some ((now, d.2 :: more) :: ds) ∧ (∀ e ∈ ds, e.1 = now) ∧
+      (more = [] ∨ ∃ p ∈ L, c p = true ∧ d = hd p ∧ more = [(first p).2])) ∧
+      ∀ k ∉ (L.flatMap w).map (·.1), g'.find? k = g.find? k := by
+  intro g'
+  have hperm : ((L.flatMap fun p => if c p then [] else [hd p]) ++ L.flatMap fun p => if c p then w p else (w p).tail).Perm
+      (L.flatMap w) := by
+    refine (List.flatMap_append_perm L _ _).trans (List.Perm.of_eq (List.flatMap_congr fun p _ => ?_))
+    split
+    · rfl
+    · exact (hw p).symm
+  have hmem : ∀ p ∈ L, hd p ∈ L.flatMap w := fun p hp => List.mem_flatMap.mpr ⟨p, hp, by rw [hw]; exact .head _⟩
+  have hn' := (hperm.map (·.1)).nodup_iff.mpr hn
+  rw [List.map_append, List.nodup_append] at hn'
+  obtain ⟨-, h1, h2⟩ := hn'
+  have h3 : ((L.map first).map (·.1)).Nodup := by
+    have h4 : (L.map first).map (·.1) = (L.map hd).map (·.1) := by simp [hk]
+    have h5 : (L.map hd).Sublist (L.flatMap w) := by
+      clear hn hg g' hperm hmem h1 h2 h4
+      induction L with
+      | nil => exact .slnil
+      | cons p L ih =>
+        rw [List.map_cons, List.flatMap_cons, hw]
+        exact .cons_cons _ (ih.trans (List.sublist_append_right _ _))
+    rw [h4]
+    exact hn.sublist (h5.map _)
+  obtain ⟨h4, h5⟩ := find_push (now := now) (L.map first) g h3
+  obtain ⟨h6, h7⟩ := find_push (now := now) (L.flatMap fun p => if c p then w p else (w p).tail) ((L.map first).foldl (push now) g) h1
+  have hg' : g' = (L.flatMap fun p => if c p then w p else (w p).tail).foldl (push now) ((L.map first).foldl (push now) g) :=
+    List.foldl_append ..
+  -- An entry is found by its name.
+  have huniq : ∀ {d e}, d ∈ L.flatMap w → e ∈ L.flatMap w → d.1 = e.1 → d = e := by
+    intro d e hd he h
+    exact List.inj_on_of_nodup_map hn hd he h
+  refine ⟨fun d hd' => ?_, fun k hk' => ?_⟩
+  · rw [hg']
+    by_cases hr : d ∈ L.flatMap fun p => if c p then w p else (w p).tail
+    · rw [h6 d hr]
+      by_cases hf : d.1 ∈ (L.map first).map (·.1)
+      · obtain ⟨_, hf, h8⟩ := List.mem_map.mp hf
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hf
+        rw [← h8, h4 _ hf, h8, hg d hd']
+        refine ⟨_, _, rfl, by simp, .inr ⟨p, hp, ?_, ?_, rfl⟩⟩
+        · by_contra hcp
+          refine h2 (hd p).1 (List.mem_map.mpr ⟨hd p, List.mem_flatMap.mpr ⟨p, hp, ?_⟩, rfl⟩) d.1
+            (List.mem_map.mpr ⟨d, hr, rfl⟩) ((hk p).symm.trans h8)
+          rw [ite_eq_right hcp]
+          exact .head _
+        · exact huniq hd' (hmem p hp) (h8.symm.trans (hk p))
+      · rw [h5 _ hf, hg d hd']
+        exact ⟨_, _, rfl, by simp, .inl rfl⟩
+    · rcases List.mem_append.mp (hperm.mem_iff.mpr hd') with h8 | h8
+      · obtain ⟨p, hp, h9⟩ := List.mem_flatMap.mp h8
+        cases hcp : c p with
+        | true => simp [hcp] at h9
+        | false =>
+          simp only [hcp, Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at h9
+          subst h9
+          rw [h7, ← hk p, h4 _ (List.mem_map.mpr ⟨p, hp, rfl⟩), hk p, hg _ hd', hc p hcp]
+          · exact ⟨_, _, rfl, by simp, .inl rfl⟩
+          · exact fun h9 => h2 _ (List.mem_map.mpr ⟨_, h8, rfl⟩) _ h9 rfl
+      · exact absurd h8 hr
+  · rw [hg', h7, h5]
+    · intro h8
+      obtain ⟨_, h9, rfl⟩ := List.mem_map.mp h8
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp h9
+      exact hk' (List.mem_map.mpr ⟨_, hmem p hp, (hk p).symm⟩)
+    · intro h8
+      refine hk' (((hperm.map (·.1)).mem_iff).mp ?_)
+      rw [List.map_append]
+      exact List.mem_append_right _ h8
+
+end
+
+theorem adds_members {bodies : List (List String × Constructors)}
+    (hb : List.Forall₂ (fun (d : RawGeneric) (b : List String × Constructors) => b.1.length = d.1.length ∧ b.2 = toTelos d.2) B bodies)
+    (hc : E.now = E.commands) (hs : ∀ d ∈ plain B, ∀ a ∈ atomsIn d, Same a) {t : Nat}
+    (hu : Unused E (keyed (newIn (plain B) (orderG B) (symbolsAt W B t)))) :
+    Adds E (pushes E ([] ++ membersIn W t ((orderG B).map (memberAt (telosNames (plain B)) bodies)))).globals
+      (newIn (plain B) (orderG B) (symbolsAt W B t)) := by
+  have he := entries_same (W := W) hb hs t
+  have key := find_family (L := ((orderG B).map (memberAt (telosNames (plain B)) bodies)).zipIdx)
+    (w := fun p => entriesWith p.1.name p.1.ctors (genericSymbols W t p.2 p.1.params))
+    (hd := fun p => (canon p.1.name, (genericSymbols W t p.2 p.1.params).sort))
+    (first := fun p => (canon p.1.name, .ptype t p.2)) (c := fun p => p.1.params.isEmpty) (fun p => rfl) (fun p => rfl)
+    (fun p hp => by unfold genericSymbols; rw [ite_eq_right (by rw [hp]; decide)])
+    (now := E.commands) (g := E.globals) (by rw [he]; exact hu.1) (by rw [he]; exact hu.2)
+  rw [he] at key
+  refine ⟨fun d hd => ?_, fun k hk => ?_⟩
+  · obtain ⟨more, ds, h1, h2, h3⟩ := key.1 (TelosNames.key d.1, d.2) (List.mem_map.mpr ⟨d, hd, rfl⟩)
+    refine ⟨more, ds, ?_, h2, h3.imp_right ?_⟩
+    · rw [← h1, ← hc]
+      rfl
+    · rintro ⟨p, -, h4, h5, rfl⟩
+      refine ⟨⟨madeSort W t p.2, ?_⟩, by simp [Entry.isSort]⟩
+      rw [(Prod.mk.inj h5).2]
+      unfold genericSymbols
+      rw [ite_eq_left h4]
+      rfl
+  · rw [← key.2 k hk, ← hc]
+    rfl
 
 /-- **What Telos does with a block of datatypes** that have parameters. -/
 theorem steps_family {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) (hc : E.now = E.commands) (hg : ∃ d ∈ B, d.1 ≠ [])
     (hs : ∀ d ∈ plain B, ∀ a ∈ atomsIn d, Same a) (hu : ∀ t, Unused E (keyed (newIn (plain B) (orderG B) (symbolsAt W B t)))) :
-    Steps E (fun E' => ∃ t, Declared W B t ∧ E' = adds E (keyed (newIn (plain B) (orderG B) (symbolsAt W B t))))
+    Steps E (fun E' => ∃ t g, Declared W B t ∧ Adds E g (newIn (plain B) (orderG B) (symbolsAt W B t)) ∧ E' = { E with globals := g })
       (Telos.Frontend.Elab.declareDatatypes (B.map fun d => (unquote d.2.1, d.1.length)) (B.map genericSexp)) fun _ => True := by
   have hn : (B.map fun d => (unquote d.2.1, d.1.length)).map (·.1) = telosNames (plain B) := by simp [telosNames]
   unfold Telos.Frontend.Elab.declareDatatypes
@@ -269,19 +396,17 @@ theorem steps_family {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is
     induction hb with
     | nil => rfl
     | cons h1 _ ih => rw [List.map_cons, ih, h1.2]; rfl
-  refine (Yields.moves (P := fun _ => True) (yields_quiet hl (by keeps) (by keeps))).bindSteps fun _ _ => ?_
+  refine (Yields.moves (P := fun _ => True) (yields_quiet hl (by keeps))).bindSteps fun _ _ => ?_
   rw [hctors, order_eq (telosNames (plain B)) _ _ fun cs => ?_]
   · rw [ite_eq_right]
-    · refine (Yields.moves (P := fun _ => True) (yields_quiet hl (by keeps [TelosTables.quiet_instantiate _ _ _]) (by keeps))).bindSteps fun _ _ => ?_
+    · refine (Yields.moves (P := fun _ => True) (yields_quiet hl (by keeps [TelosTables.quiet_instantiate _ _ _]))).bindSteps fun _ _ => ?_
       -- Its members, in the order that Telos found.
       rw [members_eq (by simpa [telosNames] using hlen) fun i hi => hlen ▸ (by simpa using (order_mem order_all).mp hi)]
       refine steps_template (f := fun t => bindMembers t ((orderG B).map (memberAt (telosNames (plain B)) bodies))) (fun t ht => ?_)
         fun t => keeps_members _ _
       have hrun := binds_members (E := E) hl t ((orderG B).map (memberAt (telosNames (plain B)) bodies))
-      rw [entries_same hb hs] at hrun
-      have hrun := hrun [] (hu t)
-      intro s hs
-      have := hrun s hs
+      intro s hs'
+      have := hrun [] s hs'
       split <;> rename_i he
       · intro hbelow
         rw [he] at this
@@ -290,7 +415,7 @@ theorem steps_family {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is
           intro i d hi
           have : i ∈ orderG B := (order_mem order_all).mpr (by simpa using (List.getElem?_eq_some_iff.mp hi).1)
           exact List.getElem?_idxOf this
-        refine ⟨_, ⟨t, ⟨fun i d hi => ?_, fun i d hi hp => ?_⟩, rfl⟩, h1, trivial⟩
+        refine ⟨_, ⟨t, _, ⟨fun i d hi => ?_, fun i d hi hp => ?_⟩, ?_, rfl⟩, h1, trivial⟩
         · obtain ⟨ps, -, h4⟩ := member_at hb hi
           refine ⟨_, memberAt (telosNames (plain B)) bodies i, ht, ?_, by rw [h4]⟩
           rw [List.getElem?_toArray, List.getElem?_map, at_ hi]
@@ -301,6 +426,7 @@ theorem steps_family {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is
             rfl
           · rw [h4]
             exact List.length_eq_zero_iff.mp (by rw [h3, hp]; rfl)
+        · exact adds_members hb hc hs (hu t)
       · trivial
     · obtain ⟨d, hd, h1⟩ := hg
       intro h2
@@ -486,11 +612,11 @@ theorem steps_generics (h : Top E real scope n items seen taken) (hl : W.listed 
         modify fun st => { st with commands := E.commands + 1 }
         pure (none : Option Node)) (· = none) := by
   refine Steps.bind (steps_family hl h.now hg hB.same fun t => unused_symbols h hB order_all) ?_
-  rintro E' - ⟨t, ht, rfl⟩ -
+  rintro E' - ⟨t, g, ht, hadd, rfl⟩ -
   have hs : After (plain B) (fun x => .instances (is.filter (·.symbol = x))) scope (scopeWith is B scope) := lookup_families _ _
-  have key := Top.symbolsIn h hB order_all (generic_agrees hl hB ht hi) hd hs
+  have key := Top.symbolsIn h hB order_all hadd (generic_agrees hl hB ht hi) hd hs
   refine Moves.steps ?_ key
-  have := moves_next h (o := none) (es := keyed (newIn (plain B) (orderG B) (symbolsAt W B t))) (m := n) (X := fun _ _ => False)
+  have := moves_nextIn h (o := none) (g := g) (m := n) (X := fun _ _ => False)
     (later_symbols h hB hs fun y _ => .inr ⟨is, hl, rfl⟩)
   obtain rfl := h.count
   exact this
