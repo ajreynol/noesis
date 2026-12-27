@@ -455,7 +455,9 @@ theorem option_command {c : String} {xs : List Sexp} {d : SmtLib.Syntax.Command}
   · contradiction
 
 theorem asserted_read (sc : LogosTheories.Scope) (F : Expr) : LogosTheories.readAssertion sc F = LogosTheories.read sc F := by
-  cases F <;> rfl
+  cases F <;> try rfl
+  rw [LogosTheories.read, TelosTheories.scope_builder]
+  rfl
 
 /-- The rounds of the loop after the first. -/
 theorem reach_loop {i : Input} {is : List Input} {out : Out} {R : Env → ForInStep Out → Prop} {Q : Env → Out → Prop}

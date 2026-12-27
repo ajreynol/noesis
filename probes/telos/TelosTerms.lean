@@ -481,6 +481,7 @@ theorem yields_application (hs : Inside E scope sc l bound) {h : String} {xs : L
   obtain ⟨es', rfl, h5⟩ := expands_app h2
   simp only [LogosTheories.read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h3
   obtain ⟨rs, h6, h7⟩ := h3
+  rw [TelosTheories.scope_builder] at h7
   have hm := means_all h4 h5 h6
   have hall := fun Q => agree_all (Q := Q) hxs hs hs3 hm
   obtain ⟨x, hx⟩ : ∃ x, symbolName h = some x := by

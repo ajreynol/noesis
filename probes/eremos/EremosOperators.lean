@@ -731,64 +731,97 @@ theorem allDistinct_eq : ∀ ts, Eremos.distinctTerm ts = EremosTerms.allDistinc
   | [] => rfl
   | a :: as => by rw [Eremos.distinctTerm, EremosTerms.allDistinct, allDistinct_eq as]; rfl
 
-theorem mkAllDistinct_ok {b b' : Eremos.Builder} {is js : List Nat} {xs : List Val} {k : Nat}
-    {b1 : Eremos.Builder}
-    (hb : Good b) (hx : Are b is xs) (hl : 3 ≤ is.length)
-    (h1 : Eremos.Reader.mixed is "distinct" b = .ok (js, b1))
-    (h : Eremos.Reader.mkAllDistinct js b1 = .ok (k, b')) :
-    ∃ s t, EremosTerms.distinctTerm (sorts xs) (terms xs) = some t ∧ Gives b b' k (s, t) := by
+theorem isNumber_iff (s : Srt) : LogosTheories.isNumber s.toSmt = true ↔ s = .int ∨ s = .real := by
+  cases s <;> simp [Srt.toSmt, LogosTheories.isNumber]
+
+theorem isDeclared_iff (s : Srt) : EremosTerms.isDeclared s.toSmt = true ↔ ∃ d, s = .declared d := by
+  cases s <;> simp [Srt.toSmt, EremosTerms.isDeclared]
+
+/-- Casts change neither whether a term is a number nor whether its sort is a declared one. -/
+theorem toReal_kind (x : Val) : ((toReal x).1 = .int ∨ (toReal x).1 = .real ↔ x.1 = .int ∨ x.1 = .real) ∧
+    ((∃ d, (toReal x).1 = .declared d) ↔ ∃ d, x.1 = .declared d) := by
+  by_cases h : x.1 = .int
+  · simp [toReal, h]
+  · simp [toReal, h]
+
+theorem reals_forall {P : Srt → Prop} (hP : ∀ x : Val, P (toReal x).1 ↔ P x.1) (xs : List Val) :
+    (∀ x ∈ reals xs, P x.1) ↔ ∀ x ∈ xs, P x.1 := by
+  unfold reals
+  split
+  · simp only [List.forall_mem_map, hP]
+  · rfl
+
+/-- Outside of quantifiers, and for a whole assertion with a smaller `least`. -/
+theorem mkAllDistinct_ok {b b' : Eremos.Builder} {is : List Nat} {xs : List Val} {k least : Nat}
+    (hb : Good b) (hx : Are b is xs) (hl : least ≤ is.length) (h2 : 2 ≤ least)
+    (h : (Eremos.Reader.mixed is "distinct" >>= Eremos.Reader.mkAllDistinct) b = .ok (k, b')) :
+    ∃ s t, EremosTerms.distinctTerm least (sorts xs) (terms xs) = some t ∧ Gives b b' k (s, t) := by
+  obtain ⟨js, b1, h1, h⟩ := bind_ok.mp h
   obtain ⟨ha, hjs⟩ := mixed_ok hb hx h1
   have hlj : js.length = xs.length := hjs.length_eq.trans (reals_length xs)
   rw [hx.length_eq] at hl
   replace hb := ha.good
-  obtain ⟨_, _, h2, h⟩ := bind_ok.mp h
-  obtain ⟨rfl, rfl⟩ := get_ok.mp h2
-  have hrx (h : ∀ y ∈ reals xs, y.1 ≠ .real) : reals xs = xs := mem_reals h
-  generalize hr : reals xs = ys at hjs hrx
+  obtain ⟨_, _, h3, h⟩ := bind_ok.mp h
+  obtain ⟨rfl, rfl⟩ := get_ok.mp h3
+  have hdecl := reals_forall (P := fun s => ∃ d, s = .declared d) (fun x => (toReal_kind x).2) xs
+  have hnum := reals_forall (P := fun s => s = .int ∨ s = .real) (fun x => (toReal_kind x).1) xs
+  -- What `distinctTerm` asks of the sorts holds after the casts if it does before them.
+  have hcond : (least ≤ (sorts xs).length ∧ (sorts xs).all EremosTerms.isDeclared = true ∨
+      10 ≤ (sorts xs).length ∧ (sorts xs).all LogosTheories.isNumber = true) ↔
+      (∀ x ∈ reals xs, ∃ d, x.1 = .declared d) ∨
+        10 ≤ js.length ∧ ∀ x ∈ reals xs, x.1 = .int ∨ x.1 = .real := by
+    rw [hdecl, hnum, hlj]
+    simp only [sorts, List.length_map, List.all_map, List.all_eq_true, Function.comp, isNumber_iff,
+      isDeclared_iff, hl, true_and]
+  have hrl := reals_length xs
+  generalize hr : reals xs = ys at hjs hcond hrl
   cases hjs with
-  | nil => simp at hlj; simp [← hlj] at hl
+  | nil => simp at hrl; omega
   | @cons j y js ys hy hys =>
     rw [List.headD_cons, hy.sort] at h
-    by_cases hd : ∃ d, y.1 = .declared d
-    · obtain ⟨d, hd⟩ := hd
-      simp only [hd, ite_true] at h
+    have same {s : Srt} (hs : ∀ z ∈ ys, z.1 = y.1) (hy : y.1 = s) : ∀ z ∈ y :: ys, z.1 = s := by
+      intro z hz
+      rcases List.mem_cons.mp hz with rfl | hz
+      · exact hy
+      · exact (hs z hz).trans hy
+    by_cases hw : (∃ d, y.1 = .declared d) ∨ 10 ≤ (j :: js).length ∧ (y.1 = .int ∨ y.1 = .real)
+    · have h : Eremos.Reader.mk .distinct (j :: js) "distinct" b1 = .ok (k, b') := by
+        rcases hw with ⟨d, hd⟩ | ⟨hn, hd | hd⟩
+        · simpa only [hd, ite_true] using h
+        all_goals
+          have hn : (j :: js).length ≥ Eremos.Reader.manyTerms := hn
+          simpa only [hd, hn, decide_true, ite_true] using h
       obtain ⟨s, hs, hk⟩ := mk_are hb (.cons hy hys) h
       simp only [Op.sort, List.map_cons, Option.ite_none_right_eq_some, Option.some.injEq] at hs
       obtain ⟨hs, rfl⟩ := hs
-      have hall : ∀ z ∈ y :: ys, z.1 = .declared d := by
-        intro z hz
-        rcases List.mem_cons.mp hz with rfl | hz
-        · exact hd
-        · exact (hs _ (List.mem_map_of_mem hz)).trans hd
-      obtain rfl := hrx fun z hz => by simp [hall z hz]
+      have hs : ∀ z ∈ ys, z.1 = y.1 := fun z hz => hs _ (List.mem_map_of_mem hz)
       refine ⟨_, _, ?_, ha.trans hk.1, hk.2⟩
-      rw [EremosTerms.distinctTerm, ite_eq_left]
+      rw [EremosTerms.distinctTerm, ite_eq_left (hcond.mpr ?_), arith_eq, hr,
+        EremosTerms.allDistinctTerm, ite_eq_right]
       · exact congrArg some (allDistinct_eq _).symm
-      · refine ⟨List.all_eq_true.mpr fun T hT => ?_, by simpa using hl⟩
-        obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hT
-        rw [hall z hz]; rfl
+      · simp only [terms, List.length_map]; omega
+      · rcases hw with ⟨d, hd⟩ | ⟨hn, hd⟩
+        · exact .inl fun z hz => ⟨d, same hs hd z hz⟩
+        · exact .inr ⟨hn, fun z hz => by rw [same hs rfl z hz]; exact hd⟩
     · have h : Eremos.Reader.mkDistinct (j :: js) b1 = .ok (k, b') := by
-        obtain ⟨s, y⟩ := y
-        cases s <;> first | exact h | exact absurd ⟨_, rfl⟩ hd
-      obtain ⟨-, t, ht, hk⟩ := mkDistinct_ok hb (.cons hy hys)
-        (by simp only [List.length_cons] at hlj ⊢; omega) h
+        rw [not_or, not_and] at hw
+        obtain ⟨hw1, hw2⟩ := hw
+        by_cases hn : 10 ≤ (j :: js).length
+        · have hw2 := hw2 hn
+          generalize y.1 = s at h hw1 hw2
+          cases s <;> first | exact h | exact absurd ⟨_, rfl⟩ hw1 | simp at hw2
+        · have hn : ¬(j :: js).length ≥ Eremos.Reader.manyTerms := hn
+          generalize y.1 = s at h hw1
+          cases s <;> try (first | exact absurd ⟨_, rfl⟩ hw1 | exact h)
+          all_goals
+            simp only [hn, decide_false, Bool.false_eq_true, ite_false] at h
+            exact h
+      obtain ⟨-, t, ht, hk⟩ := mkDistinct_ok hb (.cons hy hys) (by omega) h
       refine ⟨_, t, ?_, ha.trans hk.1, hk.2⟩
       rw [EremosTerms.distinctTerm, ite_eq_right, arith_eq, hr, ht]
-      rintro ⟨hall, -⟩
-      have hx0 : ∃ z zs, xs = z :: zs := by
-        cases xs with | nil => simp at hl | cons z zs => exact ⟨z, zs, rfl⟩
-      obtain ⟨z, zs, rfl⟩ := hx0
-      have hz := List.all_eq_true.mp hall z.1.toSmt (List.mem_cons_self ..)
-      have hz : ∃ d, z.1 = .declared d := by
-        obtain ⟨s, z⟩ := z
-        cases s <;> simp [EremosTerms.isDeclared, Srt.toSmt] at hz ⊢
-      have : y = z ∨ y = toReal z := by
-        unfold reals at hr
-        split at hr
-        · exact .inr (List.cons.inj hr).1.symm
-        · exact .inl (List.cons.inj hr).1.symm
-      obtain ⟨d, hz⟩ := hz
-      have : y = z := this.elim id fun h => by rw [h, toReal_real (by simp [hz])]
-      exact hd ⟨d, this ▸ hz⟩
+      rw [hcond]
+      rintro (h | ⟨hn, h⟩)
+      · exact hw (.inl (h y (by simp)))
+      · exact hw (.inr ⟨hn, h y (by simp)⟩)
 
 end Noesis.EremosNodes

@@ -1125,7 +1125,9 @@ theorem solve_sat_correct {text limits m} (h : solve text limits = .ok (.sat m))
 the others `solve` compares them. [Eremos's dialect](../probes/eremos/EremosTerms.lean)
 differs more than those of Telos and Kairos. It has fewer operators, so `(< a b)` is `(not (<= b a))`
 and `(=> a b)` is `(or (not a) b)`. It nests `and` and `+` to the left, it numbers
-the bound variables, and it orders the datatypes of a block in its own way.
+the bound variables, and it orders the datatypes of a block in its own way. A `distinct` of ten or
+more numbers is one term outside of quantifiers, and otherwise a conjunction with one part for
+each pair.
 [On bit-vectors](../probes/eremos/EremosWords.lean), it writes the signed operators,
 `bvsub`, `repeat` and the rotations with a few basic ones.
 
@@ -1164,9 +1166,10 @@ answer holds without a comparison, however large the terms are. `okScript` leave
   Eremos knows these logics by the end of the name, and cvc5 and Noesis by any part of it. They
   agree on the logics of SMT-LIB, but not on some that only cvc5 has, such as `QF_NRAT`, where Eremos
   reads `1` as an integer. `solve` then compares, and refuses the file if that changes a term.
-- **`(assert (! (distinct a b c) …))`.** Eremos has two terms for `distinct`, one for a whole
-  assertion and one for inside of a term. It takes the second one here, and Noesis the first, since
-  it drops the annotations. The two mean the same, and `solve` refuses the file.
+- **`(assert (! (distinct a b c) …))`.** Eremos keeps a `distinct` of three or more terms of a
+  declared sort whole if it is all of an assertion, but inside of a term only from ten on. With
+  annotations it follows the second rule, and Noesis the first, since it drops the annotations. The
+  two terms mean the same. `solve` compares them, and refuses the file if they differ.
 
 The proof has these parts:
 
@@ -1187,7 +1190,7 @@ The proof has these parts:
 - [`EremosCommands.lean`](../probes/eremos/EremosCommands.lean): so the terms of the whole text are.
 
 **Coverage.** This covers Booleans, integers, reals, bit-vectors, arrays, datatypes,
-declared sorts, functions and quantifiers. On the 2,263 problems above, with Eremos `73c0968`:
+declared sorts, functions and quantifiers. On the 2,263 problems above, with Eremos `587d604`:
 
 | result | files |
 | --- | ---: |
@@ -1203,20 +1206,20 @@ In the second row Noesis compared the terms. Of these files, 178 have definition
 has a `distinct` with annotations. Eremos now reads strings, and 471 of the 480 use them. Eremos's
 dialect here does not have the operators on strings yet.
 
-On these 1,351, `solve` with a limit of 20,000 steps **answered 1,176 for the original
-text**: 628 `unsat` and 548 `sat`. It gave `unknown` for 174, and one did not finish
+On these 1,351, `solve` with a limit of 20,000 steps **answered 1,187 for the original
+text**: 629 `unsat` and 558 `sat`. It gave `unknown` for 163, and one did not finish
 within 30 seconds. No answer contradicts the one that cvc5's file states.
 
 In the file that differs, a datatype's name needs bars, which Eremos drops. The file that is too
 large has a datatype, and 45 nested `or`s with one argument. Eremos reads `(or a)` as `(or a a)`.
 
-**Reproduction.** Build Eremos's verification project and one more module of Logos.
-The [tests](../probes/eremos/TheoryTests.lean) cover 53 `unsat` answers, 11
+**Reproduction.** Build Eremos's verification project, its reader and one more module of Logos.
+The [tests](../probes/eremos/TheoryTests.lean) cover 61 `unsat` answers, 11
 `sat` answers, 17 texts that must be refused, and the axioms of the theorems.
 
 ```sh
 eremos=/path/to/eremos/verification
-(cd "$eremos" && lake build EremosProofs Cpc.Proofs.TypePreservation.Full)
+(cd "$eremos" && lake build EremosProofs Eremos.Script Cpc.Proofs.TypePreservation.Full)
 probes/eremos/run.sh "$eremos" solve problem.smt2
 probes/eremos/run.sh "$eremos" test
 probes/eremos/run.sh "$eremos" coverage --solve /path/to/bin/cvc5 "$cvc5/test/regress/cli"/regress[01]
@@ -1280,9 +1283,7 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
    goes away. The order is by how much is in the way, which is set out in the
    [upstream requests](upstream-requests.md#parsers-that-lean-can-reason-about):
    - **Eremos.** [This is proved](#eremos) for texts without definitions and datatypes. Datatypes
-     come next, then definitions. Definitions need a
-     [small change](upstream-requests.md#eremos-calls-of-a-defined-function-under-quantifiers)
-     in Eremos or a weaker theorem. Where the theorem holds, `solve` no longer compares.
+     come next, then definitions. Where the theorem holds, `solve` no longer compares.
    - **Kairos and Logos.** Kairos translates a problem to Eunoia, and Logos's parser, of about
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
      Kairos also accepts mixed arithmetic without giving it a meaning.

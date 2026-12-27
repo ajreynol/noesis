@@ -63,9 +63,14 @@ theorem builder_agrees {x : String} {g : Builder} (h : builder x = some g) (M : 
 
 instance : Dialect := { cpc style with
   builder := builder
+  outerBuilder := builder
   assertedBuilder := builder
   builder_agrees := builder_agrees
+  outerBuilder_agrees := builder_agrees
   assertedBuilder_agrees := builder_agrees }
+
+/-- It does not matter for Telos whether an operator is below a quantifier. -/
+theorem scope_builder (sc : Scope) : sc.builder = builder := ite_self _
 
 /-- What a definite answer says about the text. -/
 def Correct (text : String) : Answer → Prop

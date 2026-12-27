@@ -101,9 +101,9 @@ theorem valid_terms {b : Builder} {is : List Item} {js : List Nat} (h : is = js.
       j (by simp [itemNodes])
 
 /-- Apply a function or an operator to terms that have been read. -/
-theorem applies_goes {b0 b : Builder} {s : String} {k : Nat} {task : Task} {tasks : List Task}
+theorem applies_goes {b0 b : Builder} {s : String} {d k : Nat} {task : Task} {tasks : List Task}
     {is done : List Item}
-    {R : Item × Builder} (ha : Agree real scope n items b) (ht : Applies b0 s k task)
+    {R : Item × Builder} (ha : Agree real scope n items b) (ht : Applies b0 s d k task)
       (hk : is.length = k)
     (hv : ∀ i ∈ is, Valid b i) (h : run (task :: tasks) (is.reverse ++ done) b = .ok R) :
     ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Valid b1 i := by
@@ -133,6 +133,13 @@ theorem applies_goes {b0 b : Builder} {s : String} {k : Nat} {task : Task} {task
     rw [htake] at h1
     rw [hdrop] at h
     exact ⟨i, b1, h, text h1⟩
+  | distinct =>
+    obtain ⟨js, i, b1, hj, h1, h⟩ := run_distinct h
+    rw [htake] at hj
+    rw [hdrop] at h
+    obtain ⟨h1, h2⟩ := (keeps_mixedDistinct (args := js) fun _ h => h).after ha.good
+      (valid_terms hj hv) h1
+    exact ⟨_, b1, h, h1.goes ha, h2⟩
   | operator =>
     rcases run_operator h with ⟨js, i, b1, hj, h1, h⟩ | ⟨-, i, b1, h1, h⟩
     · rw [htake] at hj

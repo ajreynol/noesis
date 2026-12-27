@@ -47,16 +47,19 @@ structure Simple (b : Builder) : Prop where
     (∃ s, g = .const s) ∨ (∃ ps s, g = .declared ps s) ∨ ∃ i, g = .term i
   checking : b.checking = none
 
-/-- The task that applies `s` to its `n` arguments. -/
-inductive Applies (b : Builder) (s : String) (n : Nat) : Task → Prop
+/-- The task that applies `s` to its `n` arguments, below `d` quantified variables. -/
+inductive Applies (b : Builder) (s : String) (d n : Nat) : Task → Prop
   | declared {params : List Srt} {result : Srt} (h : b.globals[s]? = some (.declared params result))
       (hn : n = params.length) :
-      Applies b s n (.node (.apply s params result) (Eremos.Sexp.quote s) params.length)
+      Applies b s d n (.node (.apply s params result) (Eremos.Sexp.quote s) params.length)
   | text (h : b.globals[s]? = none) (ht : (Eremos.Reader.textOperators.find? (·.1 == s)).isSome) :
-      Applies b s n (.textOperator s n)
+      Applies b s d n (.textOperator s n)
   | operator {x : String} {least : Nat} {greatest : Option Nat} (h : b.globals[s]? = none)
-      (ho : table.find? (·.1 == s) = some (x, least, greatest)) (hn : allowed least greatest n) :
-      Applies b s n (.operator s n)
+      (ho : table.find? (·.1 == s) = some (x, least, greatest)) (hn : allowed least greatest n)
+      (hd : ¬(s = "distinct" ∧ 10 ≤ n ∧ d = 0)) :
+      Applies b s d n (.operator s n)
+  | distinct (h : b.globals[s]? = none) (hs : s = "distinct") (hn : 10 ≤ n) (hd : d = 0) :
+      Applies b s d n (.distinct n)
 
 section
 
@@ -65,7 +68,8 @@ variable {b b' : Builder} {l : Locals} {r : Sum Item (List Task)}
 theorem start_app {s : String} {args : List Eremos.Sexp} (hb : Simple b)
     (h : start (.list (.symbol s :: args)) l b = .ok (r, b')) :
     b = b' ∧ args ≠ [] ∧ l.names[s]? = none ∧
-      ∃ task, r = .inr (args.map (.read · l) ++ [task]) ∧ Applies b s args.length task := by
+      ∃ task, r = .inr (args.map (.read · l) ++ [task]) ∧
+        Applies b s l.depth args.length task := by
   rw [start] at h
   obtain ⟨ha, h⟩ := refuse_ok h
   obtain ⟨hl, h⟩ := refuse_ok h
@@ -108,6 +112,12 @@ theorem start_app {s : String} {args : List Eremos.Sexp} (hb : Simple b)
       rw [ht] at h
       obtain ⟨_, least, greatest⟩ := t
       obtain ⟨hn, h⟩ := refuse_ok h
+      split at h
+      · rename_i hd
+        simp only [Bool.and_eq_true, beq_iff_eq] at hd
+        have : Eremos.Reader.textOperators.find? (·.1 == "distinct") = none := by decide
+        rw [hd.1.1, this] at ht
+        contradiction
       obtain ⟨rfl, rfl⟩ := pure_ok.mp h
       exact ⟨rfl, ha, hl, _, rfl, .text hg (by rw [ht]; rfl)⟩
     | none =>
@@ -121,9 +131,16 @@ theorem start_app {s : String} {args : List Eremos.Sexp} (hb : Simple b)
         obtain ⟨_, least, greatest⟩ := t
         rw [ho] at h
         obtain ⟨hn, h⟩ := refuse_ok h
+        split at h
+        · rename_i hd
+          obtain ⟨rfl, rfl⟩ := pure_ok.mp h
+          simp only [Bool.and_eq_true, beq_iff_eq] at hd
+          exact ⟨rfl, ha, hl, _, rfl, .distinct hg hd.1.1 (of_decide_eq_true hd.1.2) hd.2⟩
+        rename_i hd
         obtain ⟨rfl, rfl⟩ := pure_ok.mp h
-        refine ⟨rfl, ha, hl, _, rfl, .operator hg ho ?_⟩
-        cases greatest <;> simp [allowed] at hn ⊢ <;> omega
+        refine ⟨rfl, ha, hl, _, rfl, .operator hg ho ?_ ?_⟩
+        · cases greatest <;> simp [allowed] at hn ⊢ <;> omega
+        · simpa [Eremos.Reader.manyTerms, and_assoc] using hd
 
 /-- What the symbol `s` is by itself. -/
 inductive Stands (b : Builder) (l : Locals) (s : String) : Item → Builder → Prop
@@ -255,7 +272,7 @@ inductive Starts (l : Locals) (b : Builder) : Eremos.Sexp → Sum Item (List Tas
         (.inr [.read t l, .indexed f ns]) b
   | app {s : String} {args : List Eremos.Sexp} {task : Task} (h : args ≠ [])
       (hl : l.names[s]? = none)
-      (ht : Applies b s args.length task) :
+      (ht : Applies b s l.depth args.length task) :
       Starts l b (.list (.symbol s :: args)) (.inr (args.map (.read · l) ++ [task])) b
 
 section
@@ -592,6 +609,17 @@ theorem run_node {op : Op} {name : String} {k : Nat} (h : run (.node op name k :
   obtain ⟨rfl, hi, rfl⟩ := popArgs_ok h1
   obtain ⟨i, b1, h1, h⟩ := bind_ok.mp h
   exact ⟨is, i, b1, hi, h1, h⟩
+
+theorem run_distinct {k : Nat} (h : run (.distinct k :: tasks) done b = .ok R) :
+    ∃ is i b1, (done.take k).reverse = is.map .term ∧
+      (Eremos.Reader.mixed is "distinct" >>= Eremos.Reader.mkAllDistinct) b = .ok (i, b1) ∧
+      run tasks (.term i :: done.drop k) b1 = .ok R := by
+  rw [run] at h
+  obtain ⟨⟨is, rest⟩, b1, h1, h⟩ := bind_ok.mp h
+  obtain ⟨rfl, hi, rfl⟩ := popArgs_ok h1
+  obtain ⟨js, b1, h2, h⟩ := bind_ok.mp h
+  obtain ⟨i, b2, h3, h⟩ := bind_ok.mp h
+  exact ⟨is, i, b2, hi, bind_ok.mpr ⟨js, b1, h2, h3⟩, h⟩
 
 /-- An operator is applied to terms, or to regular expressions. -/
 theorem run_operator {x : String} {k : Nat} (h : run (.operator x k :: tasks) done b = .ok R) :

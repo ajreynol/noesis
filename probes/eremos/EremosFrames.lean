@@ -256,6 +256,10 @@ theorem keeps_distinct : Keeps args oneNode (mkDistinct is) := by
 theorem keeps_allDistinct : Keeps args oneNode (mkAllDistinct is) := by
   unfold mkAllDistinct; keeps [keeps_distinct]
 
+theorem keeps_mixedDistinct (h : ∀ i ∈ is, i ∈ args) :
+    Keeps args oneNode (mixed is name >>= mkAllDistinct) :=
+  .bind (keeps_mixed h) fun _ => keeps_allDistinct
+
 theorem keeps_simple : Keeps args noNode (simpleLiteral? a) := by unfold simpleLiteral?; keeps []
 theorem keeps_text {t : Eremos.Text} : Keeps args oneNode (mkText t) := by unfold mkText; keeps []
 theorem keeps_textOp {f : TextOp} : Keeps args oneNode (mkTextOp f name is) := by

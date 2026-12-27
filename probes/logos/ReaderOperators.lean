@@ -399,6 +399,8 @@ theorem inRounds_perm : ∀ n placed rest, (inRounds n placed rest).Perm (rest +
 `builders`, but we prove that they have the meanings of `Theories.lean`. -/
 class Dialect extends Style, BlockOrder where
   builder : String → Option Builder
+  /-- The same for an operator that is outside of all quantifiers. -/
+  outerBuilder : String → Option Builder
   /-- The same for an operator that is a whole assertion. -/
   assertedBuilder : String → Option Builder
   indexedBuilder : String → List String → Option Builder
@@ -413,6 +415,8 @@ class Dialect extends Style, BlockOrder where
   numbersVariables : Bool
   builder_agrees : ∀ {x g}, builder x = some g → ∀ M,
     ∃ f, operators.lookup x = some f ∧ Builds M f g
+  outerBuilder_agrees : ∀ {x g}, outerBuilder x = some g → ∀ M,
+    ∃ f, operators.lookup x = some f ∧ Builds M f g
   assertedBuilder_agrees : ∀ {x g}, assertedBuilder x = some g → ∀ M,
     ∃ f, operators.lookup x = some f ∧ Builds M f g
   indexedBuilder_agrees : ∀ {f is g}, indexedBuilder f is = some g → ∀ M,
@@ -426,6 +430,7 @@ class Dialect extends Style, BlockOrder where
   order block := inRounds block.length [] block
   perm block := by simpa using inRounds_perm block.length [] block
   builder := (builders.lookup ·)
+  outerBuilder := (builders.lookup ·)
   assertedBuilder := (builders.lookup ·)
   indexedBuilder := indexedTerm
   qualifiedBuilder := qualifiedTerm
@@ -433,6 +438,7 @@ class Dialect extends Style, BlockOrder where
   primitiveForall := false
   numbersVariables := false
   builder_agrees h M := LogosTheories.builder_agrees M h
+  outerBuilder_agrees h M := LogosTheories.builder_agrees M h
   assertedBuilder_agrees h M := LogosTheories.builder_agrees M h
   indexedBuilder_agrees h M := indexed_agrees M h
   qualifiedBuilder_agrees h M := qualified_agrees M h

@@ -75,7 +75,7 @@ the functions that read a problem without `partial`. Checked on 2026-12-25, and 
 
 | tool | files | `partial` functions |
 | --- | --- | ---: |
-| Eremos `73c0968` | `Eremos/Sexp.lean`, `Eremos/Reader.lean` | 0 |
+| Eremos `587d604` | `Eremos/Sexp.lean`, `Eremos/Reader.lean` | 0 |
 | Kairos `7169328` | `Kairos/Reference.lean` | 4 |
 | Logos `0f941182` | `Logos/Sexp.lean`, `Logos/Parser/Core.lean`, `Logos/Parser/Datatypes.lean` | 37 |
 | Telos `7b30394` | `Telos/Frontend/Elab.lean`, `Script.lean`, `DefinitionOrder.lean` | 0 |
@@ -124,13 +124,13 @@ equality has arguments of both sorts, or else refuse the file.
 
 ## Eremos: calls of a defined function under quantifiers
 
-**Reported** as [ajreynol/eremos#1](https://github.com/ajreynol/eremos/issues/1).
+**Resolved** by [`05c86b8`](https://github.com/ajreynol/eremos/commit/05c86b8), after our report in
+[ajreynol/eremos#1](https://github.com/ajreynol/eremos/issues/1).
 
-Eremos remembers the term of each call of a defined function, by its name and arguments
-(`Builder.calls`). A bound variable's name in a term is how many variables are bound around it.
-So where a body has a quantifier, a second call under a different number of quantifiers gets a term
-with the names of the first. In this file, checked with Eremos `73c0968`, the second `(f 1)` is
-under a quantifier, and its `z` still has the name for a variable that is under none:
+Eremos remembers the term of each call of a defined function. It did so by the function's name and
+arguments. But a bound variable's name in a term is how many variables are bound around it. So a
+second call under a different number of quantifiers got a term with the names of the first. In this
+file the second `(f 1)` is under a quantifier:
 
 ```smt2
 (set-logic ALL)
@@ -140,10 +140,9 @@ under a quantifier, and its `z` still has the name for a variable that is under 
 (check-sat)
 ```
 
-**Eremos's answers are not affected**, since only the names of bound variables differ. But the
-terms are not the ones that writing the body out would give, so Noesis refuses the file, and a
-proof about definitions would have to allow for other names. **Request.** Add the number of bound
-variables to the key of `calls`.
+Eremos's answers were not affected, since only the names of bound variables differed. But Noesis
+refused such a file. Eremos now also remembers the number of bound variables. With Eremos `587d604`
+both read the same terms, and the file is one of [our tests](../probes/eremos/TheoryTests.lean).
 
 ## Eremos: numerals in a logic of reals
 
@@ -152,7 +151,7 @@ variables to the key of `calls`.
 In a logic with reals and no integers, SMT-LIB and cvc5 read `1` as a real. Eremos knows these
 logics by a name that *ends* in `LRA`, `NRA` or `RDL`. It reads integers in cvc5's `QF_NRAT` and
 `QF_UFLRAFS`. cvc5 looks for these letters anywhere in the name. Checked with cvc5 1.5.0 and Eremos
-`73c0968`.
+`587d604`.
 
 Noesis refuses such a file. We know of no wrong answer from this: sums, products and comparisons of
 whole numbers are the same for both. **Request.** Read numerals by the logic, with cvc5's rule.

@@ -67,6 +67,10 @@ structure Scope where
   /-- The free variables of the terms that names here are replaced by. -/
   replaced : List Variable := []
 
+/-- The checker's terms for the operators in this scope. -/
+def Scope.builder (scope : Scope) : String → Option Builder :=
+  if scope.binders.isEmpty then Dialect.outerBuilder else Dialect.builder
+
 /-- The union of the free variables. -/
 def freeOf (rs : List Read) : List Variable := (rs.flatMap (·.free)).eraseDups
 
@@ -206,7 +210,7 @@ def read : Scope → Expr → Option Read
       let r ← read inner body
       if r.sort = .Bool then some (r.notIf (isDual false)) else none) scope vars
     some (r.notIf (isDual false))
-  | scope, .app f args => do readApplication Dialect.builder scope f (← readAll scope args)
+  | scope, .app f args => do readApplication scope.builder scope f (← readAll scope args)
   | scope, .indexed f indices args => do
     let rs ← readAll scope args
     match (SmtLib.declaredIndexed f indices).bind (scope.items.lookup ·) with
@@ -717,6 +721,13 @@ theorem readApplication_ok {builder : String → Option Builder}
     simp only [smt, hf, Option.map_some, Option.bind_some]
     exact heval hW
 
+theorem Scope.builder_agrees {scope : Scope} {x : String} {g : Builder} (h : scope.builder x = some g)
+    (M : SmtModel) : ∃ f, operators.lookup x = some f ∧ Builds M f g := by
+  unfold Scope.builder at h
+  split at h
+  · exact Dialect.outerBuilder_agrees h M
+  · exact Dialect.builder_agrees h M
+
 /-! ## Quantifiers -/
 
 theorem sort_wf {s : SmtLib.Syntax.SortExpr} {T : SmtType} (h : sort s = some T) :
@@ -1019,7 +1030,7 @@ theorem read_ok : ∀ (e : Expr) {scope : Scope} {ρ : Env (smt M)} {W : SmtMode
     simp only [read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨rs, hrs, h⟩ := h
     obtain ⟨hok, hv⟩ := readAll_ok args hW hρ hrs
-    obtain ⟨hr, hv'⟩ := readApplication_ok Dialect.builder_agrees hW hρ hok h
+    obtain ⟨hr, hv'⟩ := readApplication_ok Scope.builder_agrees hW hρ hok h
     exact ⟨hr, by simp only [SmtLib.denote, hv, Option.bind_eq_bind]; exact hv'⟩
   | .indexed f indices args, scope, ρ, W, r, hW, hρ, h => by
     simp only [read, Option.bind_eq_bind, Option.bind_eq_some_iff] at h

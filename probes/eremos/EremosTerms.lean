@@ -38,7 +38,7 @@ def chainTerm (f : SmtTerm → SmtTerm → SmtTerm) : Builder := fun _ ts => con
 
 def differTerm (a b : SmtTerm) : SmtTerm := .not (.eq a b)
 
-/-- For three or more terms of a declared sort. -/
+/-- What Eremos's node for terms that are distinct stands for. -/
 def allDistinct : List SmtTerm → SmtTerm
   | [] => .Boolean true
   | a :: as => as.foldr (fun b t => .and (differTerm a b) t) (allDistinct as)
@@ -47,9 +47,14 @@ def isDeclared : SmtType → Bool | .USort _ => true | _ => false
 
 def pairwiseTerm : Builder := fun _ ts => conjunction (pairs differTerm ts)
 
-/-- For a whole assertion, Eremos has a node for terms of a declared sort that are distinct. -/
-def distinctTerm : Builder := fun Ts ts =>
-  if Ts.all isDeclared ∧ 3 ≤ Ts.length then some (allDistinct ts) else arithTerm pairwiseTerm Ts ts
+def allDistinctTerm : Builder := fun _ ts => if ts.length < 2 then none else some (allDistinct ts)
+
+/-- Outside of quantifiers, Eremos has one node for `least` or more terms of a declared sort, or ten
+or more numbers. -/
+def distinctTerm (least : Nat) : Builder := fun Ts ts =>
+  if least ≤ Ts.length ∧ Ts.all isDeclared ∨ 10 ≤ Ts.length ∧ Ts.all isNumber then
+    arithTerm allDistinctTerm Ts ts
+  else arithTerm pairwiseTerm Ts ts
 
 /-- `(and a)` is `(and a a)`. -/
 def orTwice (f : SmtTerm → SmtTerm → SmtTerm) : Builder := fun
@@ -116,8 +121,11 @@ def builders : List (String × Builder) := [
 
 def builder (x : String) : Option Builder := (builders ++ EremosWords.builders).lookup x
 
+def outerBuilder (x : String) : Option Builder :=
+  if x = "distinct" then some (distinctTerm 10) else builder x
+
 def assertedBuilder (x : String) : Option Builder :=
-  if x = "distinct" then some distinctTerm else builder x
+  if x = "distinct" then some (distinctTerm 3) else builder x
 
 def indexedBuilder (f : String) (indices : List String) : Option Builder := do
   match ← symbolName f, numerals indices with
@@ -492,35 +500,38 @@ private theorem allDistinct_sort : ∀ {ts ts' : List SmtTerm}, sortsOf ts = sor
     obtain ⟨a', ts', rfl, ha, hs⟩ := sortsOf_cons hs
     exact row hs ha (ih hs)
 
-private theorem distinct_ok :
+private theorem allDistinct_ok :
+    Builds M (fun _ => pairwise differ __smtx_model_eval_and (.Boolean true)) allDistinctTerm where
+  eval {W ts t} _ _ ht := by
+    rcases ts with _ | ⟨a, _ | ⟨b, ts⟩⟩
+    · contradiction
+    · contradiction
+    · obtain rfl := Option.some.inj ht
+      exact congrArg some ((pairs_fold _ _).trans (allDistinct_eval W (a :: b :: ts)).symm)
+  sort {ts ts' t} hs ht := by
+    have hl : ts.length = ts'.length := by simpa [sortsOf] using congrArg List.length hs
+    unfold allDistinctTerm at ht ⊢
+    rw [← hl]
+    split at ht
+    · contradiction
+    · rename_i h
+      obtain rfl := Option.some.inj ht
+      exact ⟨_, ite_eq_right h, (allDistinct_sort hs).symm⟩
+
+private theorem distinct_ok (least : Nat) :
     Builds M (arith fun _ => pairwise differ __smtx_model_eval_and (.Boolean true))
-      distinctTerm where
+      (distinctTerm least) where
   eval {W ts t} hW hts ht := by
     unfold distinctTerm at ht
     split at ht
-    · rename_i h
-      obtain rfl := Option.some.inj ht
-      have hreal : (ts.map (__smtx_model_eval W)).any isReal = false := by
-        rw [List.any_map, List.any_eq_false]
-        intro a ha
-        have := List.all_eq_true.mp h.1 _ (List.mem_map_of_mem ha)
-        simp only [Function.comp, isReal, eval_type hW.wf (hts a ha), decide_eq_true_eq]
-        intro hT
-        rw [hT] at this
-        contradiction
-      rcases ts with _ | ⟨a, _ | ⟨b, ts⟩⟩
-      · simp at h
-      · simp at h
-      · simp only [arith, hreal, Bool.false_eq_true, ↓reduceIte]
-        refine congrArg some ((pairs_fold _ _).trans ?_)
-        exact (allDistinct_eval W (a :: b :: ts)).symm
+    · exact (Builds.arith allDistinct_ok).eval hW hts ht
     · exact (Builds.arith pairwise_ok).eval hW hts ht
   sort {ts ts' t} hs ht := by
     unfold distinctTerm at ht ⊢
     split at ht
     · rename_i h
-      obtain rfl := Option.some.inj ht
-      exact ⟨_, ite_eq_left h, (allDistinct_sort hs).symm⟩
+      obtain ⟨t', ht', hT⟩ := (Builds.arith (M := M) allDistinct_ok).sort hs ht
+      exact ⟨t', (ite_eq_left h).trans ht', hT⟩
     · rename_i h
       obtain ⟨t', ht', hT⟩ := (Builds.arith (M := M) pairwise_ok).sort hs ht
       exact ⟨t', (ite_eq_right h).trans ht', hT⟩
@@ -884,6 +895,7 @@ instance : Dialect where
   order block := oneByOne block.length [] block
   perm block := by simpa using oneByOne_perm block.length [] block
   builder := builder
+  outerBuilder := outerBuilder
   assertedBuilder := assertedBuilder
   indexedBuilder := indexedBuilder
   -- It has no symbol that needs its sort.
@@ -892,12 +904,19 @@ instance : Dialect where
   primitiveForall := true
   numbersVariables := true
   builder_agrees := builder_ok
+  outerBuilder_agrees {x g} h M := by
+    unfold outerBuilder at h
+    split at h
+    · rename_i hx
+      obtain rfl := Option.some.inj h
+      exact ⟨_, hx ▸ rfl, distinct_ok 10⟩
+    · exact builder_ok h M
   assertedBuilder_agrees {x g} h M := by
     unfold assertedBuilder at h
     split at h
     · rename_i hx
       obtain rfl := Option.some.inj h
-      exact ⟨_, hx ▸ rfl, distinct_ok⟩
+      exact ⟨_, hx ▸ rfl, distinct_ok 3⟩
     · exact builder_ok h M
   indexedBuilder_agrees := indexed_ok
   qualifiedBuilder_agrees h := by contradiction

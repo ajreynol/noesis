@@ -423,7 +423,7 @@ theorem reads_same (x : Sexp) : ReadsSame real scope n items x := by
     obtain ⟨is, b2, h, hg, hi⟩ := reads_shown (fun z hz => ih z (by
       have := List.sizeOf_lt_of_mem hz
       simp; omega)) ha hs (means_all hes hes' hrs) h
-    obtain ⟨j, b3, h, hg2, hj⟩ := applies_shows ha hg.1 happ (by
+    obtain ⟨j, b3, h, hg2, hj⟩ := applies_shows ha hg.1 happ hs.depth (by
       rw [hi.length_eq, ← (means_all hes hes' hrs).length_eq, ofSexps_eq, List.length_map]) hi hr h
     exact ⟨j, b3, h, hg.trans hg2, hj⟩
 
@@ -433,20 +433,6 @@ differ then. -/
 def NotedDistinct (x : Sexp) : Prop :=
   ∃ y ys f args, x = .expr (.atom "!" :: y :: ys) ∧ SmtLib.Syntax.term y = some (.app f args) ∧
     symbolName f = some "distinct"
-
-theorem run_distinct {k : Nat} {tasks : List Task} {done : List Item} {b : Builder}
-    {R : Item × Builder}
-    (h : run (.distinct k :: tasks) done b = .ok R) :
-    ∃ is js i b1 b2, (done.take k).reverse = is.map .term ∧ Eremos.Reader.mixed is "distinct" b =
-      .ok (js, b1) ∧
-      Eremos.Reader.mkAllDistinct js b1 = .ok (i, b2) ∧ run tasks (.term i :: done.drop k) b2 = .ok
-        R := by
-  rw [run] at h
-  obtain ⟨⟨is, rest⟩, b1, h1, h2⟩ := bind_ok.mp h
-  obtain ⟨rfl, hi, rfl⟩ := popArgs_ok h1
-  obtain ⟨js, b1, h3, h4⟩ := bind_ok.mp h2
-  obtain ⟨i, b2, h5, h6⟩ := bind_ok.mp h4
-  exact ⟨is, js, i, b1, b2, hi, h3, h5, h6⟩
 
 /-- Where a term is an application. -/
 theorem app_text {x : Sexp} {f : String} {es : List Expr}
@@ -522,19 +508,6 @@ theorem shows_typed {b : Builder} {is : List Item} {rs : List Read}
     · exact h.typed hb
     · exact ih a ha
 
-/-- With less than three terms, `distinct` is read alike everywhere. -/
-theorem build_distinct {rs : List Read} {c : Nat} (h : rs.length < 3) :
-    build EremosTerms.distinctTerm rs c = build (LogosTheories.arithTerm EremosTerms.pairwiseTerm)
-      rs c := by
-  have : ∀ ts, EremosTerms.distinctTerm (rs.map (·.sort)) ts =
-      LogosTheories.arithTerm EremosTerms.pairwiseTerm (rs.map (·.sort)) ts := by
-    intro ts
-    rw [EremosTerms.distinctTerm, ite_eq_right]
-    rintro ⟨-, h'⟩
-    simp at h'
-    omega
-  simp only [build, this]
-
 /-- **An assertion that both read has the same term.** -/
 theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a : Nat}
     (ha : Agree real scope n items b)
@@ -568,13 +541,13 @@ theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a :
       at hr
     simp only [Option.bind_eq_some_iff] at hr
     obtain ⟨g, hg, hr⟩ := hr
-    obtain rfl : EremosTerms.distinctTerm = g := Option.some.inj hg
+    obtain rfl : EremosTerms.distinctTerm 3 = g := Option.some.inj hg
     unfold Eremos.Reader.runTerm at h
     obtain ⟨j, b1, h1, h⟩ := bind_ok.mp h
     rw [← hys, ofSexps_eq] at h1
     have hm := means_all hes hes' hrs
     obtain ⟨is, b2, h1, hg1, hi⟩ := reads_shown (fun y _ => reads_same y) ha start hm h1
-    obtain ⟨is', js, i, b3, b4, h2, h3, h4, h5⟩ := run_distinct h1
+    obtain ⟨is', i, b3, h2, h3, h5⟩ := run_distinct h1
     obtain ⟨js', xs, rfl, hj, hsorts, hterms⟩ := shows_all hi
     have hlen : js'.length = ys.length := by
       have := hi.length_eq.trans hm.length_eq.symm
@@ -587,7 +560,7 @@ theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a :
       omega
     rw [List.append_nil, List.take_of_length_le (by simp [hlen]), List.reverse_reverse] at h2
     obtain rfl : js' = is' := List.map_injective_iff.mpr (fun _ _ h => by cases h; rfl) h2
-    obtain ⟨s, t', h6, h7, h8⟩ := mkAllDistinct_ok hg1.1.good hj h3le h3 h4
+    obtain ⟨s, t', h6, h7, h8⟩ := mkAllDistinct_ok hg1.1.good hj h3le (by decide) h3
     rw [List.append_nil, List.drop_of_length_le (by simp [hlen]), run] at h5
     obtain ⟨rfl, rfl⟩ := pure_ok.mp h5
     refine finish (hg1.trans (h7.goes hg1.1)) (build_shows (fun M => ?_) hr h7.good ?_ h8 ?_) h
@@ -634,10 +607,10 @@ theorem assertion_same {b b' : Builder} {x : Sexp} {F F' : Expr} {r : Read} {a :
                   exact hne (ofSexp y1) (ofSexp y2) (ofSexp y3) (ofSexps ys)
                     (by simp only [ofSexp, ofSexps, hat])
                 · exact absurd ⟨y, ys, f, es, rfl, hy, hname⟩ hd
-              exact (build_distinct this).symm
-            · simp only [LogosTheories.Dialect.builder, LogosTheories.Dialect.assertedBuilder,
-                EremosTerms.assertedBuilder,
-                ite_eq_right hds]
+              exact (build_distinct (by omega) (by omega)).trans (build_distinct this (by omega)).symm
+            · simp only [LogosTheories.Scope.builder, List.isEmpty_nil, ite_true,
+                LogosTheories.Dialect.outerBuilder, LogosTheories.Dialect.assertedBuilder,
+                EremosTerms.outerBuilder, EremosTerms.assertedBuilder, ite_eq_right hds]
       · exact hr
     obtain ⟨j', b3, h3, hg, hj⟩ := reads_same x (done := []) (tasks := []) ha start ⟨F, F', hF, he,
       hr'⟩ h1

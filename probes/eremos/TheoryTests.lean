@@ -10,6 +10,11 @@ run_cmd Lean.Elab.Command.liftCoreM do
         throwError "{thm} depends on unexpected axiom {ax}"
     IO.println s!"{thm} axioms: {axioms}"
 
+private def nine := "1 2 3 4 5 6 7 8 9"
+private def ten := "a b c d e f g h i j"
+private def tenConstants := "(declare-sort U 0)" ++
+  String.join ((ten.splitOn " ").map fun x => s!" (declare-const {x} U)")
+
 private def unsatCases : List (String × String) := [
   ("connectives", "(declare-const p Bool) (declare-const q Bool) (declare-const r Bool)
     (assert (=> p q r)) (assert (and p q (not r)))"),
@@ -35,6 +40,20 @@ private def unsatCases : List (String × String) := [
     (declare-const c U) (assert (distinct a b c)) (assert (= a c))"),
   ("distinct in a declared sort, inside", "(declare-sort U 0) (declare-const a U)
     (declare-const b U) (declare-const c U) (assert (and (distinct a b c) (= a c)))"),
+  -- Eremos has one term for ten or more, except below a quantifier.
+  ("ten distinct numbers", s!"(declare-const x Int) (assert (distinct {nine} x)) (assert (= x 4))"),
+  ("ten distinct numbers, inside", s!"(declare-const x Int)
+    (assert (let ((y x)) (and (distinct {nine} y) (= x 4))))"),
+  ("ten distinct integers and reals", s!"(declare-const x Real) (declare-const p Bool)
+    (assert (=> p (distinct {nine} x))) (assert (= x 4)) (assert p)"),
+  -- Its definition is not covered, so this compares the terms.
+  ("ten distinct numbers below a quantifier and not", s!"(define-fun f ((x Int)) Bool (distinct {nine} x))
+    (assert (forall ((x Int)) (f x))) (assert (f 4))"),
+  ("ten distinct terms of a declared sort", s!"{tenConstants} (assert (distinct {ten})) (assert (= a j))"),
+  ("ten distinct terms of a declared sort, inside",
+    s!"{tenConstants} (assert (and (distinct {ten}) (= a j)))"),
+  ("ten distinct terms with annotations",
+    s!"{tenConstants} (assert (! (distinct {ten}) :weight 3)) (assert (= a j))"),
   ("two arguments", "(declare-fun f (Int Bool) Int) (assert (distinct (f 1 true) (f 1 (not false))))"),
   ("let", "(declare-const x Int) (assert (let ((y (+ x 1))) (let ((x y)) (= x (+ y 1)))))"),
   ("strings", "(assert (= \"a\" \"b\"))"),
@@ -51,6 +70,9 @@ private def unsatCases : List (String × String) := [
     (assert (forall ((x U) (y U)) (r x y))) (assert (exists ((x U)) (not (r x a))))"),
   ("capture", "(declare-fun r (Int Int) Bool) (assert (forall ((x Int))
     (let ((z x)) (forall ((x Int)) (r z x))))) (assert (not (r 1 2)))"),
+  ("a function with a quantifier, below a quantifier and not",
+    "(define-fun f ((y Int)) Bool (forall ((z Int)) (distinct z y))) (assert (f 1))
+    (assert (forall ((x Int)) (or (f 1) (= x 0))))"),
   ("reals", "(declare-const x Real) (assert (< x 0.5)) (assert (> (* 2 x) 1))"),
   ("numerals in a logic of reals", "(set-logic QF_LRA) (declare-const x Real) (assert (< x 1))
     (assert (> (* 2 x) 2))"),

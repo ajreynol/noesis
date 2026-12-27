@@ -223,17 +223,62 @@ theorem applyAll_exact {srt : Srt} : ∀ {params : List Srt} {rs : List Read} {f
       rfl
     · contradiction
 
+/-- With few terms, `distinct` is read alike everywhere. -/
+theorem build_distinct {rs : List Read} {c least : Nat} (h : rs.length < least) (h' : rs.length < 10) :
+    build (EremosTerms.distinctTerm least) rs c =
+      build (LogosTheories.arithTerm EremosTerms.pairwiseTerm) rs c := by
+  have : ∀ ts, EremosTerms.distinctTerm least (rs.map (·.sort)) ts =
+      LogosTheories.arithTerm EremosTerms.pairwiseTerm (rs.map (·.sort)) ts := by
+    intro ts
+    rw [EremosTerms.distinctTerm, ite_eq_right]
+    simp only [List.length_map]
+    omega
+  simp only [build, this]
+
+/-- An operator is the same outside of quantifiers, except for a `distinct` of many terms. -/
+theorem inner_builder {sc : Scope} {s : String} {rs : List Read} {c : Nat} {r : Read}
+    {g : LogosTheories.Builder} (hg : sc.builder s = some g) (hr : build g rs c = some r)
+    (hd : ¬(s = "distinct" ∧ 10 ≤ rs.length ∧ sc.binders.length = 0)) :
+    ∃ g', EremosTerms.builder s = some g' ∧ build g' rs c = some r := by
+  unfold LogosTheories.Scope.builder at hg
+  split at hg
+  · rename_i he
+    replace hg : EremosTerms.outerBuilder s = some g := hg
+    unfold EremosTerms.outerBuilder at hg
+    split at hg
+    · rename_i hs
+      obtain rfl := Option.some.inj hg
+      have : rs.length < 10 := by
+        have : sc.binders.length = 0 := by simpa using he
+        exact Nat.lt_of_not_le fun h => hd ⟨hs, h, this⟩
+      exact ⟨_, by rw [hs]; rfl, (build_distinct this this).symm.trans hr⟩
+    · exact ⟨g, hg, hr⟩
+  · exact ⟨g, hg, hr⟩
+
+theorem scope_operator {sc : Scope} {s : String} {g : LogosTheories.Builder}
+    (hg : sc.builder s = some g) : ∃ g', EremosTerms.builder s = some g' := by
+  unfold LogosTheories.Scope.builder at hg
+  split at hg
+  · replace hg : EremosTerms.outerBuilder s = some g := hg
+    unfold EremosTerms.outerBuilder at hg
+    split at hg
+    · rename_i hs
+      exact ⟨_, by rw [hs]; rfl⟩
+    · exact ⟨g, hg⟩
+  · exact ⟨g, hg⟩
+
 /-- **A function or an operator that both read makes the same term.** `b0` is the builder before the
 arguments. -/
-theorem applies_shows {b0 b : Builder} {s : String} {k c : Nat} {task : Task} {tasks : List Task}
+theorem applies_shows {b0 b : Builder} {s : String} {d k c : Nat} {task : Task} {tasks : List Task}
     {is done : List Item}
-    {R : Item × Builder} {rs : List Read} {r : Read} {bs : List LogosTheories.Variable}
+    {R : Item × Builder} {rs : List Read} {r : Read} {sc : Scope}
       (ha0 : Agree real scope n items b0)
-    (ha : Agree real scope n items b) (ht : Applies b0 s k task) (hk : is.length = k)
+    (ha : Agree real scope n items b) (ht : Applies b0 s d k task) (hd : sc.binders.length = d)
+    (hk : is.length = k)
        (hv : List.Forall₂ (Shows b) is rs)
     (hr : (match items.lookup s with
-      | some i => i.applyTo bs rs
-      | none => do build (← EremosTerms.builder s) rs c) = some r)
+      | some i => i.applyTo sc.binders rs
+      | none => do build (← sc.builder s) rs c) = some r)
     (h : run (task :: tasks) (is.reverse ++ done) b = .ok R) :
     ∃ i b1, run tasks (i :: done) b1 = .ok R ∧ Goes real scope n items b b1 ∧ Shows b1 i r := by
   have htake : ((is.reverse ++ done).take k).reverse = is := by
@@ -276,12 +321,37 @@ theorem applies_shows {b0 b : Builder} {s : String} {k c : Nat} {task : Task} {t
     rw [ha0.known s hg] at hr
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
     obtain ⟨g, hg, -⟩ := hr
+    obtain ⟨g, hg⟩ := scope_operator hg
     rw [(builder_symbol hg).2.2] at ht
     contradiction
-  | @operator x least greatest hg ho hn =>
+  | distinct hg hs' hn hd0 =>
+    subst hs'
+    rw [ha0.known _ hg] at hr
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
+    obtain ⟨g, hg', hr⟩ := hr
+    obtain rfl : EremosTerms.distinctTerm 10 = g := by
+      have : sc.binders.isEmpty = true := by simpa using hd.trans hd0
+      rw [LogosTheories.Scope.builder, ite_eq_left this] at hg'
+      exact Option.some.inj hg'
+    obtain ⟨js', i, b1, hj', h1, h⟩ := run_distinct h
+    rw [htake] at hj'
+    obtain rfl := inj hj'
+    rw [hdrop] at h
+    obtain ⟨srt, t, h2, h3, h4⟩ := mkAllDistinct_ok (least := 10) ha.good hj (by
+      have : js'.length = k := by simpa using hk
+      omega) (by decide) h1
+    refine ⟨_, b1, h, h3.goes ha, build_shows (fun M => ?_) hr h3.good hty h4 fun t' ht' => ?_⟩
+    · obtain ⟨m, -, h⟩ := LogosTheories.Scope.builder_agrees hg' M
+      exact ⟨m, h⟩
+    · rw [← hs, ← hts, h2] at ht'
+      exact (Option.some.inj ht').symm
+  | @operator x least greatest hg ho hn hmany =>
     rw [ha0.known s hg] at hr
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
     obtain ⟨g, hg', hr⟩ := hr
+    obtain ⟨g, hg', hr⟩ := inner_builder hg' hr (by
+      rw [← hv.length_eq, hk, hd]
+      exact hmany)
     obtain rfl : x = s := by simpa using List.find?_some ho
     rcases run_operator h with ⟨js', i, b1, hj', h1, h⟩ | ⟨⟨r, hr⟩, -⟩
     · rw [htake] at hj'
