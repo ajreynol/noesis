@@ -203,7 +203,7 @@ inductive Extent
 
 /-- Whether the theorem covers a block with parameters, and the names declared after it. -/
 def okGenerics (extent : Extent) (seen taken : List String) (B : List RawGeneric) : Option (List String × List String) :=
-  if extent == .generic && B.any (fun d => !d.1.isEmpty) && okNames seen (plain B) then some (blockNames (plain B) ++ seen, taken) else none
+  if extent == .generic && B.any (fun d => !d.1.isEmpty) && okStrict seen (plain B) then some (blockNames (plain B) ++ seen, taken) else none
 
 /-- The theory's sorts with a name that a declared sort cannot have. If all the sorts of a text are without
 arguments, then `Set` is not among them. -/
@@ -213,10 +213,10 @@ def theorySortsOf (extent : Extent) : List String := if extent = .generic then t
 that the bodies of the definitions with parameters bind. `extent` says which sorts the text declares. -/
 def okCommand (extent : Extent) (seen taken : List String) : Sexp → Option (List String × List String)
   | .expr [.atom "declare-const", .atom a, y] =>
-    if okSort y then (okFunction (extent == .flat) seen a [] y).map fun x => (x :: seen, taken) else none
+    if okSort y then (okFunction (extent == .flat) seen a 0).map fun x => (x :: seen, taken) else none
   | .expr [.atom "declare-fun", .atom a, .expr ys, y] =>
     if okSorts ys && okSort y && same (conv (.expr ys)) (.expr (ys.map conv)) then
-      (okFunction (extent == .flat) seen a ys y).map fun x => (x :: seen, taken) else none
+      (okFunction (extent == .flat) seen a ys.length).map fun x => (x :: seen, taken) else none
   | .expr [.atom "define-const", .atom a, y, t] | .expr [.atom "define-fun", .atom a, .expr [], y, t] =>
     if okSort y && okResult y && okTerm (outer taken) t then
       (okNew seen a).map fun x => (x :: seen, taken) else none
@@ -267,9 +267,9 @@ def before : List Sexp → List Sexp
 
 /-- The commands that `okCommand` accepts. -/
 inductive Covered (extent : Extent) (seen taken : List String) : Sexp → List String → List String → Prop
-  | const {a x : String} {y : Sexp} (h : okFunction (extent == .flat) seen a [] y = some x) (h1 : okSort y = true) :
+  | const {a x : String} {y : Sexp} (h : okFunction (extent == .flat) seen a 0 = some x) (h1 : okSort y = true) :
       Covered extent seen taken (.expr [.atom "declare-const", .atom a, y]) (x :: seen) taken
-  | func {a x : String} {ys : List Sexp} {y : Sexp} (h : okFunction (extent == .flat) seen a ys y = some x) (h1 : okSorts ys = true)
+  | func {a x : String} {ys : List Sexp} {y : Sexp} (h : okFunction (extent == .flat) seen a ys.length = some x) (h1 : okSorts ys = true)
       (h2 : okSort y = true) (h3 : conv (.expr ys) = .expr (ys.map conv)) :
       Covered extent seen taken (.expr [.atom "declare-fun", .atom a, .expr ys, y]) (x :: seen) taken
   | defConst {a x : String} {y t : Sexp} (h : okNew seen a = some x) (h1 : okSort y = true) (h2 : okResult y = true)
@@ -291,10 +291,10 @@ inductive Covered (extent : Extent) (seen taken : List String) : Sexp → List S
       (h2 : conv (.expr ds) = .expr ((telosNames B).map fun x => .expr [.atom x, .atom "0"]))
       (h3 : conv (.expr bodies) = .expr ((B.map toTelos).map bodySexp)) :
       Covered extent seen taken (.expr [.atom "declare-datatypes", .expr ds, .expr bodies]) (blockNames B ++ seen) taken
-  | family {a : String} {cs : List Sexp} {d : RawGeneric} (hg : extent = .generic) (h : NamesOk seen (plain [d])) (h0 : d.1 ≠ [])
+  | family {a : String} {cs : List Sexp} {d : RawGeneric} (hg : extent = .generic) (h : StrictOk seen (plain [d])) (h0 : d.1 ≠ [])
       (h1 : rawBody a (.expr cs) = some d) (h2 : conv (.expr cs) = genericSexp d) :
       Covered extent seen taken (.expr [.atom "declare-datatype", .atom a, .expr cs]) (blockNames (plain [d]) ++ seen) taken
-  | families {ds bodies : List Sexp} {B : List RawGeneric} (hg : extent = .generic) (h : NamesOk seen (plain B)) (h0 : ∃ d ∈ B, d.1 ≠ [])
+  | families {ds bodies : List Sexp} {B : List RawGeneric} (hg : extent = .generic) (h : StrictOk seen (plain B)) (h0 : ∃ d ∈ B, d.1 ≠ [])
       (h1 : rawFamily ds bodies = some B) (h2 : conv (.expr ds) = .expr (B.map headSexp))
       (h3 : conv (.expr bodies) = .expr (B.map genericSexp)) :
       Covered extent seen taken (.expr [.atom "declare-datatypes", .expr ds, .expr bodies]) (blockNames (plain B) ++ seen) taken
@@ -306,7 +306,7 @@ inductive Covered (extent : Extent) (seen taken : List String) : Sexp → List S
       Covered extent seen taken (.expr [.atom "assert", y]) seen taken
 
 theorem okGenerics_ok {extent : Extent} {B : List RawGeneric} {seen' taken' : List String}
-    (h : okGenerics extent seen taken B = some (seen', taken')) : extent = .generic ∧ NamesOk seen (plain B) ∧ (∃ d ∈ B, d.1 ≠ []) ∧
+    (h : okGenerics extent seen taken B = some (seen', taken')) : extent = .generic ∧ StrictOk seen (plain B) ∧ (∃ d ∈ B, d.1 ≠ []) ∧
       seen' = blockNames (plain B) ++ seen ∧ taken' = taken := by
   unfold okGenerics at h
   split at h <;> try contradiction
@@ -314,7 +314,7 @@ theorem okGenerics_ok {extent : Extent} {B : List RawGeneric} {seen' taken' : Li
   rw [Bool.and_eq_true, Bool.and_eq_true] at hok
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
   obtain ⟨d, hd, h1⟩ := List.any_eq_true.mp hok.1.2
-  exact ⟨by simpa using hok.1.1, okNames_ok hok.2, ⟨d, hd, by simpa using h1⟩, rfl, rfl⟩
+  exact ⟨by simpa using hok.1.1, okStrict_ok hok.2, ⟨d, hd, by simpa using h1⟩, rfl, rfl⟩
 
 theorem okCommand_ok {extent : Extent} {x : Sexp} {seen' taken' : List String} (h : okCommand extent seen taken x = some (seen', taken')) :
     Covered extent seen taken x seen' taken' := by

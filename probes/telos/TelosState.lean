@@ -174,6 +174,14 @@ theorem yields_modifyGet {f : State → α × State} {P : α → Prop}
   fun s hs _ => h s hs
 
 /-- What `x` gives is right if the tables after it stay until the end. They do, as `f` keeps them. -/
+theorem Yields.and {x : M α} {P Q : α → Prop} (h : Yields E x P) (h' : Yields E x Q) : Yields E x fun a => P a ∧ Q a := by
+  intro s hs
+  have h1 := h s hs
+  have h2 := h' s hs
+  split <;> rename_i he <;> rw [he] at h1 h2
+  · exact fun hb => ⟨(h1 hb).1, (h1 hb).2, (h2 hb).2⟩
+  · exact h1
+
 theorem Yields.bind {x : M α} {f : α → M β} {P : α → Prop} {Q : β → Prop} (h : Yields E x P)
     (hf : ∀ a, P a → Yields E (f a) Q) (hk : ∀ a, Keeps (f a) := by keeps) : Yields E (x >>= f) Q := by
   intro s hs

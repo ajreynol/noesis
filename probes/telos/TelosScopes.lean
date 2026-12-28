@@ -538,7 +538,7 @@ theorem Inside.congr {l' : Telos.Frontend.Elab.Scope} (h : Inside E scope sc l b
     sorts := h.sorts
     items := fun x hx => by rw [hm]; exact h.items x hx
     names := fun k hk => h.names k (by rwa [hm] at hk)
-    operators := fun x hx hi => by rw [hm]; exact h.operators x hx hi
+    operators := fun x hx i hi => by rw [hm]; exact h.operators x hx i hi
     parts := h.parts
     uses := h.uses
     ascribed := h.ascribed
@@ -570,7 +570,7 @@ theorem Inside.view {E' : Env W} (h : Inside E scope sc l bound) (hs : Same E.co
     sorts := hsort ▸ h.sorts
     items := fun x hx => by rw [hm]; exact h.items x hx
     names := fun k hk => h.names k (by rwa [hm] at hk)
-    operators := fun x hx hi => by rw [hm]; exact h.operators x hx hi
+    operators := fun x hx i hi => by rw [hm]; exact h.operators x hx i hi
     parts := fun hf k e he => by
       rw [show entries (E'.view E.commands).globals (E'.view E.commands).commands k = entries E.globals E.commands k from
         hs.entries _ (Nat.le_refl _) k] at he
@@ -629,13 +629,13 @@ theorem Inside.insert {a x : String} {i : Item} {n : Node} {sc' : LogosTheories.
     split at hk
     · rename_i hx; rw [← hx, hl]; rfl
     · exact h.names k hk
-  operators y hy' hy := by
+  operators y hy' j hy := by
     rw [hs, List.lookup_cons] at hy
     by_cases hxy : y = x
     · subst hxy; exact .inl ho
     · rw [beq_eq_false_iff_ne.mpr hxy] at hy
       rw [meanings_insert, ite_eq_right fun hk => hxy (key_inj ha.name hy' hk).symm]
-      exact h.operators y hy' hy
+      exact h.operators y hy' j hy
   parts := h.parts
   uses u y hy j hj := by
     rw [hs, List.lookup_cons, beq_eq_false_iff_ne.mpr (use_ne ha.name)] at hj
@@ -685,7 +685,7 @@ theorem Inside.binder {x : String} {T : TypeNode} {U : SmtType} {sc' : LogosTheo
     sorts := h.sorts
     items := fun y hy => by rw [hm, hi]; exact h.items y hy
     names := fun k hk => h.names k (by rwa [hm] at hk)
-    operators := fun y hy h' => by rw [hm]; exact h.operators y hy (by rwa [hi] at h')
+    operators := fun y hy j h' => by rw [hm]; exact h.operators y hy j (by rwa [hi] at h')
     parts := h.parts
     uses := hi ▸ h.uses
     ascribed := hi ▸ h.ascribed

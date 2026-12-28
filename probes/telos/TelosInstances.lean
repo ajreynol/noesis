@@ -49,7 +49,7 @@ def operator (T : TypeNode) (i : Nat) : Nat → Telos.Const
 
 /-- The instances `is` are what Telos has made by the end. -/
 structure Fit (is : List Instance) (f : State) : Prop where
-  listed : ∀ a As T, Made f a As T → Proper T ∧ ∃ i ∈ is, Name i.symbol ∧ a = canon (unquote ("|" ++ i.symbol ++ "|")) ∧
+  listed : ∀ a As T, Made f a As T → (Proper T ∧ T.valid = true) ∧ ∃ i ∈ is, Name i.symbol ∧ a = canon (unquote ("|" ++ i.symbol ++ "|")) ∧
     i.args.mapM readSort = some (As.map TypeNode.asTy) ∧ readSort i.sort = some T.asTy
   reads : ∀ i ∈ is, (∃ Us, i.args.mapM readSort = some Us) ∧ ∃ U, readSort i.sort = some U
   datatypes : ∀ (k : Nat × Nat × List TypeNode) T, f.instances[k]? = some T → ∃ s ds, T = .datatype s ds
@@ -65,6 +65,12 @@ structure Fit (is : List Instance) (f : State) : Prop where
 
 /-- `T.asTy`, but it can be computed. -/
 def smtSort (T : TypeNode) : Option SmtType := if T.valid then some (__eo_to_smt_type T.toEo) else none
+
+theorem smtSort_valid {T : TypeNode} {U : SmtType} (h : smtSort T = some U) : T.valid = true := by
+  unfold smtSort at h
+  split at h
+  · assumption
+  · contradiction
 
 theorem smtSort_eq {T : TypeNode} {U : SmtType} (h : smtSort T = some U) : T.asTy = U := by
   unfold smtSort at h
@@ -154,7 +160,7 @@ theorem entry_reads {i : Instance} {e : Entry} (h : entry i = some e) :
   exact ⟨rfl, h1, h2⟩
 
 theorem has_ok {is : List Instance} {es : List Entry} (he : is.mapM entry = some es) {a : String} {As : List TypeNode}
-    {T : TypeNode} (h : has es a As T = true) : Proper T ∧ ∃ i ∈ is, Name i.symbol ∧
+    {T : TypeNode} (h : has es a As T = true) : (Proper T ∧ T.valid = true) ∧ ∃ i ∈ is, Name i.symbol ∧
       a = canon (unquote ("|" ++ i.symbol ++ "|")) ∧ i.args.mapM readSort = some (As.map TypeNode.asTy) ∧
       readSort i.sort = some T.asTy := by
   unfold has at h
@@ -168,7 +174,7 @@ theorem has_ok {is : List Instance} {es : List Entry} (he : is.mapM entry = some
   obtain ⟨i, h10, h11⟩ := (entries_mem he).1 e h4
   obtain ⟨h12, h13, h14⟩ := entry_reads h11
   rw [smtSort_eq h3, smtSorts_eq h2, ← h9, ← h8]
-  exact ⟨h1, i, h10, h12 ▸ h6, h12 ▸ h7, h13, h14⟩
+  exact ⟨⟨h1, smtSort_valid h3⟩, i, h10, h12 ▸ h6, h12 ▸ h7, h13, h14⟩
 
 theorem keeps_ok {is : List Instance} {es : List Entry} (he : is.mapM entry = some es) {s : String} {i j : Nat} {n : Node}
     (h : keeps es s i j n = true) : ∃ ds, n = .const (operator (.datatype s ds) i j) ∧

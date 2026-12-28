@@ -636,7 +636,7 @@ theorem moves_macro (h : Top E real scope n items seen taken) {a x : String} {q 
     rw [ha.canon] at this ⊢
     exact this
   · simp only [List.mem_singleton, forall_eq]
-    exact .inr (.inr ⟨rfl, ⟨.inl (okBind_look hb hx), fun _ => rfl⟩, hsc, _, lookup_same, .inr ⟨_, _, _, _, rfl⟩⟩)
+    exact .inr (.inr ⟨rfl, hsc, _, lookup_same, ⟨.inl (okBind_look hb hx), fun _ => rfl⟩, .inr ⟨_, _, _, _, rfl⟩⟩)
   · rwa [lookup_other (use_ne hfr.name)] at hj
   · rwa [lookup_other (name_ascribed hfr.name).symm] at hj
   · simp only [List.mem_singleton, forall_eq]

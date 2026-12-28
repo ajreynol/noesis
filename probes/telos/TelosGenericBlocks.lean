@@ -533,7 +533,7 @@ theorem ascribes_symbol (h : Family W x t k Ts) (hl : W.listed = some is) {u : S
     exact ascribes_constructor hl hu h1 t k n i
 
 /-- What Noesis has for a block with parameters is what Telos has at the end. -/
-theorem generic_agrees (hl : W.listed = some is) (hB : NamesOk seen (plain B)) (hd : Declared W B t) {new : List (String × Item)}
+theorem generic_agrees (hl : W.listed = some is) (hB : StrictOk seen (plain B)) (hd : Declared W B t) {new : List (String × Item)}
     (hi : InstanceItems is B new) :
     Agrees W (plain B) (symbolsAt W B t) (fun x => .instances (is.filter (·.symbol = x))) new := by
   have name : ∀ {a x : String}, Same a → symbolName a = some x → x = nameOf a := fun h h' =>
@@ -548,7 +548,7 @@ theorem generic_agrees (hl : W.listed = some is) (hB : NamesOk seen (plain B)) (
     rw [List.getD_eq_getElem?_getD, h1]
     rfl
   have same : ∀ {i ps d}, B[i]? = some (ps, d) → ∀ a ∈ atomsIn d, Same a := fun h =>
-    hB.same _ (List.mem_map.mpr ⟨_, List.mem_of_getElem? h, rfl⟩)
+    hB.toNamesOk.same _ (List.mem_map.mpr ⟨_, List.mem_of_getElem? h, rfl⟩)
   have family : ∀ {i ps d x Ts}, B[i]? = some (ps, d) → symbolName d.1 = some x → SortsOf is x Ts →
       Family W x t ((orderG B).idxOf i) Ts := by
     intro i ps d x Ts h h1 h2
@@ -575,13 +575,14 @@ theorem generic_agrees (hl : W.listed = some is) (hB : NamesOk seen (plain B)) (
     obtain ⟨x, Ts, y, ss, h3, ⟨item, h4, h5⟩, -⟩ := hi.constructors _ (List.mem_of_getElem? h1) c j hc
     obtain rfl := name (same h1 c.1 (atom_constructor hc)) h3.name
     rw [h2]
-    exact ⟨(part_symbols ps j 0).1, item, h4, stands_constructor (family h1 h3.symbol h3.sorts) h5 (hd.made i _ h1)⟩
+    exact ⟨(part_symbols ps j 0).1, item, h4, .inl (hB.unlike d (List.mem_of_getElem? hd') c (List.mem_of_getElem? hc)).1, stands_constructor (family h1 h3.symbol h3.sorts) h5 (hd.made i _ h1)⟩
   · obtain ⟨ps, h1, h2⟩ := get hd'
     obtain ⟨x, Ts, y, ss, h3, -, h4⟩ := hi.constructors _ (List.mem_of_getElem? h1) c j hc
     obtain ⟨z, h5, h6⟩ := DatatypeSyntax.forall_get (forall_mapM h3.selectors) (i := k) (by rw [List.getElem?_map, hs]; rfl)
     obtain rfl := name (same h1 s.1 (atom_selector hc hs)) h6
     rw [h2]
-    exact ⟨selector_part (part_symbols ps j k).2, _, h4 k _ h5, stands_selector (family h1 h3.symbol h3.sorts) j k (hd.made i _ h1)⟩
+    exact ⟨selector_part (part_symbols ps j k).2, _, h4 k _ h5,
+      .inl ((hB.unlike d (List.mem_of_getElem? hd') c (List.mem_of_getElem? hc)).2 s (List.mem_of_getElem? hs)), stands_selector (family h1 h3.symbol h3.sorts) j k (hd.made i _ h1)⟩
   · obtain ⟨⟨ps, d⟩, hdB, c, j, x, Ts, y', ss, h3, h4⟩ := hi.others y item hy
     obtain ⟨i, h1⟩ := List.getElem?_of_mem hdB
     have hc : d.2[j]? = some c := h3.constructor
@@ -631,24 +632,24 @@ theorem listed_flat (hl : W.listed = some is) : W.flat = false := by
   | false => rfl
   | true => rw [W.apart hf] at hl; contradiction
 
-theorem steps_generics (h : Top E real scope n items seen taken) (hl : W.listed = some is) (hB : NamesOk seen (plain B))
+theorem steps_generics (h : Top E real scope n items seen taken) (hl : W.listed = some is) (hB : StrictOk seen (plain B))
     (hg : ∃ d ∈ B, d.1 ≠ []) (hi : InstanceItems is B new) (hd : (new.map (·.1)).Nodup) :
     Steps E (fun E' => Top E' real (scopeWith is B scope) n (new.reverse ++ items) (blockNames (plain B) ++ seen) taken) (do
         Telos.Frontend.Elab.declareDatatypes (B.map fun d => (unquote d.2.1, d.1.length)) (B.map genericSexp)
         modify fun st => { st with commands := E.commands + 1 }
         pure (none : Option Node)) (· = none) := by
-  refine Steps.bind (steps_family hl h.now hg hB.same fun t => unused_symbols h hB order_all) ?_
+  refine Steps.bind (steps_family hl h.now hg hB.toNamesOk.same fun t => unused_symbols h hB.toNamesOk order_all) ?_
   rintro E' - ⟨t, g, ht, hadd, rfl⟩ -
   have hs : After (plain B) (fun x => .instances (is.filter (·.symbol = x))) scope (scopeWith is B scope) := lookup_families _ _
-  have key := Top.symbolsIn h (listed_flat hl) hB order_all hadd (generic_agrees hl hB ht hi) hd hs
+  have key := Top.symbolsIn h (listed_flat hl) hB.toNamesOk order_all hadd (generic_agrees hl hB ht hi) hd hs
   refine Moves.steps ?_ key
   have := moves_nextIn h (o := none) (g := g) (m := n) (X := fun _ _ => False)
-    (later_symbols h hB hs fun y _ => .inr ⟨is, hl, rfl⟩)
+    (later_symbols h hB.toNamesOk hs fun y _ => .inr ⟨is, hl, rfl⟩)
   obtain rfl := h.count
   exact this
 
 /-- `(declare-datatype x (par (X …) (…)))` -/
-theorem moves_generic (h : Top E real scope n items seen taken) (hl : W.listed = some is) {d : RawGeneric} (hB : NamesOk seen (plain [d]))
+theorem moves_generic (h : Top E real scope n items seen taken) (hl : W.listed = some is) {d : RawGeneric} (hB : StrictOk seen (plain [d]))
     (hg : d.1 ≠ []) (hi : InstanceItems is [d] new) (hd : (new.map (·.1)).Nodup) :
     Steps E (fun E' => Top E' real (scopeWith is [d] scope) n (new.reverse ++ items) (blockNames (plain [d]) ++ seen) taken)
       (Telos.Frontend.Elab.command (.expr [.atom "declare-datatype", .atom (unquote d.2.1), genericSexp d])) (· = none) := by
@@ -704,7 +705,7 @@ theorem yields_heads (B : List RawGeneric) :
     · exact TelosTables.Holds.bind (TelosTables.holds_mapM fun x _ => keeps_head x) fun _ => TelosTables.holds_pure _
 
 /-- `(declare-datatypes ((x k) …) (…))` -/
-theorem moves_generics (h : Top E real scope n items seen taken) (hl : W.listed = some is) (hB : NamesOk seen (plain B))
+theorem moves_generics (h : Top E real scope n items seen taken) (hl : W.listed = some is) (hB : StrictOk seen (plain B))
     (hg : ∃ d ∈ B, d.1 ≠ []) (hi : InstanceItems is B new) (hd : (new.map (·.1)).Nodup) :
     Steps E (fun E' => Top E' real (scopeWith is B scope) n (new.reverse ++ items) (blockNames (plain B) ++ seen) taken)
       (Telos.Frontend.Elab.command (.expr [.atom "declare-datatypes", .expr (B.map headSexp), .expr (B.map genericSexp)]))
@@ -724,7 +725,7 @@ theorem moves_generics (h : Top E real scope n items seen taken) (hl : W.listed 
 
 /-- What Noesis reads of a block, from what it reads of the file. -/
 theorem generics_read {naming : Nat → String → native_String} {k : Nat} {cs : List SmtLib.Syntax.Command}
-    {p : LogosTheories.Problem} {x : Sexp} {c : SmtLib.Syntax.Command} (hB : NamesOk seen (plain B))
+    {p : LogosTheories.Problem} {x : Sexp} {c : SmtLib.Syntax.Command} (hB : StrictOk seen (plain B))
     (h1 : rawGenerics x = some B) (h2 : SmtLib.Syntax.command x = some c) (hg : ∃ d ∈ B, d.1 ≠ [])
     (h : ReadsFrom is naming real scope n k items (c :: cs) p) : ∃ new, InstanceItems is B new ∧ (new.map (·.1)).Nodup ∧
       ReadsFrom is naming real (scopeWith is B scope) n k (new.reverse ++ items) cs p := by

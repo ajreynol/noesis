@@ -343,7 +343,7 @@ theorem exact_wf {T : TypeNode} (hp : Plain T) : __smtx_type_wf_rec T.asTy = tru
     have h9 : __smtx_type_wf (Telos.Node.tupleSmt (TypeNode.tuple a r).tupleFields) = true := h3
     rw [h8, h9]
     rfl
-  | datatype h =>
+  | datatype h _ =>
     intro _
     rw [TypeNode.toEo, __eo_to_smt_type, h, TypeNode.asTy]
     rfl
@@ -351,6 +351,31 @@ theorem exact_wf {T : TypeNode} (hp : Plain T) : __smtx_type_wf_rec T.asTy = tru
     intro _
     rw [TypeNode.toEo, __eo_to_smt_type, h, TypeNode.asTy]
     rfl
+
+/-- **Telos accepts a plain sort that Noesis accepts.** -/
+theorem plain_valid {T : TypeNode} (hp : Plain T) (h : __smtx_type_wf T.asTy = true) : T.valid = true := by
+  have component : ∀ {U : TypeNode}, Plain U → __smtx_type_wf_component U.asTy = true → U.componentKind = true ∧ U.valid = true := by
+    intro U hU hw
+    have hw' := hw
+    simp only [__smtx_type_wf_component, native_and, Bool.and_eq_true] at hw'
+    refine TelosTypes.component_valid U hU.proper ?_
+    change __smtx_type_wf_component (__eo_to_smt_type U.toEo) = true
+    rw [exact_wf hU hw'.2]
+    exact hw
+  induction hp with
+  | regExp => rfl
+  | function ha hr _ ih =>
+    simp only [TypeNode.asTy, __smtx_type_wf, native_and, Bool.and_eq_true] at h
+    obtain ⟨h1, h2⟩ := component ha h.1
+    simp [TypeNode.valid, h1, h2, ih h.2]
+  | boolean | integer | real | string | unitTuple | sort => rfl
+  | bitVector hw => simpa [TypeNode.valid] using hw
+  | array h1 h2 => exact (component (.array h1 h2) (by simpa only [TypeNode.asTy, __smtx_type_wf] using h)).2
+  | sequence h1 => exact (component (.sequence h1) (by simpa only [TypeNode.asTy, __smtx_type_wf] using h)).2
+  | set h1 => exact (component (.set h1) (by simpa only [TypeNode.asTy, __smtx_type_wf] using h)).2
+  | tuple h1 h2 h3 => exact (component (.tuple h1 h2 h3) (by simpa only [TypeNode.asTy, Telos.Node.tupleSmt, __smtx_type_wf] using h)).2
+  | datatype h1 h2 => exact (component (.datatype h1 h2) (by simpa only [TypeNode.asTy, __smtx_type_wf] using h)).2
+  | typeRef h1 => exact (component (.typeRef h1) (by simpa only [TypeNode.asTy, __smtx_type_wf] using h)).2
 
 theorem asTy_ref {T : TypeNode} {x : native_String} (h : T.asTy = .TypeRef x) : ∃ s, T = .typeRef s := by
   cases T <;> first | exact ⟨_, rfl⟩ | (simp [TypeNode.asTy, Telos.Node.tupleSmt] at h)
@@ -431,6 +456,29 @@ theorem wf_rows {D : SmtDatatypeDecl} : ∀ {rows : List (native_String × SmtDa
 def blockOf (src : String → String) (names : List String) (fields : List (List (List TypeNode))) (order : List Nat) :
     DtDecl :=
   order.foldr (fun i rest => .cons (src (names.getD i "")) (mkDt (fields.getD i [])) rest) .nil
+
+theorem block_proper {src : String → String} {fields : List (List (List TypeNode))} : ∀ {order : List Nat},
+    (∀ i ∈ order, __eo_to_smt_reserved_datatype_name (native_string_lit (src (names.getD i ""))) = false) →
+    (∀ Fss ∈ fields, ∀ Fs ∈ Fss, ∀ F ∈ Fs, Plain F) → TelosTypes.ProperDecl (blockOf src names fields order)
+  | [], _, _ => trivial
+  | i :: order, h, hf => by
+    have cons : ∀ {Fs : List TypeNode}, (∀ F ∈ Fs, Plain F) → TelosTypes.ProperCons (Fs.foldr .cons .unit) := by
+      intro Fs h
+      induction Fs with
+      | nil => trivial
+      | cons F Fs ih => exact ⟨(h F (.head _)).proper, ih fun G hG => h G (.tail _ hG)⟩
+    have dt : ∀ {Fss : List (List TypeNode)}, (∀ Fs ∈ Fss, ∀ F ∈ Fs, Plain F) → TelosTypes.ProperDt (mkDt Fss) := by
+      intro Fss h
+      induction Fss with
+      | nil => trivial
+      | cons Fs Fss ih => exact ⟨cons (h Fs (.head _)), ih fun G hG => h G (.tail _ hG)⟩
+    refine ⟨TelosTypes.user_name (h i (.head _)), dt fun Fs hFs => ?_, block_proper (fun j hj => h j (.tail _ hj)) hf⟩
+    rw [List.getD_eq_getElem?_getD] at hFs
+    cases h6 : fields[i]? with
+    | none => simp [h6] at hFs
+    | some Fss =>
+      rw [h6] at hFs
+      exact hf Fss (List.mem_of_getElem? h6) Fs hFs
 
 theorem block_smt {src : String → String} {fields : List (List (List TypeNode))} :
     ∀ {order : List Nat}, (∀ i ∈ order, ∀ Fs ∈ fields.getD i [], ∀ F ∈ Fs, Exact F) →

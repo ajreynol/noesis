@@ -477,7 +477,8 @@ theorem yields_application (hs : Inside E scope sc l bound) {h : String} {xs : L
       rcases h12 with h12 | h12 | h12 | h12 <;> rw [h12] <;> exact canon_plain (by decide) (by decide)
     have hnone : sc.items.lookup (unquote h) = none := by
       by_contra hc
-      have := (hs.operators _ (okSymbol_ok hs2 hx).1.name hc).resolve_right fun ⟨_, _, _, _, _, _, _, _, hk⟩ =>
+      obtain ⟨i, hc⟩ := Option.ne_none_iff_exists'.mp hc
+      have := (hs.operators _ (okSymbol_ok hs2 hx).1.name i hc).resolve_right fun ⟨_, _, _, hk, _⟩ =>
         TelosClashes.clashes_words hk (by rwa [hplain])
       rw [hplain] at this
       revert this
@@ -574,7 +575,8 @@ theorem yields_divides (hs : Inside E scope sc l bound) {f : String} {is xs : Li
     have hname := (okName_ok hname hf).name
     have hnone : sc.items.lookup "divisible" = none := by
       by_contra hc
-      rcases hs.operators _ hname hc with h | ⟨_, _, _, _, _, _, _, _, hk⟩
+      obtain ⟨i, hc⟩ := Option.ne_none_iff_exists'.mp hc
+      rcases hs.operators _ hname i hc with h | ⟨_, _, _, hk, _⟩
       · rw [hkey, look_divisible] at h
         contradiction
       · rw [hkey] at hk

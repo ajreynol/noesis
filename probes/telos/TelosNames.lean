@@ -2,6 +2,7 @@ import DatatypeSyntax
 import TelosFunctions
 import TelosLexer
 import TelosLiterals
+import TelosTypes
 
 /-!
 # The names and sorts that Telos reads
@@ -210,8 +211,18 @@ inductive Plain : TypeNode → Prop
   | function {a r : TypeNode} : Plain a → Plain r → Plain (.function a r)
   | tuple {a r : TypeNode} : Plain a → Plain r → r.isTuple = true → Plain (.tuple a r)
   | datatype {s : String} {d : Telos.DtDecl} : __eo_to_smt_reserved_datatype_name (native_string_lit s) = false →
-      Plain (.datatype s d)
+      TelosTypes.ProperDecl d → Plain (.datatype s d)
   | typeRef {s : String} : __eo_to_smt_reserved_datatype_name (native_string_lit s) = false → Plain (.typeRef s)
+
+theorem Plain.proper {T : TypeNode} (h : Plain T) : TelosTypes.Proper T := by
+  induction h with
+  | boolean | integer | real | string | regExp | unitTuple | sort => trivial
+  | bitVector h => exact h
+  | array _ _ h1 h2 | function _ _ h1 h2 => exact ⟨h1, h2⟩
+  | sequence _ h | set _ h => exact h
+  | tuple _ _ h h1 h2 => exact ⟨h1, h2, h⟩
+  | datatype h h1 => exact ⟨TelosTypes.user_name h, h1⟩
+  | typeRef h => exact TelosTypes.user_name h
 
 /-- `T` is the sort that Noesis reads for `s`, if there is one. -/
 def IsSort (T : TypeNode) (s : SortExpr) : Prop :=
@@ -269,8 +280,12 @@ theorem symbolName_name {a x : String} (ha : Name a) (h : symbolName a = some x)
     · exact (Option.some.inj h).symm
   · contradiction
 
-theorem Proper.plain {T : TypeNode} (h : TelosInstances.Proper T) : Plain T := by
-  cases T <;> first | contradiction | exact .sort | exact .datatype h
+theorem Proper.plain {T : TypeNode} (h : TelosInstances.Proper T ∧ T.valid = true) : Plain T := by
+  obtain ⟨h, hv⟩ := h
+  cases T <;> first
+    | contradiction
+    | exact .sort
+    | exact .datatype h (TelosTypes.valid_proper _ hv).2
 
 /-- What Telos made of the sorts `As` is what Noesis finds in the list. -/
 theorem made_sort {x : String} {is : List SmtLib.Syntax.Instance} (hl : W.listed = some is) (hx : Name x)
@@ -706,6 +721,93 @@ theorem expr_sort {f : String} {xs : List Sexp} {s s' : SortExpr} {T' : SmtType}
     · exact absurd hn (by rw [show symbolName "_" = none by decide +kernel]; simp)
     · exact .inr ⟨app_sort hs h2 h3 (by simp) he hr h4 h5 h6 h8, h7⟩
   · contradiction
+
+/-- The sorts that the text defines are its datatypes. -/
+def Closed (scope : SortScope) : Prop :=
+  ∀ x s, scope.lookup x = some (.defined [] s) → (∃ y block, s = .datatype y block) ∨ ∃ y, s = .member y
+
+/-- The text of a sort is not `Real`. -/
+def notReal : Sexp → Bool
+  | .atom a => symbolName a != some "Real"
+  | .expr _ => true
+
+/-- No sort that the theorem covers is one of functions, and only `Real` is that of the reals. -/
+theorem sort_shape {x : Sexp} {s s' : SortExpr} {T' : SmtType} (hs : SortsAgree W g scope) (hc : Closed scope)
+    (hx : SmtLib.Syntax.sort x = some s) (he : Expands scope s s') (hr : LogosTheories.readSort s' = some T')
+    (hok : okSort x = true) : (∀ A B, T' ≠ .FunType A B) ∧ (notReal x = true → T' ≠ .Real) := by
+  cases x with
+  | expr xs =>
+    obtain ⟨f, ys, rfl⟩ : ∃ f ys, xs = .atom f :: ys := by
+      unfold SmtLib.Syntax.sort at hx
+      split at hx <;> first | contradiction | exact ⟨_, _, Sexp.expr.inj ‹_›⟩
+    rcases expr_sort hs hx he hr hok with ⟨y, is, rfl, rfl, -, rfl⟩ | ⟨h, -⟩
+    · unfold LogosTheories.readSort at hr
+      split at hr <;> try contradiction
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
+      obtain ⟨_, -, hr⟩ := hr
+      split at hr <;> try contradiction
+      obtain rfl := Option.some.inj hr
+      simp
+    · obtain ⟨_, _, -, -, ⟨h4, -⟩ | h4⟩ := h.parts
+      · generalize unquote f = g at h4
+        cases h4 <;> simp
+      · rcases h4.read with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> simp
+  | atom a =>
+    obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp (show SortExpr.name <$> SmtLib.Syntax.symbol a = some s from hx)
+    obtain ⟨rfl, n, hn⟩ := symbol_ok hb
+    have hname : Name n := by
+      rw [okSort, Bool.or_eq_true, beq_iff_eq] at hok
+      rcases hok with rfl | hok
+      · obtain rfl := symbolName_name (by decide) hn
+        decide
+      · exact (okName_ok hok hn).name
+    have name : ∀ {c}, (∀ z, symbolName c = some z → z = n) → LogosTheories.readSort (.name c) = some T' →
+        (∀ A B, T' ≠ .FunType A B) ∧ (notReal (.atom b) = true → T' ≠ .Real) := by
+      intro c hc h
+      simp only [LogosTheories.readSort, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨z, hz, h⟩ := h
+      obtain rfl := hc z hz
+      split at h <;> first
+        | contradiction
+        | (obtain rfl := Option.some.inj h; simp [notReal, hn])
+    have made : ∀ {t}, ((∃ k, t = .declared k) ∨ (∃ y block, t = .datatype y block) ∨ ∃ y, t = .member y) →
+        LogosTheories.readSort t = some T' → (∀ A B, T' ≠ .FunType A B) ∧ (notReal (.atom b) = true → T' ≠ .Real) := by
+      rintro t (⟨k, rfl⟩ | ⟨y, block, rfl⟩ | ⟨y, rfl⟩) h
+      · obtain rfl := Option.some.inj h
+        simp
+      · unfold LogosTheories.readSort at h
+        dsimp only at h
+        split at h <;> try contradiction
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+        obtain ⟨_, -, rfl⟩ := h
+        simp
+      · obtain rfl := Option.some.inj h
+        simp
+    rcases he with he | ⟨-, rfl⟩
+    · have hsort := hs.sorts n hname
+      simp only [SortExpr.expand, hn, Option.bind_eq_bind, Option.bind_some] at he
+      cases hl : scope.lookup n with
+      | none =>
+        rw [hl] at he
+        obtain rfl := Option.some.inj he
+        exact name (fun z hz => symbolName_name hname hz) hr
+      | some d =>
+        rw [hl] at he hsort
+        cases d with
+        | declared k =>
+          obtain rfl := Option.some.inj he
+          exact made (.inl ⟨k, rfl⟩) hr
+        | defined ps t =>
+          cases ps with
+          | nil =>
+            obtain rfl := Option.some.inj he
+            exact made (.inr (hc _ _ hl)) hr
+          | cons => exact hsort.elim
+        | instances mine =>
+          obtain ⟨⟨is, -, rfl⟩, -⟩ := hsort
+          obtain ⟨i, -, -, -, rfl⟩ := find_instance he
+          exact made ((instance_sort i).imp_right .inl) hr
+    · exact name (fun z hz => Option.some.inj (hz.symm.trans hn)) hr
 
 /-- The argument of `(Seq Char)` is not a sort for Noesis if the text does not declare `Char`. -/
 theorem char_sort {x : Sexp} {s s' : SortExpr} {T' : SmtType} (hs : SortsAgree W g scope)

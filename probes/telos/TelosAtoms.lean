@@ -258,9 +258,28 @@ def Stands (W : Whole) (es : List Entry) : Option Item → Prop
   | some (.constructor v n f) => ∃ e, es = [e] ∧ isPart e = true ∧ Acts W e n f ∧ ∀ r, v = some r →
       ∀ (E : Env W) name, Yields E (Telos.Frontend.Elab.applyEntry name e #[]) (Shows · r)
 
-/-- The entry of `x` is a declared function, which can have the name of an operator. -/
-def Clash (W : Whole) (x : String) (e : Entry) : Prop :=
-  W.flat = true ∧ ∃ k y F, e = .term (.var y F) ∧ Takes k F ∧ clashes (key x) k = true
+/-- Applied to at least `k` arguments that have types and that Noesis's `i` takes, `e` is a node with a type. -/
+def Ready (W : Whole) (k : Nat) (e : Entry) (i : Item) : Prop :=
+  ∀ (E : Env W) (name : String) {vs cs rs r}, rs ≠ [] → k ≤ cs.length → List.Forall₂ Shows cs rs → (∀ c ∈ cs, Typed c) →
+    i.applyTo vs rs = some r → Yields E (Telos.Frontend.Elab.applyEntry name e cs.toArray) (Telos.Frontend.Elab.isReading · = true)
+
+/-- `e` is what Telos has for `x`, and `i` what Noesis has. They can have the name of an operator: where that has a
+reading with a type, so has `e`. In a text with datatypes `(is C x)` is a tester, so there `is` takes one argument. -/
+def Clash (W : Whole) (x : String) (e : Entry) (i : Item) : Prop :=
+  ∃ k, clashes (key x) k = true ∧ Ready W k e i ∧
+    (key x = "is" → W.flat = true ∨ ∀ vs rs r, i.applyTo vs rs = some r → rs.length ≤ 1)
+
+theorem ready_function {k : Nat} {y : String} {F : TypeNode} {r : Read} (hF : Takes k F) (hv : F.valid = true)
+    (h : Shows (.var y F) r) : Ready W k (.term (.var y F)) (.value r) := by
+  intro E name vs cs rs r' hn hk hcs ht hr
+  have hne : cs ≠ [] := by
+    rintro rfl
+    cases hcs
+    exact hn rfl
+  unfold Telos.Frontend.Elab.applyEntry
+  dsimp only
+  exact yields_ite (fun h => absurd (by simpa using h) hne) fun _ => (yields_mkApp _ _).mono fun _ hm =>
+    hm ▸ declared_reading hF hv h hcs ht hr hne hk
 
 /-- `(_ is C)` is the tester of the constructor that Telos has for `C`, and `(_ update s)` the updater of the selector
 that it has for `s`. -/
@@ -332,8 +351,8 @@ structure InScope (E : Env W) (scope : SortScope) (sc : LogosTheories.Scope) (l 
   sorts : SortsAgree W (sortOf E) scope
   items : ∀ x, Name x → Stands W (meanings E l (key x)) (sc.items.lookup x)
   names : ∀ k, meanings E l k ≠ [] → (Telos.Frontend.Elab.literal k).isNone
-  operators : ∀ x, Name x → sc.items.lookup x ≠ none →
-    look (key x) = [] ∨ ∃ e, meanings E l (key x) = [e] ∧ Clash W x e
+  operators : ∀ x, Name x → ∀ i, sc.items.lookup x = some i →
+    look (key x) = [] ∨ ∃ e, meanings E l (key x) = [e] ∧ Clash W x e i
   parts : W.flat = true → ∀ k, ∀ e ∈ entries E.globals E.commands k, isPart e = false
   uses : ∀ u x, Name x → ∀ i, sc.items.lookup (Use.name u x) = some i →
     Serves W u (entries E.globals E.commands (key x)) i
@@ -599,7 +618,7 @@ theorem yields_symbol (hs : InScope E scope sc l bound) {a x : String} {r : Read
   | some i =>
     rw [hl] at h hi
     replace ho : look (canon (unquote a)) = [] ∨ ∃ k, clashes (canon (unquote a)) k = true :=
-      (ho (by rw [hl]; simp)).imp_right fun ⟨_, _, _, k, _, _, _, _, hk⟩ => ⟨k, by rw [ha.canon]; exact hk⟩
+      (ho i hl).imp_right fun ⟨_, _, k, hk, _⟩ => ⟨k, by rw [ha.canon]; exact hk⟩
     cases i with
     | value r' =>
       obtain rfl := Option.some.inj h

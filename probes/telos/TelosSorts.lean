@@ -173,7 +173,11 @@ theorem sort_same (hs : SortsAgree W (sortOf E) scope)
   intro T hT
   unfold sortAt
   rw [hname]
-  refine ⟨?_, .datatype (hB d hdB).free⟩
+  refine ⟨?_, .datatype (hB d hdB).free (block_proper (fun j hj => ?_) hf.plain)⟩
+  swap
+  · have hj' := List.mem_range.mp ((order_perm hlen).mem_iff.mp hj)
+    rw [getD_get hj', List.getElem_map]
+    exact (hB _ (List.getElem_mem _)).free
   rw [hdecl T hT, TypeNode.asTy, block_smt hexact, hf.sorts, (hB d hdB).source]
   rfl
 

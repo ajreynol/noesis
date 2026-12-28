@@ -35,8 +35,8 @@ if [[ $theories ]]; then
   modules+=("${logos_reader[@]}" "$logos_instances" "$reader_syntax" "$datatype_syntax" "$generic_syntax" "$sort_definitions"
     "$src"/Telos{Theories,Tables,ReaderTables,TermTables,CommandTables,Instances}.lean
     "$src"/Telos{Sexp,Lexer,State,Nodes,Operators,Tuples,Table,Literals,Apply,Functions}.lean
-    "$src"/Telos{Names,Typing,Clashes,Atoms,Applications,Constants,Quantifiers,Scopes,Variables,Terms}.lean
-    "$src"/Telos{Datatypes,Testers,Ascriptions,Blocks,Binds,Fields,Sorts,BlockCommands,Inference,GenericBlocks}.lean
+    "$src"/Telos{Types,Names,Typing,Clashes,Atoms,Applications,Constants,Quantifiers,Scopes,Variables,Terms}.lean
+    "$src"/Telos{Datatypes,Testers,Ascriptions,Blocks,Binds,Constructors,Fields,Sorts,BlockCommands,Inference,GenericBlocks}.lean
     "$src"/Telos{Declarations,Commands,Definitions,Inputs,SortDefinitions,Script,Answers}.lean)
 fi
 build_modules "${modules[@]}"

@@ -6,7 +6,8 @@ import TelosTyping
 A text may declare a function `is` or `set.insert`. For Noesis this hides the operator of that name.
 Telos reads the operator too, and takes the first reading that has a type. We show that this is the
 declared function: if the operator's reading has a type, then so do the arguments, and then the
-function's reading has one as well.
+function's reading has one as well. For that the arguments' types must be those that the function takes, and they
+are, since valid types with the same sort are the same (`TelosTypes`).
 -/
 
 namespace Noesis.TelosClashes
@@ -18,21 +19,16 @@ open LogosTheories (Read)
 open Telos (Node Op Kind TypeNode)
 open Telos.Frontend
 open Telos.Frontend.Elab (resolveOp isReading)
-open TelosState TelosNodes TelosOperators TelosTable TelosApply TelosFunctions TelosTyping
+open TelosState TelosNodes TelosOperators TelosTable TelosApply TelosFunctions TelosTyping TelosTypes
 
 attribute [local instance] TelosTheories.style
 
 /-! ## Which names are covered -/
 
-/-- `Bool`, `Int`, `Real` and the declared sorts without arguments. -/
-def simple : SmtType → Bool
-  | .Bool | .Int | .Real | .USort _ => true
-  | _ => false
-
-/-- The sort of a function with `k` arguments, where all the sorts are simple. -/
+/-- The sort of a function with `k` arguments. -/
 inductive Takes : Nat → TypeNode → Prop
-  | result {T : TypeNode} : simple T.asTy = true → Takes 0 T
-  | argument {k : Nat} {A R : TypeNode} : simple A.asTy = true → Takes k R → Takes (k + 1) (.function A R)
+  | result {T : TypeNode} : T.isFunction = false → Takes 0 T
+  | argument {k : Nat} {A R : TypeNode} : Takes k R → Takes (k + 1) (.function A R)
 
 /-- An operator declared so takes at least this many arguments. -/
 def least (d : SmtOps.Decl) : Nat :=
@@ -96,22 +92,8 @@ theorem opNode_least {x : String} {m : Nat} (h : ∀ d ∈ look x, m ≤ least d
 
 /-! ## The function -/
 
-theorem simple_eq {A T : TypeNode} (hA : simple A.asTy = true) (h : T.asTy = A.asTy) : T = A := by
-  cases A <;> simp [TypeNode.asTy, simple, Node.tupleSmt] at hA <;>
-    cases T <;> simp_all [TypeNode.asTy, Node.tupleSmt]
-
-theorem simple_valid {A : TypeNode} (hA : simple A.asTy = true) : A.componentKind = true ∧ A.valid = true := by
-  cases A <;> simp [TypeNode.asTy, simple, Node.tupleSmt] at hA <;> exact ⟨rfl, rfl⟩
-
-theorem Takes.valid {k : Nat} {F : TypeNode} (h : Takes k F) : F.valid = true := by
-  induction h with
-  | result h => exact (simple_valid h).2
-  | argument h _ ih =>
-    rw [TypeNode.valid, (simple_valid h).1, (simple_valid h).2, ih]
-    rfl
-
 /-- An argument with a type has the type that the function takes, after the cast. -/
-theorem cast_typed {A : TypeNode} {c : Node} {a : Read} (hA : simple A.asTy = true) (hc : Shows c a) (ht : Typed c)
+theorem cast_typed {A : TypeNode} {c : Node} {a : Read} (hA : A.valid = true) (hc : Shows c a) (ht : Typed c)
     (hs : A.asTy = LogosTheories.castSort A.asTy a.sort) : (castTo A c).checkedType = some A := by
   obtain ⟨T, hT⟩ := ht
   obtain ⟨hg, h1⟩ := hc T hT
@@ -124,14 +106,14 @@ theorem cast_typed {A : TypeNode} {c : Node} {a : Read} (hA : simple A.asTy = tr
     by_cases hi : T = .integer
     · subst hi; rfl
     · rw [realType, ite_eq_right hi]
-      refine congrArg some (simple_eq hA ?_)
+      refine congrArg some (asTy_inj (checked_valid hT) hA ?_)
       unfold LogosTheories.castSort at hs
       split at hs
       · rename_i h2
         exact absurd (asTy_int.mp h2.2) hi
       · exact hs.symm
   · rw [ite_eq_right hr, hT]
-    refine congrArg some (simple_eq hA ?_)
+    refine congrArg some (asTy_inj (checked_valid hT) hA ?_)
     unfold LogosTheories.castSort at hs
     split at hs
     · rename_i h2
@@ -139,43 +121,43 @@ theorem cast_typed {A : TypeNode} {c : Node} {a : Read} (hA : simple A.asTy = tr
     · exact hs.symm
 
 /-- **A declared function has a type where it is applied to typed arguments** and Noesis reads it. -/
-theorem applied_typed : ∀ {k : Nat} {F : TypeNode} {cs : List Node} {rs : List Read} {f r : Read}, Takes k F →
+theorem applied_typed : ∀ {k : Nat} {F : TypeNode} {cs : List Node} {rs : List Read} {f r : Read}, Takes k F → F.valid = true →
     f.sort = F.asTy → List.Forall₂ Shows cs rs → (∀ c ∈ cs, Typed c) → LogosTheories.applyAll f rs = some r →
     k ≤ cs.length → ∃ ts T, (castList F cs).mapM Node.checkedType = some ts ∧
-      Node.Checked.applyArgs F ts = some T ∧ simple T.asTy = true
-  | 0, F, [], _, _, _, .result h, _, .nil, _, _, _ => by
+      Node.Checked.applyArgs F ts = some T ∧ T.isFunction = false
+  | 0, F, [], _, _, _, .result h, _, _, .nil, _, _, _ => by
     refine ⟨[], F, by rw [castList_nil]; rfl, ?_, h⟩
     unfold Node.Checked.applyArgs
     cases F <;> rfl
-  | 0, F, c :: cs, _, f, _, .result h, hf, .cons _ _, _, hr, _ => by
+  | 0, F, c :: cs, _, f, _, .result h, _, hf, .cons _ _, _, hr, _ => by
     simp only [LogosTheories.applyAll, hf] at hr
     split at hr
     · rename_i hF
-      rw [hF] at h
-      contradiction
+      cases F <;> contradiction
     · contradiction
-  | k + 1, _, [], _, _, _, .argument _ _, _, _, _, _, hl => by simp at hl
-  | k + 1, .function A R, c :: cs, _, f, r, .argument hA hR, hf, .cons (l₂ := rs) (b := a) hc hcs, ht, hr, hl => by
+  | k + 1, _, [], _, _, _, .argument _, _, _, _, _, _, hl => by simp at hl
+  | k + 1, .function A R, c :: cs, _, f, r, .argument hR, hv, hf, .cons (l₂ := rs) (b := a) hc hcs, ht, hr, hl => by
+    simp only [TypeNode.valid, Bool.and_eq_true] at hv
     simp only [LogosTheories.applyAll, hf, TypeNode.asTy] at hr
     split at hr <;> try contradiction
     rename_i h1
-    obtain ⟨ts, T, h2, h3, h4⟩ := applied_typed hR rfl hcs (fun d hd => ht d (by simp [hd])) hr (by simpa using hl)
+    obtain ⟨ts, T, h2, h3, h4⟩ := applied_typed hR hv.2 rfl hcs (fun d hd => ht d (by simp [hd])) hr (by simpa using hl)
     refine ⟨A :: ts, T, ?_, ?_, h4⟩
-    · rw [castList, List.mapM_cons, cast_typed hA hc (ht c (by simp)) h1.1, h2]
+    · rw [castList, List.mapM_cons, cast_typed hv.1.2 hc (ht c (by simp)) h1.1, h2]
       rfl
     · rw [Node.Checked.applyArgs, beq_self_eq_true, ite_eq_left rfl]
       exact h3
 
-theorem declared_reading {k : Nat} {y : String} {F : TypeNode} (hF : Takes k F) {cs : List Node} {rs : List Read}
+theorem declared_reading {k : Nat} {y : String} {F : TypeNode} (hF : Takes k F) (hv : F.valid = true) {cs : List Node} {rs : List Read}
     {f r : Read} (hf : Shows (.var y F) f) (hcs : List.Forall₂ Shows cs rs) (ht : ∀ c ∈ cs, Typed c)
     (hr : LogosTheories.applyAll f rs = some r) (hn : cs ≠ []) (hl : k ≤ cs.length) :
     isReading (castNode (.node .APPLY_UF (.var y F)) cs.toArray) = true := by
   have h1 : (Node.var y F).checkType = .symbol F := by
     rw [Node.checkType.eq_def]
     dsimp only
-    rw [ite_eq_left hF.valid]
+    rw [ite_eq_left hv]
   have h2 : (Node.var y F).checkedType = some F := by rw [Node.checkedType, h1]; rfl
-  obtain ⟨ts, T, h3, h4, h5⟩ := applied_typed hF (hf F h2).2.symm hcs ht hr hl
+  obtain ⟨ts, T, h3, h4, h5⟩ := applied_typed hF hv (hf F h2).2.symm hcs ht hr hl
   have h6 : (Node.app (.node .APPLY_UF (.var y F)) (castList F cs).toArray).checkedType = some T := by
     rw [Node.checkedType, checkType_app]
     dsimp only
@@ -195,6 +177,21 @@ theorem declared_reading {k : Nat} {y : String} {F : TypeNode} (hF : Takes k F) 
   unfold isReading
   rw [castNode_uf h2, h6]
   cases T <;> first | rfl | contradiction
+
+/-- A function with `k` arguments and no function as a result takes no more. -/
+theorem applied_most : ∀ {k : Nat} {F : TypeNode} {rs : List Read} {f r : Read}, Takes k F → f.sort = F.asTy →
+    LogosTheories.applyAll f rs = some r → rs.length ≤ k
+  | _, _, [], _, _, _, _, _ => Nat.zero_le _
+  | 0, F, a :: rs, f, _, .result h, hf, hr => by
+    simp only [LogosTheories.applyAll, hf] at hr
+    split at hr
+    · rename_i hF
+      cases F <;> contradiction
+    · contradiction
+  | k + 1, .function A R, a :: rs, f, r, .argument hR, hf, hr => by
+    simp only [LogosTheories.applyAll, hf, TypeNode.asTy] at hr
+    split at hr <;> try contradiction
+    exact Nat.succ_le_succ (applied_most hR rfl hr)
 
 /-! ## The two together -/
 

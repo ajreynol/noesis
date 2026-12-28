@@ -34,7 +34,8 @@ accepted answer but not that the parser is right on other files.
   as references for these constructs.
 
 **Out of scope** is what safe mode refuses, such as constant arrays, floating-point numbers and
-transcendental functions, and also `:named`, `match` and `lambda`. None of these is a milestone.
+transcendental functions, and also `:named`, `match`, `lambda` and `(is-C x)` for `((_ is C) x)`. None
+of these is a milestone.
 
 Reader agreement applies to accepted texts from any producer. Record the cvc5
 revision, invocation and signature snapshot when measuring safe-mode coverage.
@@ -959,8 +960,8 @@ With Telos `cfd11ed`, on 2026-12-27:
 
 | result | files |
 | --- | ---: |
-| Telos is proved to read the same terms as Noesis | 2,171 |
-| Noesis and Telos read the same terms | 21 |
+| Telos is proved to read the same terms as Noesis | 2,174 |
+| Noesis and Telos read the same terms | 18 |
 | neither reads the file | 18 |
 | only Noesis refuses the file | 27 |
 
@@ -1075,20 +1076,22 @@ then `solve` compares the terms.
 - **Recursive definitions**, and a declaration of datatypes or a `set-logic` after a `define-sort`.
 - **Annotations elsewhere, or with other keywords.** The body of a quantifier may have `:pattern`,
   `:no-pattern`, `:qid`, `:skolemid` and `:weight`.
-- **`is-C` for a test.** The standard's `(_ is C)` is covered.
+- **`(is-C x)`**, which is out of scope. The standard's `((_ is C) x)` is covered.
 - **`(as x T)` where `x` is a declared or defined constant or function.** Telos reads `(as x T)` as `x` if
   `x` is declared once, and does not look at `T`. Constructors, as in `(as nil (List Int))` and
   `((as cons (List Int)) 1 y)`, are covered. So are `(as set.empty (Set T))` and `(as seq.empty (Seq T))`.
-- **Some names that are used twice**, by two declarations or by a declaration and a theory. If a text
-  has no datatypes and no sorts with parameters, then a declared function may have the name of an
-  operator, such as `is` or `set.member`, but not `and`, `or`, `+` or `*`. Its sorts must be `Bool`,
-  `Int`, `Real` or declared ones, and the operator must take at least as many arguments. A text may
-  not declare a function `divisible`, as Telos then reads `(_ divisible n)`
-  [wrongly](upstream-requests.md#telos-a-function-called-divisible). If a text has
-  no sorts with parameters, then a declared sort may have a name such as `Set`. A
-  quantifier may use a name of an enclosing one, but not inside a `let` or in the body of a definition
-  with parameters. Nor may it use a name that a quantifier in an earlier `define-fun` uses. There Telos
-  can have to rename a variable, so that its term is another one.
+- **Some names that are used twice**, by two declarations or by a declaration and a theory. A declared
+  function may have the name of an operator, such as `set.member`, if the operator takes at least as
+  many arguments and is not `and`, `or`, `+` or `*`. So may the constructors and selectors of datatypes
+  without parameters. Such a constructor may not have a field of the sort `Real`: Noesis reads an
+  integer there as a real, and Telos does not. `(is C x)` is a test in a text with datatypes. There,
+  and in a text with sorts that have parameters, a function or constructor called `is` may have only one
+  argument. A text may not declare a function `divisible`, as Telos then reads `(_ divisible n)`
+  [wrongly](upstream-requests.md#telos-a-function-called-divisible). If a text has no sorts with
+  parameters, then a declared sort may have a name such as `Set`. A quantifier may use a name of an
+  enclosing one, but not inside a `let` or in the body of a definition with parameters. Nor may it use a
+  name that a quantifier in an earlier `define-fun` uses. There Telos can have to rename a variable, so
+  that its term is another one.
 - **Logics** for which Telos and Noesis disagree on whether `1` is a real. None of the files above
   has one.
 
@@ -1109,9 +1112,13 @@ The proof follows Telos through the text:
   [`TelosTuples.lean`](../probes/telos/TelosTuples.lean) has the operators on tuples.
 - [`TelosNames.lean`](../probes/telos/TelosNames.lean) and
   [`TelosLiterals.lean`](../probes/telos/TelosLiterals.lean): names, sorts and literals are the same.
-- [`TelosClashes.lean`](../probes/telos/TelosClashes.lean): where a declared function has the name of an
-  operator, Telos reads both and takes the first that has a type. This is the declared function, as in
-  Noesis: if the operator has a type for some arguments, then so does the function.
+- [`TelosTypes.lean`](../probes/telos/TelosTypes.lean): two types that Telos accepts are the same if
+  their sorts are.
+- [`TelosClashes.lean`](../probes/telos/TelosClashes.lean) and
+  [`TelosConstructors.lean`](../probes/telos/TelosConstructors.lean): where a declared function, a
+  constructor or a selector has the name of an operator, Telos reads both and takes the first that has a
+  type. This is the declared one, as in Noesis: if the arguments have types and Noesis reads the
+  application, then it has a type for Telos too.
 - [`TelosApplications.lean`](../probes/telos/TelosApplications.lean): so an application of an operator
   or a declared function gives the same term. Telos reads `((_ divisible n) x)` as `(divisible n x)`,
   which has the same meaning.
@@ -1144,13 +1151,13 @@ The proof follows Telos through the text:
   the terms. In these texts this only writes out the defined sorts, and the assertions come out in
   their order. What it reads after the `check-sat` adds no assertion and changes none.
 
-**Coverage.** The proof covers 2,171 of the 2,192 files above that both read. In 36 of them the text
+**Coverage.** The proof covers 2,174 of the 2,192 files above that both read. In 36 of them the text
 declares a sort or datatype with parameters. This is the first thing that it does not cover in the other
-21:
+18:
 
 | not covered | files |
 | --- | ---: |
-| a declared name that a theory or another declaration has, such as `is` in a text with datatypes | 9 |
+| a declared name that a theory or another declaration has, such as `U` for a sort and a constant | 6 |
 | something else | 12 |
 
 #### Eremos

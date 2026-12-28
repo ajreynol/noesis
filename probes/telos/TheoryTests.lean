@@ -104,6 +104,10 @@ private def unsatCases : List (String × String) := [
     (assert (forall ((x Int)) (! (p x) :pattern ((q x))))) (assert (not (p 1)))"),
   ("a function with the name of a tester", "(declare-fun is (Int Int) Int) (declare-const x Int)
     (assert (distinct (is x (+ 1 1)) (is x 2)))"),
+  ("a function with the name of a tester, and a datatype", "(declare-datatype E ((a) (b))) (declare-fun is (E) Bool)
+    (declare-const x E) (assert (= x a)) (assert (is x)) (assert (not (is a)))"),
+  ("a constructor with the name of an operator", "(declare-datatype L ((nil) (set.insert (abs Int) (tl L))))
+    (declare-const x L) (assert (= x (set.insert 1 nil))) (assert (= (abs x) 2))"),
   ("sets that the script declares", "(declare-sort Set 0) (declare-fun set.member (Int Set) Bool)
     (declare-fun set.insert (Set Int) Set) (declare-const s Set)
     (assert (forall ((t Set) (x Int)) (set.member x (set.insert t x)))) (assert (not (set.member 1 (set.insert s 1))))"),

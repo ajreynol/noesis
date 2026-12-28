@@ -84,17 +84,29 @@ run_cmd do
       ("(set-logic LRA) (declare-const x Int) (assert ((_ divisible 3) x)) (check-sat)", true),
       ("(assert (forall ((x Int)) (let ((y (* 2 x))) ((_ divisible 2) y)))) (check-sat)", true),
       ("(declare-fun divisible (Int Int) Bool) (declare-const x Int) (assert ((_ divisible 3) x)) (check-sat)", false),
-      -- A function may have the name of an operator, if the sorts are simple and there are no datatypes.
+      -- A function may have the name of an operator that takes at least as many arguments. With datatypes,
+      -- `(is C x)` is a tester.
       ("(declare-fun is (Int Int) Int) (declare-const x Int) (assert (= (is x 1) x)) (check-sat)", true),
       ("(declare-fun is (Int Real) Bool) (assert (is 1 2.0)) (check-sat)", true),
       ("(declare-sort E 0) (declare-fun set.subset (E E) Bool) (declare-const x E) (assert (set.subset x x)) (check-sat)", true),
       ("(declare-const div Int) (assert (= div 1)) (assert (= (div 1 2) 0)) (check-sat)", true),
       ("(declare-fun is (Int Int) Int) (declare-datatype E ((a) (b))) (assert (= (is 1 1) 1)) (check-sat)", false),
-      ("(declare-fun is ((Set Int) Int) Int) (declare-const x (Set Int)) (assert (= (is x 1) 1)) (check-sat)", false),
+      ("(declare-fun is ((Set Int) Int) Int) (declare-const x (Set Int)) (assert (= (is x 1) 1)) (check-sat)", true),
+      ("(declare-datatype E ((a) (b))) (declare-fun is (E) Bool) (assert (is a)) (check-sat)", true),
+      ("(declare-datatype E ((a) (b))) (declare-fun set.member (E (Set E)) E) (assert (= (set.member a (as set.empty (Set E))) b)) (check-sat)", true),
       ("(declare-fun abs (Int Int) Int) (assert (= (abs 1 1) 1)) (check-sat)", false),
       ("(declare-fun + (Int Int) Int) (assert (= (+ 1 1) 1)) (check-sat)", false),
       ("(define-fun is ((x Int) (y Int)) Int 1) (assert (= (is 1 1) 1)) (check-sat)", false),
       ("(assert (forall ((is Int)) (= is is))) (check-sat)", false),
+      -- So may a constructor, a selector and a datatype.
+      ("(declare-datatype L ((nil) (set.insert (hd Int) (tl L)))) (assert (= (hd (set.insert 1 nil)) 1)) (check-sat)", true),
+      ("(declare-datatype L ((nil) (cons (abs Int) (tl L)))) (assert (= (abs (cons 1 nil)) 1)) (check-sat)", true),
+      ("(declare-datatype E ((a) (is (b E)))) (assert ((_ is is) (is a))) (check-sat)", true),
+      ("(declare-datatype is ((a) (b))) (declare-const x is) (assert (= x a)) (check-sat)", true),
+      ("(declare-datatype E ((a) (is (b E) (c E)))) (assert (= (is a a) a)) (check-sat)", false),
+      ("(declare-datatype E ((a) (abs (b E) (c E)))) (assert (= (abs a a) a)) (check-sat)", false),
+      -- Noesis reads `(set.insert 1 nil)` as `(set.insert 1.0 nil)`, and Telos refuses it.
+      ("(declare-datatype L ((nil) (set.insert (hd Real) (tl L)))) (assert (= (hd (set.insert 1.0 nil)) 1.0)) (check-sat)", false),
       -- A sort without arguments may have the name of one that takes some.
       ("(declare-sort Set 0) (declare-fun set.member (Int Set) Bool) (declare-const s Set) (assert (set.member 1 s)) (check-sat)", true),
       ("(declare-sort RegLan 0) (declare-const s RegLan) (assert (= s s)) (check-sat)", false),
@@ -136,7 +148,8 @@ run_cmd do
       -- These are not covered.
       (list ++ "(define-sort L () (List Int)) (declare-const x L) (assert (= x x)) (check-sat)", none),
       ("(declare-datatype P (par (X X) ((p (q X))))) (assert true) (check-sat)", none),
-      (list ++ "(declare-const x (List Int)) (declare-const cons Int) (assert (= x x)) (check-sat)", none)] do
+      (list ++ "(declare-const x (List Int)) (declare-const cons Int) (assert (= x x)) (check-sat)", none),
+      ("(declare-datatype L (par (X) ((nil) (set.insert (hd X) (tl (L X)))))) (assert (= (hd (set.insert 1 (as nil (L Int)))) 1)) (check-sat)", none)] do
     unless (TelosTheories.proved text).map (·.length) = expected do
       throwError "covered with {(TelosTheories.proved text).map (·.length)} instances, expected {expected}: {text}"
   Lean.logInfo "the texts that the theorem covers are as expected"

@@ -184,6 +184,22 @@ theorem const_reads {x name : String} {T : TypeNode} {c : LogosTheories.Constant
   rw [var_smt hv, hx]
   rfl
 
+/-- Where a declared function has the name of an operator, and that has a reading with a type, so has the function. -/
+theorem const_ready {x name : String} {T : TypeNode} {c : LogosTheories.Constant} {i : Item} {k m : Nat}
+    (hx : x = Telos.Frontend.unquote ("|" ++ name ++ "|"))
+    (hd : LogosTheories.declare TelosTheories.naming k name T.asTy = some (c, i))
+    (hT : TelosClashes.Takes m T) (hv : T.valid = true) (hm : TelosClashes.clashes (key name) m = true)
+    (his : key name = "is" → W.flat = true ∨ m ≤ 1) : Clash W name (.term (.var x T)) i := by
+  have hs := const_reads (W := W) hx hd
+  unfold LogosTheories.declare at hd
+  dsimp only at hd
+  split at hd <;> try contradiction
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Option.some.inj hd)
+  obtain ⟨n, h1, -, h2⟩ := hs
+  obtain rfl := Entry.term.inj (List.cons.inj h1).1
+  refine ⟨m, hm, ready_function hT hv h2, fun h => (his h).imp_right fun h3 vs rs r hr => ?_⟩
+  exact (TelosClashes.applied_most hT rfl hr).trans h3
+
 /-- The tables after a command. `g` has what is declared then. `X` says what its definition stands for, if it is
 one. -/
 def after (E : Env W) (g : Globals) (sorts : Nat) (scope : SortScope)
@@ -228,8 +244,8 @@ structure Fresh (seen : List String) (x : String) : Prop where
   unseen : x ∉ seen
 
 /-- The entry `e` can have the name `x`, although Telos reads an operator of that name too. -/
-def Allowed (W : Whole) (x : String) (e : Entry) : Prop :=
-  (look (key x) = [] ∨ Clash W x e) ∧ (W.flat = true → isPart e = false)
+def Allowed (W : Whole) (x : String) (e : Entry) (i : Item) : Prop :=
+  (look (key x) = [] ∨ Clash W x e i) ∧ (W.flat = true → isPart e = false)
 
 /-- What Noesis has for a new name is what Telos has. -/
 def Brings (W : Whole) (scope : SortScope) (items : List (String × Item)) (x : String) (e : Entry) : Prop :=
@@ -238,7 +254,7 @@ def Brings (W : Whole) (scope : SortScope) (items : List (String × Item)) (x : 
       W.flat = false ∧ ∃ s, scope.lookup x = some (.defined [] s) ∧ IsSort T s)) ∨
   (∃ is, W.listed = some is ∧ scope.lookup x = some (.instances (is.filter (·.symbol = x))) ∧ Makes W x e ∧
     items.lookup x = none ∧ x ∉ theorySorts) ∨
-  (e.isSort = false ∧ Allowed W x e ∧ scope.lookup x = none ∧ ∃ i, items.lookup x = some i ∧ Stands W [e] (some i))
+  (e.isSort = false ∧ scope.lookup x = none ∧ ∃ i, items.lookup x = some i ∧ Allowed W x e i ∧ Stands W [e] (some i))
 
 theorem key_bool {x : String} (hx : Name x) (h : key x = "Bool") : x = "Bool" := by
   rcases key_cases hx with h1 | h1
@@ -368,14 +384,14 @@ theorem Top.extendIn (h : Top E real scope n items seen taken) {g : Globals} {ne
     intro k
     unfold meanings
     rw [show ({} : Telos.Frontend.Elab.Scope).bindings.find? k = none from find_empty k]
-  refine ⟨{ sorts := ⟨fun y hy => ?_, ?_⟩, items := fun y hy => ?_, names := fun k hk => ?_, operators := fun y hy hy' => ?_, parts := fun hf k e he => ?_, uses := fun u y hy i hy' => ?_, ascribed := fun y hy z i hy' => ?_, readable := hr, terms := h.inside.terms, binders := fun v hv => by simp at hv, vars := fun v hv => by simp at hv, again := (nomatch ·), macros := fun y hy u ps re b he => ?_, cached := fun x s k => ?_, words := fun w hw => ?_ },
+  refine ⟨{ sorts := ⟨fun y hy => ?_, ?_⟩, items := fun y hy => ?_, names := fun k hk => ?_, operators := fun y hy j hy' => ?_, parts := fun hf k e he => ?_, uses := fun u y hy i hy' => ?_, ascribed := fun y hy z i hy' => ?_, readable := hr, terms := h.inside.terms, binders := fun v hv => by simp at hv, vars := fun v hv => by simp at hv, again := (nomatch ·), macros := fun y hy u ps re b he => ?_, cached := fun x s k => ?_, words := fun w hw => ?_ },
     rfl, h.real, rfl, fun k ds hk => ?_, fun y hy => ?_, fun y hy hy' => ?_, fun y hy => ?_, hc, fun u hu x s k => ?_, fun u hu ks k => ?_, fun hf y d hy => ?_⟩
   · by_cases hn : y ∈ new.map (·.1)
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hn
       unfold sortOf
       obtain ⟨more, h5, h6⟩ := hits d hd
       rw [show (after E g m scope' X).commands = E.commands + 1 from rfl, h5]
-      rcases hb d hd with ⟨T, he, -, ht, ⟨n, hn, rfl⟩ | ⟨-, s, hn, hT⟩⟩ | ⟨is, h3, hn, h4, -⟩ | ⟨he, -, hn, -⟩
+      rcases hb d hd with ⟨T, he, -, ht, ⟨n, hn, rfl⟩ | ⟨-, s, hn, hT⟩⟩ | ⟨is, h3, hn, h4, -⟩ | ⟨he, hn, -⟩
       · rw [hn, he]; exact .inl rfl
       · rw [hn, he]; exact .inl ⟨T, rfl, hT⟩
       · rw [hn]
@@ -388,7 +404,7 @@ theorem Top.extendIn (h : Top E real scope n items seen taken) {g : Globals} {ne
       exact h.inside.sorts.sorts y hy
   · have hbool : ∀ d ∈ new, d.1 = "Bool" → scope'.lookup "Bool" = none ∧ d.2.isSort = false := by
       intro d hd he
-      rcases hb d hd with ⟨_, -, -, ht, -⟩ | ⟨_, -, -, -, -, ht⟩ | ⟨h3, -, h4, -⟩
+      rcases hb d hd with ⟨_, -, -, ht, -⟩ | ⟨_, -, -, -, -, ht⟩ | ⟨h3, h4, -⟩
       · exact absurd (he ▸ by decide : d.1 ∈ atomSorts) ht
       · exact absurd (he ▸ by decide : d.1 ∈ theorySorts) ht
       · exact ⟨he ▸ h4, h3⟩
@@ -414,7 +430,7 @@ theorem Top.extendIn (h : Top E real scope n items seen taken) {g : Globals} {ne
         rcases h6 with rfl | ⟨-, h6⟩
         · simp
         · exact h6
-      rcases hb d hd with ⟨T, he, hn, -⟩ | ⟨_, -, -, h3, hn, -⟩ | ⟨h3, -, -, i, hn, hi⟩
+      rcases hb d hd with ⟨T, he, hn, -⟩ | ⟨_, -, -, h3, hn, -⟩ | ⟨h3, -, i, hn, -, hi⟩
       · change Stands W _ (items'.lookup d.1)
         rw [h5, hn, he]
         exact List.forall_mem_cons.mpr ⟨rfl, h7⟩
@@ -435,20 +451,21 @@ theorem Top.extendIn (h : Top E real scope n items seen taken) {g : Globals} {ne
       exact h.inside.names k hk
   · by_cases hn : y ∈ new.map (·.1)
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hn
-      rcases hb d hd with ⟨_, -, h3, -⟩ | ⟨_, -, -, -, h3, -⟩ | ⟨h3, h4, -⟩
-      · exact absurd h3 hy'
-      · exact absurd h3 hy'
-      · refine h4.1.imp_right fun h5 => ⟨d.2, ?_, h5⟩
+      rcases hb d hd with ⟨_, -, h3, -⟩ | ⟨_, -, -, -, h3, -⟩ | ⟨h3, -, i, h8, h4, -⟩
+      · cases h3.symm.trans hy'
+      · cases h3.symm.trans hy'
+      · obtain rfl := Option.some.inj (h8.symm.trans hy')
+        refine h4.1.imp_right fun h5 => ⟨d.2, ?_, h5⟩
         rw [hm]
         exact hit d hd fun T h6 => by rw [h6] at h3; contradiction
     · rw [hm, miss _ (other y hy hn), ← hm']
-      exact h.inside.operators y hy (by rw [← hi y hy hn]; exact hy')
+      exact h.inside.operators y hy j (by rw [← hi y hy hn]; exact hy')
   · change e ∈ TelosState.entries _ (E.commands + 1) k at he
     rcases cases k with ⟨d, hd, rfl⟩ | hn
     · obtain ⟨more, h5, h6⟩ := hits d hd
       rw [h5] at he
       rcases List.mem_cons.mp he with rfl | he
-      · rcases hb d hd with ⟨_, h3, -⟩ | ⟨_, -, -, h3, -⟩ | ⟨-, h4, -⟩
+      · rcases hb d hd with ⟨_, h3, -⟩ | ⟨_, -, -, h3, -⟩ | ⟨-, -, _, -, h4, -⟩
         · exact sort_part (by rw [h3]; rfl)
         · exact sort_part h3.isSort
         · exact h4.2 hf
@@ -535,7 +552,7 @@ theorem Top.extendIn (h : Top E real scope n items seen taken) {g : Globals} {ne
     exact h.unused u (Nat.le_of_succ_le hu) ks k
   · by_cases hn : y ∈ new.map (·.1)
     · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
-      rcases hb c hc with ⟨_, -, -, -, ⟨n, h3, -⟩ | ⟨h3, -⟩⟩ | ⟨_, h3, -⟩ | ⟨-, -, h3, -⟩
+      rcases hb c hc with ⟨_, -, -, -, ⟨n, h3, -⟩ | ⟨h3, -⟩⟩ | ⟨_, h3, -⟩ | ⟨-, h3, -⟩
       · exact ⟨n, Option.some.inj (hy.symm.trans h3)⟩
       · rw [hf] at h3; contradiction
       · rw [W.apart hf] at h3; contradiction
@@ -595,7 +612,7 @@ theorem lookup_same {γ : Type} {x : String} {c : γ} {cs : List (String × γ)}
 
 /-- A declared constant or function. -/
 theorem Top.symbol (h : Top E real scope n items seen taken) {x : String} {m : Node} {i : Item} (hf : Fresh seen x)
-    (ho : look (key x) = [] ∨ Clash W x (.term m)) (hi : Stands W [.term m] (some i)) :
+    (ho : look (key x) = [] ∨ Clash W x (.term m) i) (hi : Stands W [.term m] (some i)) :
     Top (declared E [(key x, .term m)] n scope) real scope n ((x, i) :: items) (x :: seen) taken := by
   have hn := hf.unseen
   have hs : scope.lookup x = none := by
@@ -605,7 +622,7 @@ theorem Top.symbol (h : Top E real scope n items seen taken) {x : String} {m : N
     ?_ (fun _ y hy j hj => .inl ?_) (fun y hy z j hj => .inl ?_) h.closed h.inside.readable (by simp) (by simp)
   · simpa using hf
   · simp only [List.mem_singleton, forall_eq]
-    exact .inr (.inr ⟨rfl, ⟨ho, fun _ => rfl⟩, hs, i, lookup_same, hi⟩)
+    exact .inr (.inr ⟨rfl, hs, i, lookup_same, ⟨ho, fun _ => rfl⟩, hi⟩)
   · rwa [lookup_other (use_ne hf.name)] at hj
   · rwa [lookup_other (name_ascribed hf.name).symm] at hj
 
@@ -715,14 +732,14 @@ theorem Top.logic (h : Top E real scope n items [] taken) (r : Bool) :
     unfold sortOf
     dsimp only
     rw [he]
-  refine ⟨{ sorts := ⟨fun x hx => ?_, h.inside.sorts.bool.1, ?_⟩, items := fun x hx => ?_, names := fun k hk => ?_, operators := fun x hx hi => ?_, parts := fun hf k e hk => ?_, uses := fun u x hx i hi => ?_, ascribed := fun x hx y i hi => ?_, readable := h.inside.readable, terms := h.inside.terms, binders := h.inside.binders, vars := h.inside.vars, again := (nomatch ·), macros := fun x hx u ps re b he => ?_, cached := fun x s k => h.later _ (Nat.le_succ _) x s k, words := fun w hw => ?_ },
+  refine ⟨{ sorts := ⟨fun x hx => ?_, h.inside.sorts.bool.1, ?_⟩, items := fun x hx => ?_, names := fun k hk => ?_, operators := fun x hx i hi => ?_, parts := fun hf k e hk => ?_, uses := fun u x hx i hi => ?_, ascribed := fun x hx y i hi => ?_, readable := h.inside.readable, terms := h.inside.terms, binders := h.inside.binders, vars := h.inside.vars, again := (nomatch ·), macros := fun x hx u ps re b he => ?_, cached := fun x s k => h.later _ (Nat.le_succ _) x s k, words := fun w hw => ?_ },
     rfl, rfl, h.count, fun k ds hk => ?_, h.sorts, h.symbols, h.names, h.closed,
     fun u hu => h.later u (Nat.le_of_succ_le hu), fun u hu => h.unused u (Nat.le_of_succ_le hu), h.flat⟩
   · rw [hs]; exact h.inside.sorts.sorts x hx
   · rw [hs]; exact h.inside.sorts.bool.2
   · rw [hm]; exact h.inside.items x hx
   · rw [hm] at hk; exact h.inside.names k hk
-  · rw [hm]; exact h.inside.operators x hx hi
+  · rw [hm]; exact h.inside.operators x hx i hi
   · change e ∈ TelosState.entries E.globals (E.commands + 1) k at hk
     rw [he] at hk
     exact h.inside.parts hf k e hk

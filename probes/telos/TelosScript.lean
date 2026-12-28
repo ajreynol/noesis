@@ -1534,7 +1534,7 @@ theorem top_nothing : Top (W := W) nothing false [] 0 [] [] [] where
       bool := ⟨rfl, rfl⟩ }
     items := fun x _ e he => by rw [no_meanings] at he; simp at he
     names := fun k h => absurd (no_meanings k) h
-    operators := fun x _ h => absurd rfl h
+    operators := fun _ _ _ h => by cases h
     parts := fun _ k e he => by
       rw [show entries (nothing (W := W)).globals (nothing (W := W)).commands k = [] from no_meanings (W := W) k] at he
       simp at he
