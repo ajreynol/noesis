@@ -25,6 +25,10 @@ run_cmd do
       -- Nothing after the first `check-sat` matters.
       ("(assert true) (check-sat) (define-fun f () Int 1) (check-sat)", true),
       ("(assert true)", false),
+      ("(declare-const x Int) (assert (> x 0)) (check-sat-assuming ((< x 9) (distinct x 3))) (check-sat)", true),
+      ("(check-sat-assuming ())", true),
+      -- Eremos reads this `distinct` in another way than in an assertion.
+      ("(declare-const x Int) (check-sat-assuming ((distinct x 1 2)))", false),
       ("(define-fun f () Int 1) (assert (= f 1)) (check-sat)", true),
       ("(define-const c Real 1.5) (assert (> c 1.0)) (check-sat)", true),
       ("(define-fun f ((x Int) (y Int)) Int (+ x y)) (define-fun g ((x Int)) Bool (forall ((y Int)) (< (f x y) (f x 1)))) (assert (g (f 1 2))) (check-sat)", true),

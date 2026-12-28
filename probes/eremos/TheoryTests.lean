@@ -18,6 +18,8 @@ private def tenConstants := "(declare-sort U 0)" ++
 private def list := "(declare-datatype L ((nil) (cons (hd Int) (tl L)))) (declare-const x L) "
 
 private def unsatCases : List (String × String) := [
+  ("assumptions", "(declare-const x Int) (assert (< x 5)) (check-sat-assuming ((> x 3) (distinct x 4)))"),
+  ("an assumption that `solve` has to compare", "(declare-const x Int) (check-sat-assuming ((distinct x 1 1)))"),
   ("connectives", "(declare-const p Bool) (declare-const q Bool) (declare-const r Bool)
     (assert (=> p q r)) (assert (and p q (not r)))"),
   ("one argument", "(declare-const p Bool) (assert (and p)) (assert (or (not p)))"),
@@ -191,6 +193,8 @@ private def unsatCases : List (String × String) := [
     "(assert (distinct re.allchar re.allchar))")]
 
 private def satCases : List (String × String) := [
+  ("no assumptions", "(check-sat-assuming ()) (assert false)"),
+  ("only the first query matters", "(declare-const p Bool) (check-sat-assuming (p)) (check-sat-assuming ((not p) p))"),
   ("no assertions", ""),
   ("integers", "(declare-const x Int) (assert (< 3 (* 2 x) 5))"),
   ("division by 0", "(declare-const x Int) (assert (distinct (div x 0) (div (+ x 1) 0)))"),
@@ -260,7 +264,9 @@ private def refused : List (String × String × String) := [
   ("Noesis cannot", "a carriage return in a comment", "; c\r(assert false)\n"),
   ("Noesis cannot", "two tokens that touch", "(set-info :c #b012) (assert false)"),
   ("Eremos cannot", "a wrong sort", "(assert (+ 1 true))"),
-  ("no check-sat", "it exits", "(exit)")]
+  ("cannot", "an assumption that is not a formula", "(check-sat-assuming (1))"),
+  ("Eremos cannot", "an assumption without a list", "(declare-const p Bool) (check-sat-assuming p)"),
+  ("no query", "it exits", "(exit)")]
 
 private def name : Eremos.Result → String
   | .sat _ => "sat" | .unsat => "unsat" | .unknown reason => s!"unknown ({reason})"

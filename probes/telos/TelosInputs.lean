@@ -555,7 +555,8 @@ theorem reads_inputs {extent : Extent} {is : List SmtLib.Syntax.Instance} (hl : 
       obtain ⟨rfl, rfl⟩ := List.cons.inj heq
       split at hok <;> try contradiction
       rename_i seen' taken' hc
-      obtain ⟨c, hxc, ⟨rfl, rfl⟩ | ⟨-, rest, hrest, rfl⟩⟩ := problem_cons hx
+      rcases problem_cons hx with ⟨ts, Fs, rfl, -⟩ | ⟨c, hxc, ⟨rfl, rfl⟩ | ⟨-, rest, hrest, rfl⟩⟩
+      · simp [okCommand] at hc
       · obtain rfl := command_check hxc
         exact (hne rfl).elim
       rw [before.eq_3 _ _ hne, List.flatMap_cons, List.flatMap_cons]

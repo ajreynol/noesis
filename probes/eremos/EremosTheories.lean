@@ -71,22 +71,29 @@ theorem correct_of_equal {naming text instances p q limits}
       obtain ⟨M, hM, hv⟩ := ht
       exact satisfiableText hp hM ((holds M).mp hv)
 
-/-- Eremos runs a command: it goes on, or this is a `check-sat` and it asks its engines. -/
+/-- Eremos runs a command: it goes on, or this is a query and it asks its engines. -/
 def runCommand (s : Eremos.Script) :
     Eremos.Sexp → Except String (Eremos.Script ⊕ Eremos.Problem)
   | .list [.reserved "check-sat"] =>
     match s.blocked with
     | some reason => .error s!"Eremos cannot read this problem: {reason}"
     | none => .ok (.inr (Eremos.Reader.problem s.builder s.asserts))
+  | .list [.reserved "check-sat-assuming", .list ts] =>
+    match s.blocked with
+    | some reason => .error s!"Eremos cannot read this problem: {reason}"
+    | none =>
+      match ts.mapM (Eremos.Reader.readTerm · .bool) s.builder with
+      | .error (.malformed m) | .error (.unsupported m) => .error s!"Eremos cannot read this problem: {m}"
+      | .ok (as, builder) => .ok (.inr (Eremos.Reader.problem builder (s.asserts ++ as.toArray)))
   | command =>
     match s.step command with
     | .error message => .error s!"Eremos cannot read this problem: {message}"
-    | .exit => .error "there is no check-sat"
+    | .exit => .error "there is no query"
     | .continue s _ => .ok (.inl s)
 
-/-- What Eremos asks its engines at the first `check-sat` of `commands`. -/
+/-- What Eremos asks its engines at the first query of `commands`. -/
 def problemOf (s : Eremos.Script) : List Eremos.Sexp → Except String Eremos.Problem
-  | [] => .error "there is no check-sat"
+  | [] => .error "there is no query"
   | command :: commands =>
     match runCommand s command with
     | .error message => .error message
@@ -97,7 +104,7 @@ def problemOf (s : Eremos.Script) : List Eremos.Sexp → Except String Eremos.Pr
 def readFrom (input : ByteArray) (pos : Nat) (s : Eremos.Script) : Except String Eremos.Problem :=
   match Eremos.Sexp.next input pos with
   | .error e => .error s!"Eremos cannot read this problem: {e.message}"
-  | .ok none => .error "there is no check-sat"
+  | .ok none => .error "there is no query"
   | .ok (some (command, next)) =>
     match runCommand s command with
     | .error message => .error message
@@ -108,7 +115,7 @@ partial_fixpoint
 /-- The sorts are numbered from 1, as in `Theories.lean`. -/
 def start : Eremos.Script := { builder := { declaredSorts := 1 } }
 
-/-- What Eremos asks its engines at the first `check-sat`. What it makes of the commands is not
+/-- What Eremos asks its engines at the first query. What it makes of the commands is not
 trusted here. -/
 def readProblem? (text : String) : Except String Eremos.Problem := readFrom text.toUTF8 0 start
 

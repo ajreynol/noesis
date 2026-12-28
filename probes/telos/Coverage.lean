@@ -6,7 +6,10 @@ open Noesis LogosTheories TelosTheories
 /-- Whether Telos and Noesis read the same terms, and otherwise Telos's message. It is `proved` where
 `solve` does not compare. -/
 def reading (text : String) : String :=
-  let theirs := do Telos.Frontend.inputAssertions (← Telos.Frontend.readScript text)
+  let theirs := do
+    let sc ← Telos.Frontend.readScript text
+    sc.checkQueries
+    Telos.Frontend.inputAssertions sc
   let alone := readProblem naming text
   let ours := match alone, theirs with
     | none, .ok nodes =>

@@ -63,6 +63,9 @@ theorem runCommand_inl {s s' : Script} {t : Eremos.Sexp} (h : runCommand s t = .
   split at h
   · split at h <;> cases h
   · split at h
+    · cases h
+    · split at h <;> cases h
+  · split at h
     · contradiction
     · contradiction
     · rename_i s1 out he
@@ -566,17 +569,60 @@ theorem problemOf_cons {s : Script} {t : Eremos.Sexp} {ts : List Eremos.Sexp} {q
   · rename_i s' hr
     exact .inr ⟨s', hr, h⟩
 
-/-- Eremos asks its engines at `check-sat`, if it has not stopped. -/
+/-- Eremos asks its engines at a query, if it has not stopped. -/
 theorem runCommand_inr {s : Script} {t : Eremos.Sexp} {q : Eremos.Problem}
-    (h : runCommand s t = .ok (.inr q)) : t = .list [.reserved "check-sat"] ∧ s.blocked = none ∧
-      q = Eremos.Reader.problem s.builder s.asserts := by
+    (h : runCommand s t = .ok (.inr q)) : s.blocked = none ∧
+      (t = .list [.reserved "check-sat"] ∧ q = Eremos.Reader.problem s.builder s.asserts ∨
+        ∃ ts as b', t = .list [.reserved "check-sat-assuming", .list ts] ∧
+          ts.mapM (Eremos.Reader.readTerm · .bool) s.builder = .ok (as, b') ∧
+          q = Eremos.Reader.problem b' (s.asserts ++ as.toArray)) := by
   unfold runCommand at h
   split at h
   · split at h
     · contradiction
     · rename_i hb
-      exact ⟨rfl, hb, (Sum.inr.inj (Except.ok.inj h)).symm⟩
+      exact ⟨hb, .inl ⟨rfl, (Sum.inr.inj (Except.ok.inj h)).symm⟩⟩
+  · split at h
+    · contradiction
+    · rename_i hb
+      split at h
+      · contradiction
+      · contradiction
+      · rename_i as b' hr
+        exact ⟨hb, .inr ⟨_, as, b', rfl, hr, (Sum.inr.inj (Except.ok.inj h)).symm⟩⟩
   · split at h <;> cases h
+
+theorem runCommand_assume {s s' : Script} {ts : List Eremos.Sexp} :
+    runCommand s (.list [.reserved "check-sat-assuming", .list ts]) ≠ .ok (.inl s') := by
+  intro h
+  unfold runCommand at h
+  simp only at h
+  split at h
+  · cases h
+  · split at h <;> cases h
+
+/-- A command that Noesis reads on its own is not a query to Eremos, unless it is `check-sat`. -/
+theorem runCommand_other {s : Script} {x : Sexp} {c : Command} {q : Eremos.Problem}
+    (hx : SmtLib.Syntax.command x = some c) (hc : c ≠ .checkSat) : runCommand s (ofSexp x) ≠ .ok (.inr q) := by
+  intro h
+  have shape : ∀ {r : Eremos.Sexp} {w : String} {rs : List Eremos.Sexp}, ofSexp x = .list (.reserved w :: rs) →
+      ∃ ys, x = .expr (.atom w :: ys) ∧ ofSexps ys = rs := by
+    intro r w rs hx
+    obtain ⟨us, rfl, hus⟩ := ofSexp_list hx
+    obtain ⟨u, ys, rfl, hu, hys⟩ := ofSexps_cons hus
+    obtain rfl := ofSexp_reserved hu
+    exact ⟨ys, rfl, hys⟩
+  rcases (runCommand_inr h).2 with ⟨h, -⟩ | ⟨ts, as, b', h, -⟩
+  · obtain ⟨ys, rfl, hys⟩ := shape (r := .list []) h
+    cases ys with
+    | nil => exact hc (Option.some.inj hx).symm
+    | cons y ys => simp [ofSexps] at hys
+  · obtain ⟨ys, rfl, hys⟩ := shape (r := .list []) h
+    obtain ⟨y, zs, rfl, hy, hzs⟩ := ofSexps_cons hys
+    obtain ⟨us, rfl, -⟩ := ofSexp_list hy
+    cases zs with
+    | nil => exact command_not_assuming hx us rfl
+    | cons z zs => simp [ofSexps] at hzs
 
 theorem runCommand_check {s s' : Script} :
     runCommand s (.list [.reserved "check-sat"]) ≠ .ok (.inl s') := by
@@ -594,19 +640,82 @@ theorem problemOf_blocked : ∀ {xs : List Sexp} {cs : List Command} {s : Script
   | cons x xs ih =>
     intro cs s q hx hb h
     rcases problemOf_cons h with h | ⟨s', h, h'⟩
-    · rw [(runCommand_inr h).2.1] at hb
+    · rw [(runCommand_inr h).1] at hb
       contradiction
-    · obtain ⟨c, hxc, ⟨rfl, -⟩ | ⟨-, rest, hrest, rfl⟩⟩ := problem_cons hx
+    · rcases problem_cons hx with ⟨ts, Fs, rfl, -⟩ | ⟨c, hxc, ⟨rfl, -⟩ | ⟨-, rest, hrest, rfl⟩⟩
+      · exact absurd h runCommand_assume
       · obtain rfl := command_check hxc
         exact absurd h runCommand_check
       · exact ih hrest (stays_blocked hxc hb h) h'
+
+/-! ## The assumptions of a query -/
+
+/-- A `distinct` of three terms or more. Eremos reads it in an assumption as it does inside a term, and in an
+assertion in another way. -/
+def isDistinct : Eremos.Sexp → Bool
+  | .list (.symbol "distinct" :: _ :: _ :: _ :: _) => true
+  | _ => false
+
+theorem readTerm_assertion {t : Eremos.Sexp} (h : isDistinct t = false) :
+    Eremos.Reader.readTerm t .bool = Eremos.Reader.readAssertion t := by
+  unfold Eremos.Reader.readAssertion
+  split
+  · simp [isDistinct] at h
+  · rfl
+
+theorem reads_check {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)} {p : LogosTheories.Problem}
+    (hp : ReadsFrom [] naming real scope n k items [.checkSat] p) : p.assertions = [] := by
+  obtain ⟨cs', hcs, hp⟩ := hp
+  obtain rfl : cs' = [.checkSat] := by
+    rcases hcs with h | ⟨-, -, rfl⟩
+    · simpa [readNumerals, expandCommands] using h.symm
+    · rfl
+  obtain rfl := Option.some.inj hp
+  rfl
+
+/-- Eremos reads the assumptions as Noesis reads assertions. -/
+theorem assumptions_same {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)} :
+    ∀ {ts : List Sexp} {Fs : List SmtLib.Syntax.Expr} {p : LogosTheories.Problem} {b b' : Builder} {as : List Nat},
+    (∀ t ∈ ts, ProperNames t) → (∀ t ∈ ts, isDistinct (ofSexp t) = false) → SmtLib.Syntax.terms ts = some Fs →
+    ReadsFrom [] naming real scope n k items (Fs.map .assertion ++ [.checkSat]) p → Agree real scope n items b →
+    (ofSexps ts).mapM (Eremos.Reader.readTerm · .bool) b = .ok (as, b') →
+    Agree real scope n items b' ∧ Grows b.nodes b'.nodes ∧ (∀ a ∈ as, a < b'.nodes.size) ∧
+      as.map (term b'.nodes) = p.assertions
+  | [], Fs, p, b, b', as, _, _, hF, hp, ha, h => by
+    obtain rfl := Option.some.inj hF
+    rw [ofSexps, List.mapM_nil] at h
+    obtain ⟨rfl, rfl⟩ := pure_ok.mp h
+    exact ⟨ha, .refl _, by simp, by rw [reads_check hp]; rfl⟩
+  | t :: ts, Fs, p, b, b', as, hn, hd, hF, hp, ha, h => by
+    simp only [SmtLib.Syntax.terms, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hF
+    obtain ⟨F, h1, Fs, h2, rfl⟩ := hF
+    rw [ofSexps, List.mapM_cons] at h
+    obtain ⟨a, b1, h3, h⟩ := bind_ok.mp h
+    obtain ⟨as, b2, h4, h⟩ := bind_ok.mp h
+    obtain ⟨rfl, rfl⟩ := pure_ok.mp h
+    obtain ⟨F', r, p', he, hr, -, hp', heq⟩ := reads_assertion hp
+    rw [readTerm_assertion (hd _ (.head _))] at h3
+    obtain ⟨h5, h6, h7, h8⟩ := assertion_same ha (hn _ (.head _)) h1 he hr h3
+    obtain ⟨h9, h10, h11, h12⟩ := assumptions_same (fun t h => hn t (.tail _ h)) (fun t h => hd t (.tail _ h)) h2 hp' h5 h4
+    refine ⟨h9, h6.nodes.trans h10, ?_, ?_⟩
+    · intro a' hm
+      rcases List.mem_cons.mp hm with rfl | hm
+      · exact Nat.lt_of_lt_of_le h7 h10.size
+      · exact h11 a' hm
+    · rw [List.map_cons, h12, heq, ← h8, term_grows h10 h5.good.ordered a h7]
+
+/-- The assumptions of a query that are covered. -/
+def okQuery (x : Sexp) : Bool :=
+  match ofSexp x with
+  | .list [.reserved "check-sat-assuming", .list ts] => ts.all fun t => !isDistinct t
+  | _ => true
 
 /-- **Eremos solves the terms that Noesis reads.** -/
 theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
     {real : Bool} {scope : SortScope} {n k : Nat} {items : List (String × Item)}
     {p : LogosTheories.Problem} {s : Script} {q : Eremos.Problem}, SmtLib.Syntax.problem xs = some cs →
     (∀ c ∈ cs, Covered c) → logicFirst cs = true → (cs.any setsLogic = true → s.builder.scopes.size = 0) →
-    (∀ x ∈ xs, ProperNames x) → ReadsFrom [] naming real scope n k items cs p →
+    (∀ x ∈ xs, ProperNames x) → (∀ x ∈ xs, okQuery x = true) → ReadsFrom [] naming real scope n k items cs p →
     Agree real scope n items s.builder →
     s.blocked = none → (∀ a ∈ s.asserts, a < s.builder.nodes.size) →
     EremosTheories.problemOf s (xs.map ofSexp) = .ok q →
@@ -615,36 +724,42 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
   induction xs with
   | nil => intro cs real scope n k items p s q hx; contradiction
   | cons x xs ih =>
-    intro cs real scope n k items p s q hx hc hlf hls hbar hp hr hb ha h
-    obtain ⟨c, hxc, ⟨rfl, rfl⟩ | ⟨hne, rest, hrest, rfl⟩⟩ := problem_cons hx
+    intro cs real scope n k items p s q hx hc hlf hls hbar hq hp hr hb ha h
+    rcases problem_cons hx with ⟨ts, Fs, rfl, hF, rfl⟩ | ⟨c, hxc, ⟨rfl, rfl⟩ | ⟨hne, rest, hrest, rfl⟩⟩
+    · rcases problemOf_cons h with h | ⟨s', h, -⟩
+      · rcases (runCommand_inr h).2 with ⟨he, -⟩ | ⟨ts', as, b', he, hread, rfl⟩
+        · exact absurd (Eremos.Sexp.list.inj he) (by simp [ofSexps])
+        · obtain rfl : ofSexps ts = ts' := by
+            have := Eremos.Sexp.list.inj he
+            simp only [ofSexps, ofSexp, List.cons.injEq, Eremos.Sexp.list.injEq, and_true] at this
+            exact this.2
+          have hd : ∀ t ∈ ts, isDistinct (ofSexp t) = false := by
+            have := hq _ (.head _)
+            simp only [okQuery, he, List.all_eq_true, Bool.not_eq_true', ofSexps_eq, List.forall_mem_map] at this
+            exact this
+          obtain ⟨h1, h2, h3, h4⟩ := assumptions_same
+            (fun t ht => ((hbar _ (.head _)).mem (.tail _ (.head _))).mem ht) hd hF hp hr hread
+          refine (problem_terms h1.good fun a hm => ?_).trans ?_
+          · rcases Array.mem_append.mp hm with hm | hm
+            · exact Nat.lt_of_lt_of_le (ha a hm) h2.size
+            · exact h3 a (by simpa using hm)
+          · rw [Array.toList_append, List.map_append, h4]
+            congr 1
+            exact List.map_congr_left fun a hm => term_grows h2 hr.good.ordered a (ha a (Array.mem_toList_iff.mp hm))
+      · exact absurd h runCommand_assume
     · obtain rfl := command_check hxc
-      have hp' : p.assertions = [] := by
-        obtain ⟨cs', hcs, hp⟩ := hp
-        obtain rfl : cs' = [.checkSat] := by
-          rcases hcs with h | ⟨-, -, rfl⟩
-          · simpa [readNumerals, expandCommands] using h.symm
-          · rfl
-        obtain rfl := Option.some.inj hp
-        rfl
       rcases problemOf_cons h with h | ⟨s', h, -⟩
-      · obtain ⟨-, -, rfl⟩ := runCommand_inr h
-        rw [hp', List.append_nil]
-        exact problem_terms hr.good ha
+      · rcases (runCommand_inr h).2 with ⟨-, rfl⟩ | ⟨ts', as, b', he, -⟩
+        · rw [reads_check hp, List.append_nil]
+          exact problem_terms hr.good ha
+        · exact absurd (Eremos.Sexp.list.inj he) (by simp [ofSexps])
       · exact absurd h runCommand_check
     · have hc' : ∀ c ∈ rest, Covered c := fun c h => hc c (by simp [h])
       rw [logicFirst, Bool.and_eq_true] at hlf
       have hbar' : ∀ x ∈ xs, ProperNames x := fun x h => hbar x (by simp [h])
+      have hq' : ∀ x ∈ xs, okQuery x = true := fun x h => hq x (by simp [h])
       rcases problemOf_cons h with h | ⟨s', h, h'⟩
-      · refine absurd ?_ hne
-        have hx := (runCommand_inr h).1
-        cases x with
-        | atom a => rw [ofSexp] at hx; exact absurd hx (atomOf_list _)
-        | expr ys =>
-          rw [ofSexp, ofSexps_eq] at hx
-          have hx := Eremos.Sexp.list.inj hx
-          rcases ys with _ | ⟨y, _ | _⟩ <;> simp at hx
-          obtain rfl := ofSexp_reserved hx
-          exact (Option.some.inj hxc).symm
+      · exact absurd h (runCommand_other hxc hne)
       · rcases hc c (by simp) with ⟨h1, h2⟩ | ⟨F, rfl⟩ | rfl
         · rcases step_ok hxc h1 h2 hp hr (fun h => hls (by simp [h])) (hbar x (.head _)) hb h with hs | hs
           · exact absurd h' (problemOf_blocked hrest hs)
@@ -655,7 +770,7 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
                 rw [h, Bool.and_true] at this
                 simpa using this
               rw [hsc h3]
-              exact hls (by rw [List.any_cons, h, Bool.or_true])) hbar' hp' hr' hb'
+              exact hls (by rw [List.any_cons, h, Bool.or_true])) hbar' hq' hp' hr' hb'
               (by rw [hsa]; exact fun a h => Nat.lt_of_lt_of_le (ha a h) hn.size) h'
             rw [this, hsa, heq]
             congr 1
@@ -674,7 +789,7 @@ theorem problemOf_ok : ∀ {xs : List Sexp} {cs : List Command}
             have := ih hrest hc' hlf.2 (fun h => by
               show b'.scopes.size = 0
               rw [h2.scopes]
-              exact hls (by rw [List.any_cons, h, Bool.or_true])) hbar' hp' h1 hb (s := { s with
+              exact hls (by rw [List.any_cons, h, Bool.or_true])) hbar' hq' hp' h1 hb (s := { s with
               builder := b', last := none, asserts := s.asserts.push a }) ?_ h'
             · rw [this, heq]
               simp only [Array.toList_push, List.map_append, List.map_cons, List.map_nil,
@@ -714,10 +829,11 @@ theorem okCommand_covered {c : Command} (h : okCommand c = true) : Covered c := 
     exact eq_of_beq h
 
 /-- The scripts that the theorem covers. They have only the commands that are covered, set the logic before
-they define functions, and no `:named` hides a constant such as `re.none`. -/
+they define functions, and no `:named` hides a constant such as `re.none`. No assumption is a `distinct` of
+three terms or more. -/
 def okScript (xs : List Sexp) : Bool :=
   (SmtLib.Syntax.problem xs).any (fun cs => cs.all okCommand && logicFirst cs) &&
-    xs.all fun x => !EremosNames.hides (EremosLexer.ofSexp x)
+    xs.all fun x => !EremosNames.hides (EremosLexer.ofSexp x) && okQuery x
 
 /-- **Eremos solves the terms that Noesis reads in the text**, if `okScript` accepts it. -/
 theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
@@ -741,7 +857,7 @@ theorem readProblem?_terms {text : String} {p : LogosTheories.Problem}
     have hok := hc xs hxs
     simp only [okScript, hcs, Option.any_some, Bool.and_eq_true, List.all_eq_true] at hok
     exact problemOf_ok hcs (fun c h => okCommand_covered (hok.1.1 c h)) hok.1.2 (fun _ => rfl)
-      (proper_text hxs fun x h => by simpa using hok.2 x h) hread agree_start rfl (by simp [EremosTheories.start])
+      (proper_text hxs fun x h => by simpa using (hok.2 x h).1) (fun x h => (hok.2 x h).2) hread agree_start rfl (by simp [EremosTheories.start])
       (EremosTheories.readProblem?_ok (Lexer.readText_iff.mp hxs) h)
   · contradiction
 

@@ -154,7 +154,7 @@ inductive ProblemLine where
 
 /--
 A problem's commands, read in turn over the signature `sig` by the problem
-reader, up to the first `check-sat`. A command it refuses is reported and
+reader, up to the first query. A command it refuses is reported and
 stepped over, and a symbol it does not declare is then unknown to it.
 -/
 def readProblem (sig : Scope) (cmds : List Sexp) : List ProblemLine :=
@@ -162,6 +162,10 @@ def readProblem (sig : Scope) (cmds : List Sexp) : List ProblemLine :=
 where
   go (Δ : Problem.Locals) : List Sexp → List ProblemLine
     | [] => []
+    | .expr [.atom "check-sat-assuming", .expr ts] :: _ => ts.map fun t =>
+      match (SmtLib.Syntax.term t).bind (Problem.readExpr sig Δ) with
+      | some t => .assert t
+      | none => .refused (.expr [.atom "assert", t])
     | cmd :: rest =>
       match SmtLib.Syntax.command cmd with
       | some .checkSat => []

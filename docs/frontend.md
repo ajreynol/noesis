@@ -90,7 +90,8 @@ does not say that they have those sorts. A reader must refuse a definition that
 is not well sorted, even if nothing uses it.
 
 **Only the commands that bear on the verdict have a meaning.** A problem's
-meaning ends at its first `check-sat`. A `define-fun` is a definition, where
+meaning ends at its first query. The assumptions of a `check-sat-assuming` are
+read as assertions. A `define-fun` is a definition, where
 ethos's reference reader makes it an assertion. The grammar checks `step`,
 `assume-push` and `step-pop`. They contribute no top-level assumptions.
 The proof checker decides whether the inferences are valid.
@@ -450,8 +451,8 @@ a name to each value of its sort. A `let` is parallel: its bindings are read in
 the outer environment, and each is worked out where its name is used. A
 `define-fun` names a function of its arguments, read where it is written, and a
 `define-const` is read as one with no parameters.
-`Syntax.problem` stops at the first `check-sat`. The remaining text must
-still form s-expressions. The cvc5 reader checks the entire script.
+`Syntax.problem` stops at the first query, and puts an assertion for each assumption of a
+`check-sat-assuming` before it. The remaining text must still form s-expressions.
 `meaning` interprets declarations, definitions and assertions. It ignores
 metadata after the grammar checks its shape. A name is declared at most once.
 
@@ -629,7 +630,7 @@ Follow [`Lexer.Reads`](../Noesis/Lexer.lean) for the characters,
 [`Syntax.problem`](../Noesis/SmtLib/Syntax.lean) for the first query,
 [`SmtLib.lean`](../Noesis/SmtLib.lean) for names, scopes and binders, and
 [`LogosTheories.smt`](../probes/logos/Theories.lean) for the Logos operator of each name.
-The conclusions together depend on **2,758 source lines**, of which 1,319 are Logos's. The text
+The conclusions together depend on **2,765 source lines**, of which 1,319 are Logos's. The text
 after the table below explains that count.
 
 **To review the claim about a file**, start with `Lexer.Reads`, the concrete
@@ -669,25 +670,25 @@ the five theorems about their answers, including their external proof dependenci
 | part | root | source lines |
 | --- | --- | ---: |
 | lexical grammar | `Lexer.Reads` | 107 |
-| (A) concrete grammar | `SmtLib.Syntax.problem` | 263 |
+| (A) concrete grammar | `SmtLib.Syntax.problem` | 270 |
 | (B) concrete grammar and standalone policy | `Eunoia.Syntax.proof`, `Eunoia.Syntax.standalone` | 118 |
 | (C) concrete grammar | `Eunoia.Syntax.signature` | 135 |
-| all three concrete grammars | | 440 |
-| lexical and concrete grammars | | 543 |
+| all three concrete grammars | | 447 |
+| lexical and concrete grammars | | 550 |
 | (C) term elaboration | `Eunoia.readTerm` | 601 |
 | (C) signature elaboration | `Eunoia.elabSignature` | 926 |
 | refuted terms in a model | `Model.RefutedTerms` | 251 |
 | (B) proof refutation over an elaborated signature | `Proof.RefutedText` | 1,009 |
-| (A) over any structure | `SmtLib.Unsatisfiable` | 834 |
-| (A) `unsat` from text over any structure | `SmtLib.UnsatisfiableText` | 942 |
-| (A) `sat` from text over any structure | `SmtLib.SatisfiableText` | 932 |
-| (A) both conclusions from text | | **945** |
-| (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 1,499 |
-| combined generic specification | | **2,150** |
-| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **2,234** |
+| (A) over any structure | `SmtLib.Unsatisfiable` | 841 |
+| (A) `unsat` from text over any structure | `SmtLib.UnsatisfiableText` | 949 |
+| (A) `sat` from text over any structure | `SmtLib.SatisfiableText` | 939 |
+| (A) both conclusions from text | | **952** |
+| (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 1,506 |
+| combined generic specification | | **2,157** |
+| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **2,241** |
 
-**The results about problems depend on 2,758 lines** by this measure. Of these, 939 are general
-definitions above: 484 of concrete grammar and sort expansion, 346 of SMT-LIB semantics,
+**The results about problems depend on 2,765 lines** by this measure. Of these, 946 are general
+definitions above: 491 of concrete grammar and sort expansion, 346 of SMT-LIB semantics,
 105 of the lexer and four of s-expressions. Another 500 are
 [the structure](../probes/logos/Theories.lean) that gives each SMT-LIB name its
 Logos operator, and 1,319 are Logos's own SMT semantics at `0f941182`. The probe counts only the

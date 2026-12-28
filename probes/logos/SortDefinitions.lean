@@ -1016,8 +1016,8 @@ theorem command_inline (h : Alias ds A S) {x : Sexp} {c : Command} (hok : okComm
 
 theorem problem_step {x : Sexp} {xs : List Sexp} {c : Command} (hc : command x = some c) (h1 : c ≠ .checkSat) (h2 : c ≠ .exit) :
     problem (x :: xs) = (problem xs).map (c :: ·) := by
-  rw [problem, hc]
-  cases c <;> first | contradiction | (cases problem xs <;> rfl)
+  rw [ReaderSyntax.problem_command (ReaderSyntax.command_not_assuming hc), hc]
+  cases c <;> first | contradiction | rfl
 
 /-- **Noesis reads the same without the defined sorts.** -/
 theorem problem_inline {ok : Defs → Sexp → Bool} : ∀ {xs : List Sexp} {ds : Defs} {A S : SortScope} {n : Nat} {real : Bool}
@@ -1031,24 +1031,23 @@ theorem problem_inline {ok : Defs → Sexp → Bool} : ∀ {xs : List Sexp} {ds 
     intro ds A S n real xs' cs es hi hp hA he
     -- A command that stays.
     have stays : ∀ {x' : Sexp} {xs'' : List Sexp}, xs' = x' :: xs'' → inlineFile ok ds xs = some xs'' →
-        (∀ c, command x = some c → ∃ c', command x' = some c' ∧ Follows ds A S c c') →
+        (∀ c, command x = some c → ∃ c', command x' = some c' ∧ Follows ds A S c c') → (∃ c, command x = some c) →
         ∃ cs', problem xs' = some cs' ∧ expandCommands [] S n (readNumerals real cs') = some es := by
-      rintro x' xs'' rfl hr hc
-      obtain ⟨c, h1⟩ : ∃ c, command x = some c := by
-        rw [problem] at hp
-        cases h : command x with
-        | none => rw [h] at hp; contradiction
-        | some c => exact ⟨c, rfl⟩
+      rintro x' xs'' rfl hr hc ⟨c, h1⟩
+      have only : ∀ {y : Sexp} {ys : List Sexp} {d : Command}, command y = some d → problem (y :: ys) = (some d).bind fun
+          | .checkSat => some [.checkSat]
+          | .exit => none
+          | c => (problem ys).map (c :: ·) := fun h => h ▸ ReaderSyntax.problem_command (ReaderSyntax.command_not_assuming h)
       obtain ⟨c', h2, hf⟩ := hc c h1
       by_cases h3 : c = .checkSat
       · obtain rfl := hf.check h3
         subst h3
-        rw [problem, h1] at hp
+        rw [only h1] at hp
         obtain rfl := Option.some.inj hp
-        exact ⟨[.checkSat], by rw [problem, h2]; rfl, he⟩
+        exact ⟨[.checkSat], only h2, he⟩
       by_cases h4 : c = .exit
       · subst h4
-        rw [problem, h1] at hp
+        rw [only h1] at hp
         contradiction
       obtain ⟨h5, h6⟩ := hf.other h3 h4
       rw [problem_step h1 h3 h4] at hp
@@ -1093,14 +1092,22 @@ theorem problem_inline {ok : Defs → Sexp → Bool} : ∀ {xs : List Sexp} {ds 
       · rename_i hd
         obtain rfl := List.isEmpty_iff.mp hd
         obtain ⟨xs'', h1, h2⟩ := Option.map_eq_some_iff.mp hi
-        refine stays h2.symm h1 fun c hc => ⟨c, hc, ?_⟩
+        rcases ReaderSyntax.problem_cons hp with ⟨ts, Fs, rfl, hF, rfl⟩ | ⟨c, hc, -⟩
+        · -- `check-sat-assuming`
+          subst h2
+          rw [hA.same rfl] at he
+          exact ⟨_, by simp [problem, hF], he⟩
+        refine stays h2.symm h1 (fun c hc => ⟨c, hc, ?_⟩) ⟨c, hc⟩
         rw [hA.same rfl]
         exact follows_self c
       · split at hi <;> try contradiction
         rename_i hok
         rw [Bool.and_eq_true] at hok
         obtain ⟨xs'', h1, h2⟩ := Option.map_eq_some_iff.mp hi
-        exact stays h2.symm h1 fun c hc => command_inline hA hok.1 hc
+        refine stays h2.symm h1 (fun c hc => command_inline hA hok.1 hc) ?_
+        rcases ReaderSyntax.problem_cons hp with ⟨ts, Fs, rfl, -⟩ | ⟨c, hc, -⟩
+        · simp [okCommand] at hok
+        · exact ⟨c, hc⟩
 
 /-- A text that defines no sorts before its `check-sat` stays as it is up to there. -/
 theorem problem_same {ok : Defs → Sexp → Bool} : ∀ {xs xs' : List Sexp} {cs : List Command} {real : Bool},
@@ -1111,11 +1118,12 @@ theorem problem_same {ok : Defs → Sexp → Bool} : ∀ {xs xs' : List Sexp} {c
   | nil => intro xs' cs real _ h; contradiction
   | cons x xs ih =>
     intro xs' cs real hi hp hb
-    obtain ⟨c, h1⟩ : ∃ c, command x = some c := by
-      rw [problem] at hp
-      cases h : command x with
-      | none => rw [h] at hp; contradiction
-      | some c => exact ⟨c, rfl⟩
+    rcases ReaderSyntax.problem_cons hp with ⟨ts, Fs, rfl, hF, rfl⟩ | ⟨c, h1, -⟩
+    · -- `check-sat-assuming`
+      simp only [inlineFile, List.isEmpty_nil, ite_true, Sexp.expr.injEq, List.cons.injEq, reduceCtorEq, and_false,
+        imp_false, not_false_eq_true, implies_true] at hi
+      obtain ⟨xs'', -, rfl⟩ := Option.map_eq_some_iff.mp hi
+      simp [problem, hF]
     unfold inlineFile at hi
     split at hi
     · contradiction
@@ -1138,11 +1146,11 @@ theorem problem_same {ok : Defs → Sexp → Bool} : ∀ {xs xs' : List Sexp} {c
       obtain ⟨xs'', h2, rfl⟩ := Option.map_eq_some_iff.mp hi
       by_cases h3 : c = .checkSat
       · subst h3
-        rw [problem, h1] at hp ⊢
+        rw [ReaderSyntax.problem_command (ReaderSyntax.command_not_assuming h1), h1] at hp ⊢
         exact hp
       by_cases h4 : c = .exit
       · subst h4
-        rw [problem, h1] at hp
+        rw [ReaderSyntax.problem_command (ReaderSyntax.command_not_assuming h1), h1] at hp
         contradiction
       rw [problem_step h1 h3 h4] at hp ⊢
       obtain ⟨rest, h7, rfl⟩ := Option.map_eq_some_iff.mp hp

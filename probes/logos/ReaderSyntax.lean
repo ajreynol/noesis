@@ -919,13 +919,43 @@ theorem command_assertion {x : Sexp} {F : SmtLib.Syntax.Expr}
     | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
         Option.map_eq_map, Option.map_eq_some_iff, reduceCtorEq, and_false, exists_false] at hx)
 
+/-- `x` is a `check-sat-assuming`, and `cs` asserts its terms and then asks. -/
+def Assumes (x : Sexp) (cs : List Command) : Prop :=
+  ∃ ts Fs, x = .expr [.atom "check-sat-assuming", .expr ts] ∧ SmtLib.Syntax.terms ts = some Fs ∧
+    cs = Fs.map .assertion ++ [.checkSat]
+
+omit [LogosTheories.Dialect] in
+/-- What `problem` makes of a command, or it is a `check-sat-assuming`. -/
+theorem problem_command {x : Sexp} {xs : List Sexp} (h : ∀ ts, x ≠ .expr [.atom "check-sat-assuming", .expr ts]) :
+    SmtLib.Syntax.problem (x :: xs) = (SmtLib.Syntax.command x).bind fun
+      | .checkSat => some [.checkSat]
+      | .exit => none
+      | c => (SmtLib.Syntax.problem xs).map (c :: ·) := by
+  rw [SmtLib.Syntax.problem.eq_3 _ _ h]
+  cases SmtLib.Syntax.command x with
+  | none => rfl
+  | some c => cases c <;> first | rfl | (cases SmtLib.Syntax.problem xs <;> rfl)
+
+omit [LogosTheories.Dialect] in
+theorem command_not_assuming {x : Sexp} {c : Command} (hx : SmtLib.Syntax.command x = some c) (ts : List Sexp) :
+    x ≠ .expr [.atom "check-sat-assuming", .expr ts] := by
+  rintro rfl
+  simp [SmtLib.Syntax.command] at hx
+
+omit [LogosTheories.Dialect] in
 theorem problem_cons {x : Sexp} {xs : List Sexp} {cs : List Command}
-    (h : SmtLib.Syntax.problem (x :: xs) = some cs) : ∃ c, SmtLib.Syntax.command x = some c ∧
+    (h : SmtLib.Syntax.problem (x :: xs) = some cs) : Assumes x cs ∨ ∃ c, SmtLib.Syntax.command x = some c ∧
       (c = .checkSat ∧ cs = [.checkSat] ∨
         c ≠ .checkSat ∧ ∃ rest, SmtLib.Syntax.problem xs = some rest ∧ cs = c :: rest) := by
-  simp only [SmtLib.Syntax.problem, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  by_cases ha : ∃ ts, x = .expr [.atom "check-sat-assuming", .expr ts]
+  · obtain ⟨ts, rfl⟩ := ha
+    simp only [SmtLib.Syntax.problem, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨Fs, hF, rfl⟩ := h
+    exact .inl ⟨ts, Fs, rfl, hF, rfl⟩
+  rw [SmtLib.Syntax.problem.eq_3 _ _ fun ts h => ha ⟨ts, h⟩] at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨c, hc, h⟩ := h
-  refine ⟨c, hc, ?_⟩
+  refine .inr ⟨c, hc, ?_⟩
   split at h
   · exact .inl ⟨rfl, (Option.some.inj h).symm⟩
   · contradiction

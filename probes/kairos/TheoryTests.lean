@@ -620,6 +620,10 @@ def main : IO Unit := do
   let some (_, bars, proof) := positive.head? | throw (IO.userError "no fixture")
   checkPair "unused assertion" (bars.replace "(check-sat)" "(assert true) (check-sat)") proof true
   checkPair "unused ill-sorted assertion" (bars.replace "(check-sat)" "(assert 1) (check-sat)") proof false
+  let assuming := bars.replace "(assert (not |flag|))\n(check-sat)"
+  checkPair "assumptions" (assuming "(check-sat-assuming (true (not |flag|)))") proof true
+  checkPair "another assumption" (assuming "(check-sat-assuming (|flag|))") proof false
+  checkPair "assumptions of a later query" (assuming "(check-sat) (check-sat-assuming ((not |flag|)))") proof false
   checkPair "no query" (bars.replace "(check-sat)" "") proof false
   checkPair "no refutation" bars "(assume @p1 flag)" false
   mismatch "other constant" "bit-vectors" (·.replace "#b0001" "#b0000")

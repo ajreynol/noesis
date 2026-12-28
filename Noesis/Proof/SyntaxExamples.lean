@@ -28,6 +28,16 @@ example : ["(assert (let ((unused (f))) true))", "(assert (exists () false))",
 /-- The problem grammar covers the first query. -/
 example : (SmtLib.Syntax.readProblem "(check-sat) (check-sat)").isSome := by decide +kernel
 
+/-- `check-sat-assuming` asserts its terms and then asks. -/
+example :
+    (match SmtLib.Syntax.readProblem "(assert p) (check-sat-assuming (q (not r))) (assert false)" with
+     | some [.assertion (.atom "p"), .assertion (.atom "q"), .assertion (.app "not" [.atom "r"]), .checkSat] => true
+     | _ => false) = true := by decide +kernel
+
+example : (SmtLib.Syntax.readProblem "(check-sat-assuming ())").isSome ∧
+    ["(check-sat-assuming)", "(check-sat-assuming p)", "(check-sat-assuming (p) q)", "(check-sat-assuming ((f)))"].all
+      (fun s => (SmtLib.Syntax.readProblem s).isNone) := by decide +kernel
+
 /-- The grammar has a production for define-fun even though the generic
 reader into signature terms does not implement it yet. -/
 example :

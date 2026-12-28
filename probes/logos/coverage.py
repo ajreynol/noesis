@@ -91,8 +91,9 @@ def select_problems(directories):
             if answer is None:
                 continue
             commands, _, named = scan(text)
-            if not named and commands.count('check-sat') == 1 and not {
-                    'push', 'pop', 'check-sat-assuming', 'reset', 'reset-assertions'} & set(commands):
+            queries = commands.count('check-sat') + commands.count('check-sat-assuming')
+            if not named and queries == 1 and not {
+                    'push', 'pop', 'reset', 'reset-assertions'} & set(commands):
                 problems[path] = answer
     return problems
 

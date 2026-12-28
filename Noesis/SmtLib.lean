@@ -11,8 +11,9 @@ in an environment. This avoids substitution and variable capture.
 
 A problem file asks whether its assertions can all hold. So the commands given a
 meaning here are the ones that bear on that: declarations, `define-fun`,
-`assert` and `check-sat`. Commands after the first `check-sat` are not part of
-the problem. SMT-LIB allows more than one `check-sat`, and ethos and kairos
+`assert` and the query. `Syntax.problem` has put an `assert` for each assumption of a
+`check-sat-assuming`. Commands after the first query are not part of
+the problem. SMT-LIB allows more than one query, and ethos and kairos
 refuse a file that has more. A parser may refuse that too.
 
 The definitions cover atoms (symbols, quoted symbols and literals), application,
@@ -380,7 +381,7 @@ The meaning of a problem file. `I` gives each declared symbol its value.
 - `declare-sort` and `define-sort` have been replaced by `Syntax.expandSorts`. A block of
   datatypes with parameters now comes with its instances, and brings the same into scope.
 
-A file with no `check-sat` has no meaning, nor has one that declares a symbol of a
+A file with no query has no meaning, nor has one that declares a symbol of a
 sort expression that denotes no sort. A name is declared or defined at most once.
 -/
 noncomputable def meaning (I : String → M.Val) : Env M → List Syntax.Command → Option (Reading M)

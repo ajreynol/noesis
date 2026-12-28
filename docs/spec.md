@@ -23,7 +23,7 @@ accepted answer but not that the parser is right on other files.
 ## Scope
 
 - **SMT-LIB problems.** Target cvc5's `--safe-mode=safe` with proof production,
-  starting with non-incremental scripts with one `check-sat`.
+  starting with non-incremental scripts with one query, `check-sat` or `check-sat-assuming`.
   [cvc5 safe mode](https://cvc5.github.io/docs/cvc5-1.4.2/options.html#lbl-option-safe-mode)
 - **CPC proofs.** Read the proof text and corresponding `Cpc.eo` signature for
   that profile. Use `--dag-thresh=0` to avoid printer-introduced `let` in proof terms.
@@ -218,10 +218,12 @@ symbols, each a value of its declared sort, makes every assertion true.
   does not depend on its body having one, so with a strict `let`,
   `(let ((y e)) (forall ((x Int)) y))` would have no value where its
   substitution has one.
-- **The generic problem ends at the first `check-sat`.** The grammar checks
+- **The problem ends at the first query.** The grammar checks
   declarations, definitions, assertions and metadata through that command.
-  Metadata payloads are opaque. Later text must still form s-expressions. The
-  cvc5 reader checks the complete script and accepts only one query.
+  Metadata payloads are opaque. Later text must still form s-expressions.
+- **`(check-sat-assuming (t …))` asserts each `t`, and then asks.** SMT-LIB defines it as the question
+  whether the assertions and the assumptions can be true together. Since SMT-LIB 2.7, an assumption can be any
+  formula.
 - **The caller supplies** the sorts and the theory operators. An operator is
   applied to all of its arguments at once, as SMT-LIB writes it. Logos's model
   is the intended one.
@@ -711,51 +713,54 @@ An integer is read as a real where a real is needed, and `and`, `or`, `+` and `*
 may have one argument.
 
 **Coverage.** This counts how often the terms are proved equal or the comparison succeeds. It does not
-test the theorems: where neither holds, Noesis gives no answer. On 2026-12-26
+test the theorems: where neither holds, Noesis gives no answer. On 2026-12-27
 [`coverage.py`](../probes/logos/coverage.py) compared the readings on cvc5's `regress0` and
-`regress1` at `94cdee7037`. They have 3,213 problems of up to 300 kB with one query, no `push`,
+`regress1` at `94cdee7037`. They have 3,773 problems of up to 300 kB with one query, no `push`,
 `pop`, `reset` or `:named`, and an expected answer of `sat` or `unsat`. The safe mode of cvc5 1.5.0 accepts
-2,237 of them without the options that a test gives on its command line, and only those count.
-With Telos `cfd11ed`, on 2026-12-27:
+2,733 of them without the options that a test gives on its command line, and only those count. The query
+of 496 of these is a `check-sat-assuming`. Earlier measurements left them out. With Telos `cfd11ed`:
 
 | result | files |
 | --- | ---: |
 | Telos is proved to read the same terms as Noesis | 2,174 |
 | Noesis and Telos read the same terms | 18 |
-| neither reads the file | 18 |
+| neither reads the file | 20 |
 | only Noesis refuses the file | 27 |
+| only Telos refuses the file | 494 |
 
-In the second row Noesis compared the terms, because the proof does not cover the file. This measures
-reading. It does not say that Telos decides those problems.
+In the second row Noesis compared the terms, because the proof does not cover the file. In the last row are
+all files with a `check-sat-assuming` that Noesis reads, as Telos [does not support
+it](upstream-requests.md#telos-check-sat-assuming). This measures reading. It does not say that Telos
+decides those problems.
 
-For Kairos, cvc5 1.5.0 in safe mode gave proofs, within three seconds each, of 1,154 of the
-1,242 problems that are `unsat`. **Kairos and Noesis verified 1,040 of them against the
-original text.**
+For Kairos, cvc5 1.5.0 in safe mode gave proofs, within three seconds each, of 1,456 of the
+1,549 problems that are `unsat`. **Kairos and Noesis verified 1,336 of them against the
+original text.** In 296 of these the query is a `check-sat-assuming`.
 
 | result | proofs |
 | --- | ---: |
-| verified | 1,040 |
+| verified | 1,336 |
 | Kairos rejects the proof or cannot read it | 35 |
-| Noesis and Kairos read the problem differently | 31 |
+| Noesis and Kairos read the problem differently | 35 |
 | the proof uses `trust`, which Kairos does not have | 29 |
-| Noesis refuses the problem | 16 |
-| the check did not finish in 30 seconds | 3 |
+| Noesis refuses the problem | 17 |
+| the check did not finish in 30 seconds | 4 |
 
 - **Rejected.** In 21 of the 35, the problem has an `and` or `or` with one argument, such
   as `(and p)`, and the proof assumes `p`. In two, cvc5 prints a quoted symbol without
   its quotes. Two use the rule `str-replace-one-pre`, which cvc5 and Logos both changed after
   cvc5 1.5.0.
-- **Read differently.** In 30 of the 31, [Kairos leaves an integer in a real
+- **Read differently.** In 34 of the 35, [Kairos leaves an integer in a real
   position](upstream-requests.md#kairos-mixed-integer-and-real-arithmetic-in-a-reference),
   which has no meaning in Logos. In the other,
   `regress0/quantifiers/dd.sparknacl-stream-bv-var-elim.smt2`, a bound variable has the
   name of a sort. Kairos follows Ethos, which supports neither.
-- **Not finished.** Two proofs are over 11 MB, and cvc5 needs about three seconds for one of
-  them, so some runs have 1,153 proofs. The third,
+- **Not finished.** Three proofs are over 11 MB, and cvc5 needs about three seconds for them, so a run on
+  a busy machine can have fewer proofs. The fourth,
   `regress0/strings/sub-matching-unsat-24.smt2`, compares strings of 54,456 and 235,278
   characters.
 
-cvc5's own regressions exclude 41 of these 114 failures from checks against the problem
+cvc5's own regressions exclude 42 of these 120 failures from checks against the problem
 ([cvc5 #13333](https://github.com/cvc5/cvc5/pull/13333)). An older cvc5, `a307c0f79e`, uses rules
 that Kairos does not have more often, and derives the equation of a definition by `refl`. Kairos
 rejects that, because to it the defined symbol is a new one.
@@ -795,8 +800,7 @@ probes/kairos/run.sh "$kairos" theories coverage /path/to/bin/cvc5 "$cvc5/test/r
 
 `--out DIRECTORY` keeps the proofs and the result of each file, and `--compare RESULTS` prints
 what changed since an earlier `results.tsv`. `--jobs`, `--time` and `--memory` set the
-limits. With 7 jobs the Kairos run took a little over two minutes, about half of it to build
-the check.
+limits. With 7 jobs the Kairos run took about two minutes, once the check was built.
 
 The Kairos runs need the compiled Mathlib module `Mathlib.Analysis.Real.Cardinality`, which
 Kairos itself does not use. Mathlib's cache has it.
@@ -805,8 +809,8 @@ The [Telos tests](../probes/telos/TheoryTests.lean) cover 61 `unsat` answers,
 16 `sat` answers, one `unknown` under a resource limit, 35 refusals, eleven deliberate mismatches
 and the size limit. The
 [Kairos tests](../probes/kairos/TheoryTests.lean) cover 24 cvc5 proofs, one of them also with an
-assertion that it does not use, one proof with a numeral in a logic of reals, ten
-deliberate mismatches and six refusals. Both fail if a theorem depends on an
+assertion that it does not use and with a `check-sat-assuming`, one proof with a numeral in a logic of
+reals, ten deliberate mismatches and eight refusals. Both fail if a theorem depends on an
 axiom other than `propext`, `Classical.choice` and `Quot.sound`.
 
 #### Telos's parser
@@ -862,6 +866,8 @@ then `solve` compares the terms.
 - **Logics** for which Telos and Noesis disagree on whether `1` is a real. None of the files above
   has one.
 
+The query has to be a `check-sat`. Telos does not support
+[`check-sat-assuming`](upstream-requests.md#telos-check-sat-assuming).
 What comes after the first `check-sat` does not matter, as the problem ends there. It may be a
 `get-value`, more declarations or another query. Telos refuses an assertion there.
 
@@ -942,8 +948,8 @@ theorem solve_sat_correct {text limits m} (h : solve text limits = .ok (.sat m))
     LogosTheories.SatisfiableText text
 ```
 
-`solve` runs Eremos's own script up to the first `check-sat`, and then asks Eremos about the
-`Problem`. Its terms must be those of the text. This is proved for the texts described below, and for
+`solve` runs Eremos's own script up to the first query, which may have assumptions, and then asks Eremos
+about the `Problem`. Its terms must be those of the text. This is proved for the texts described below, and for
 the others `solve` compares them. [Eremos's dialect](../probes/eremos/EremosTerms.lean)
 differs more than those of Telos and Kairos. It has fewer operators, so `(< a b)` is `(not (<= b a))`
 and `(=> a b)` is `(or (not a) b)`. It nests `and` and `+` to the left, it numbers
@@ -1000,6 +1006,10 @@ answer holds without a comparison, however large the terms are. `okScript` leave
   [stands for the term that has it](upstream-requests.md#eremos-names-of-the-theory-of-strings). Noesis reads no
   names from `:named`, so for it the name is still the regular expression.
 
+- **A `check-sat-assuming` with a `distinct` of three terms or more** as an assumption. Eremos reads it as it
+  does inside a term, with a part for each pair, and in an assertion as one term. Both mean the same, but
+  `solve` compares terms, and refuses the file if they differ.
+
 The proof has these parts:
 
 - [`EremosNodes.lean`](../probes/eremos/EremosNodes.lean): Eremos stores each term once, and drops
@@ -1034,22 +1044,22 @@ The proof has these parts:
 - [`EremosCommands.lean`](../probes/eremos/EremosCommands.lean): so the terms of the whole text are.
 
 **Coverage.** This covers Booleans, integers, reals, bit-vectors, strings, regular expressions, arrays,
-datatypes, declared sorts, functions and quantifiers. On the 2,237 problems above, with Eremos `c5f62ce`:
+datatypes, declared sorts, functions and quantifiers. On the 2,733 problems above, with Eremos `c5f62ce`:
 
 | result | files |
 | --- | ---: |
-| Eremos is proved to read the same terms as Noesis | 1,807 |
-| neither reads the file | 365 |
+| Eremos is proved to read the same terms as Noesis | 2,288 |
+| neither reads the file | 376 |
 | only Noesis refuses the file | 4 |
-| only Eremos refuses the file | 60 |
+| only Eremos refuses the file | 64 |
 | the terms differ, so Noesis refuses | 1 |
 
-So the proof covers every file that both read. Of the 365 files,
-191 have a sort with arguments, such as a sequence or a set, and 32 a datatype with parameters. Of the 60, 37
+So the proof covers every file that both read, except the one that differs. Of the 376 files,
+196 have a sort with arguments, such as a sequence or a set, and 32 a datatype with parameters. Of the 64, 37
 have a regular expression that depends on a term.
 
-On these 1,807, `solve` with a limit of 20,000 steps **answered 1,554 for the original
-text**: 834 `unsat` and 720 `sat`. It gave `unknown` for 251, and two did not finish
+On these 2,288, `solve` with a limit of 20,000 steps **answered 1,981 for the original
+text**: 1,106 `unsat` and 875 `sat`. It gave `unknown` for 305, and two did not finish
 within 30 seconds. Four of the `sat` answers are for files that have cvc5 use a smaller alphabet than SMT-LIB's,
 with its option `strings-alpha-card`. Their `unsat` is not an answer for the text. No other answer contradicts
 the one that cvc5's file states.
@@ -1057,8 +1067,8 @@ the one that cvc5's file states.
 In the file that differs, a datatype's name needs bars, which Eremos drops.
 
 **Reproduction.** Build Eremos's verification project, its reader and two more modules of Logos.
-The [tests](../probes/eremos/TheoryTests.lean) cover 84 `unsat` answers, 16
-`sat` answers, 22 texts that must be refused, and the axioms of the theorems.
+The [tests](../probes/eremos/TheoryTests.lean) cover 86 `unsat` answers, 18
+`sat` answers, 24 texts that must be refused, and the axioms of the theorems.
 
 ```sh
 eremos=/path/to/eremos/verification
@@ -1128,7 +1138,7 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
    goes away. The order is by how much is in the way, which is set out in the
    [upstream requests](upstream-requests.md#parsers-that-lean-can-reason-about):
    - **Eremos.** [This is proved](#eremos) for most texts, also with definitions, datatypes and strings, and
-     for all 1,807 regressions that Eremos and Noesis both read. Where the theorem holds, `solve` no
+     for all but one of the 2,289 regressions that Eremos and Noesis both read. Where the theorem holds, `solve` no
      longer compares.
    - **Kairos and Logos.** Kairos translates a problem to Eunoia, and Logos's parser, of about
      3,000 lines, reads that. Four functions are `partial` in the first and 37 in the second.
@@ -1138,8 +1148,8 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
      [function called `divisible`](upstream-requests.md#telos-a-function-called-divisible) needs a
      change in Telos. More names that are used twice come next.
 2. **Complete the definition of the input format.** Logos stays the reference for what the operators
-   mean, and Noesis defines how a file is read. It refuses 45 of the
-   [2,237 problems](#theories-through-logos) that safe mode accepts:
+   mean, and Noesis defines how a file is read. It refuses 47 of the
+   [2,733 problems](#theories-through-logos) that safe mode accepts:
 
    | what the file has | files |
    | --- | ---: |
@@ -1147,4 +1157,4 @@ probes/kairos/run.sh "$kairos" assumptions "$sig" proof.cpc
    | a sort or operator that Noesis does not have: codatatypes, `Relation`, `set.universe`, `tuple.project` or finite fields | 13 |
    | a number written as `-4` or `1/4`, which cvc5 allows | 4 |
    | `(is-C x)`, which is [out of scope](#scope) | 2 |
-   | something else, such as `get-option` before the `check-sat` | 7 |
+   | something else, such as `get-option` before the query, or `set.empty` without a sort | 9 |

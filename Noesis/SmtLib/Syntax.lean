@@ -30,13 +30,12 @@ prelude    ::= (declare-const symbol sort) | (declare-fun symbol (sort*) sort)
              | (declare-datatype symbol datatype)
              | (declare-datatypes ((symbol numeral)+) (datatype+))
              | (set-logic symbol) | (set-info keyword sexpr?) | (set-option keyword sexpr)
-command    ::= prelude | (check-sat) | (exit)
-problem    ::= prelude* (check-sat) sexpr*
+query      ::= (check-sat) | (check-sat-assuming (term*))
+problem    ::= prelude* query sexpr*
 ```
 
 An annotated term `(! t :named n)` is `t`. The annotation has no meaning here, so a
-later use of `n` names nothing. Metadata values are opaque. The problem ends at its first check-sat. A consumer
-such as the cvc5 model can instead require a complete script of commands.
+later use of `n` names nothing. Metadata values are opaque. The problem ends at its first query.
 -/
 
 namespace Noesis.SmtLib
@@ -365,9 +364,13 @@ def command : Sexp → Option Command
   | .expr [.atom "exit"] => some .exit
   | _ => none
 
-/-- The first query. The rest of the file still has to be lexically readable. -/
+/-- The commands up to the first query. `(check-sat-assuming (t ...))` asks whether the assertions and
+each `t` can be true together, so it asserts each `t` and then asks. The rest of the file still has to be
+lexically readable. -/
 def problem : List Sexp → Option (List Command)
   | [] => none
+  | .expr [.atom "check-sat-assuming", .expr ts] :: _ => do
+    return (← terms ts).map .assertion ++ [.checkSat]
   | s :: ss => do
     let c ← command s
     match c with

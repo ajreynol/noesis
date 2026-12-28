@@ -244,6 +244,15 @@ if the text defines the function. Noesis refuses such files, as the two sides re
 **Request.** Look only for the operator when `(_ f i)` is read in this way, and not for a name that the
 text declares.
 
+## Telos: `check-sat-assuming`
+
+**Not yet reported.** Telos `cfd11ed` refuses a script whose query is `(check-sat-assuming (t …))`. This is
+documented, and no wrong answer comes of it. Kairos and Eremos read such a query, and so does Noesis. Of cvc5's
+regressions in safe mode, 496 have it as their only query.
+
+**Request.** Read it as an assertion of each `t` before a `check-sat`, if it is the only query. That is what
+SMT-LIB says it means, and what Kairos does.
+
 ## cvc5: a declared sort with a built-in name
 
 **Reported** as [cvc5#13461](https://github.com/cvc5/cvc5/issues/13461).

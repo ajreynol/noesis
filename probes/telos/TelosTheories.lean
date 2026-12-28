@@ -147,6 +147,8 @@ def naming (_ : Nat) (name : String) : native_String :=
 that Noesis reads. The instances come from Telos's terms, and are not trusted either. -/
 def certify (text : String) (sc : Script) (u : Telos.Preprocess.UserOptions := {})
     (viaSat : Bool := false) : Except String { a : Answer // Correct text a } := do
+  -- Telos refuses a `check-sat-assuming`. This gives its message, and not that the terms differ.
+  sc.checkQueries
   match hn : inputAssertions sc with
   | .error msg => throw msg
   | .ok ns =>
