@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if (( $# < 3 )); then
-  echo "usage: $0 KAIROS_VERIFICATION {reference|standalone|assumptions|test} SIGNATURE [FILES...]" >&2
+  echo "usage: $0 KAIROS_VERIFICATION {standalone|assumptions} SIGNATURE PROOF..." >&2
   echo "       $0 KAIROS_VERIFICATION theories {check PROBLEM PROOF|test|coverage CVC5 DIRECTORY...}" >&2
   exit 2
 fi
@@ -14,36 +14,24 @@ mode=$2
 shift 2
 src="$root/probes/kairos"
 case "$mode" in
-  assumptions) lean --run "$src/Assumptions.lean" "$@"; exit ;;
-  reference|standalone|test|theories) ;;
+  assumptions) lean --run "$src/Assumptions.lean" "$@" ;;
+  standalone)
+    build_modules "$logos_bridge" "$src/KairosBridge.lean"
+    lean --run "$src/Standalone.lean" "$@" ;;
+  theories)
+    case "$1" in
+      check) main=CheckTheories ;;
+      test) main=TheoryTests ;;
+      coverage) main=Coverage ;;
+      *) echo "unknown mode: theories $1" >&2; exit 2 ;;
+    esac
+    shift
+    build_modules "${logos_reader[@]}" "$logos_instances" \
+      "$src"/{Codes,Definitions,Extension,Transport,Asserted,KairosTheories}.lean
+    if [[ "$main" == Coverage ]]; then
+      run_coverage Kairos "$verification" "$src/Coverage.lean" "$@"
+    else
+      lean --run "$src/$main.lean" "$@"
+    fi ;;
   *) echo "unknown mode: $mode" >&2; exit 2 ;;
 esac
-modules=("$logos_bridge" "$src/KairosBridge.lean")
-if [[ "$mode" == theories ]]; then
-  case "$1" in
-    check) main=CheckTheories ;;
-    test) main=TheoryTests ;;
-    coverage) main=Coverage ;;
-    *) echo "unknown mode: theories $1" >&2; exit 2 ;;
-  esac
-  shift
-  build_modules "${modules[@]}" "${logos_reader[@]}" "$logos_instances" \
-    "$src"/{Codes,Definitions,Extension,Transport,Asserted,KairosTheories}.lean
-  if [[ "$main" == Coverage ]]; then
-    run_coverage Kairos "$verification" "$src/Coverage.lean" "$@"
-  else
-    lean --run "$src/$main.lean" "$@"
-  fi
-  exit
-fi
-if [[ "$mode" == standalone ]]; then
-  build_modules "${modules[@]}"
-  lean --run "$src/Standalone.lean" "$@"
-else
-  build_modules "${modules[@]}" "$src/Reference.lean"
-  if [[ "$mode" == test ]]; then
-    lean --run "$src/ReferenceTests.lean" "$@"
-  else
-    lean --run "$src/CheckReference.lean" "$@"
-  fi
-fi

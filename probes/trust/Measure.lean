@@ -87,17 +87,15 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let text := #[``SmtLib.UnsatisfiableText, ``SmtLib.SatisfiableText]
   let specification := grammar ++ text ++ smtSignature ++ signature ++ proof
   let ethos := #[``Eunoia.Scope.builtin]
-  let boolInt := #[``SmtLib.BoolInt.smt]
-  let reference := text ++ boolInt
-  for (dep, _) in (← measure reference).toList do
+  for (dep, _) in (← measure text).toList do
     unless dep == `Noesis.Lexer || dep == `Noesis.Sexp || (`Noesis.SmtLib).isPrefixOf dep do
-      throwError "Boolean/integer reference conclusion depends on {dep}"
+      throwError "SMT-LIB conclusion depends on {dep}"
   for (mod, roots) in [(`Noesis.SmtLib.Syntax, smtGrammar),
       (`Noesis.Eunoia.Syntax, proofGrammar ++ sigGrammar)] do
     for (dep, _) in (← measure roots).toList do
       unless dep == mod || dep == `Noesis.Sexp do
         throwError "concrete grammar {mod} depends on {dep}"
-  for (dep, _) in (← measure (specification ++ ethos ++ boolInt)).toList do
+  for (dep, _) in (← measure (specification ++ ethos)).toList do
     if ((`Noesis.Proof).isPrefixOf dep && dep != `Noesis.Proof) || (`Noesis.Tool).isPrefixOf dep then
       throwError "specification depends on {dep}"
   IO.println "Specifications (overlapping source footprints)"
@@ -109,10 +107,8 @@ run_cmd Lean.Elab.Command.liftCoreM do
   report "All grammar layers" (grammar ++ smtGrammar ++ proofGrammar ++ sigGrammar)
   report "SMT-LIB unsatisfiability (A), over any structure" smt
   report "SMT-LIB unsatisfiability from text (A)" #[``SmtLib.UnsatisfiableText]
-  report "Boolean and integer structure" boolInt
-  report "Boolean and integer unsat conclusion" #[``SmtLib.UnsatisfiableText, ``SmtLib.BoolInt.smt]
-  report "Boolean and integer sat conclusion" #[``SmtLib.SatisfiableText, ``SmtLib.BoolInt.smt]
-  report "Both Boolean and integer conclusions" reference
+  report "SMT-LIB satisfiability from text (A)" #[``SmtLib.SatisfiableText]
+  report "Both SMT-LIB conclusions from text (A)" text
   report "SMT-LIB structure of a signature (A)" smtSignature
   report "SMT-LIB unsatisfiability over a signature (A)" (smt ++ smtSignature)
   report "Eunoia typing and evaluation (C)" #[``Eunoia.Scope.typeOf, ``Eunoia.Scope.eval]
@@ -123,24 +119,19 @@ run_cmd Lean.Elab.Command.liftCoreM do
   report "Combined generic specification" specification
   report "Ethos initial scope" ethos
   report "Combined specification with Ethos" (specification ++ ethos)
-  report "Combined specification with Ethos and Boolean/integer structure" (specification ++ ethos ++ boolInt)
 
   IO.println "\nReader and model dependencies (overlapping source footprints)"
   report "Executable lexer and bracket matcher" #[``Lexer.readChars]
   report "SMT-LIB reader into signature terms" #[``Problem.readProblem]
   report "SMT-LIB/signature model-link interface" #[``Problem.Link]
   report "Standalone proof text reader" #[``Proof.readText]
-  report "Typed cvc5 reader and CPC lowering" #[``Cvc5.readText, ``Cvc5.lowerScript]
 
   IO.println "\nLean axioms used by reader and refutation theorems"
   for theoremName in #[``Lexer.readChars_iff, ``SmtLib.Syntax.readProblem_iff,
       ``Eunoia.Syntax.readSignature_iff, ``Eunoia.Syntax.readProof_iff, ``Eunoia.readSignatureText_iff,
       ``Problem.readProblem_agrees, ``Problem.readText_iff, ``Problem.unsatisfiableText_iff,
       ``Proof.readText_iff, ``Proof.refutedText_iff,
-      ``Problem.unsatisfiable_of_refuted_assumptions, ``Cvc5.lowerReadExpr_sound,
-      ``Cvc5.Reference.readText_typed, ``Cvc5.Reference.readText_agrees,
-      ``Cvc5.Reference.unsatisfiableText_of_refuted, ``Cvc5.Reference.ground_of_lower,
-      ``Cvc5.Reference.satisfiableText_of_model] do
+      ``Problem.unsatisfiable_of_refuted_assumptions] do
     let axioms ← collectAxioms theoremName
     for ax in axioms do
       unless #[``propext, ``Classical.choice, ``Quot.sound].contains ax do

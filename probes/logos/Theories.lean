@@ -9,9 +9,6 @@ operators are Logos's: `bvadd` is `__smtx_model_eval_bvadd`. What Noesis still
 says itself is how a file is read: its characters, names, scopes, binders,
 numbers of arguments, literals and sort declarations.
 
-`SmtLib.BoolInt.smt` defines the Booleans and integers without Logos. This
-structure covers more theories, and trusts Logos's definitions of them.
-
 A problem is satisfiable when some well-formed Logos model satisfies it. The model
 fixes the elements of each declared sort, the functions there are, and what
 `(div x 0)`, `(/ x 0)` and an out-of-bounds `seq.nth` are. Every choice of those is

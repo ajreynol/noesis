@@ -20,7 +20,7 @@ concrete grammar for the shapes of expressions and commands (§3.1).
 - **(A) SMT-LIB problems.** Whether a sorted assignment can satisfy the
   assertions of a problem file. A structure supplies values, sorts and operators. This can
   come from a model of a signature such as cvc5's `Cpc.eo` or be given
-  directly, as in the Boolean and integer reference checker.
+  directly, as Logos's models do for the results about problems.
 - **(B) Eunoia proofs.** When the assumptions of a proof are refuted: the
   proof means something, and no interpretation of its declared constants makes
   every assumption true. The definition holds for any signature.
@@ -57,11 +57,9 @@ from the solver's model.
 **The generic definitions take a structure or model.** The model fixes the
 values, sorts and interpretation of the operators. Claims about SMT-LIB
 depend on how accurately the structure represents the intended language.
-For [Telos](spec.md#telos-solving) and [Kairos reference checking](spec.md#kairos-reference-checking),
-[`SmtLib.BoolInt.smt`](../Noesis/SmtLib/BoolInt.lean) fixes the values to
-Booleans and mathematical integers and defines each operator directly.
-[`LogosTheories.smt`](../probes/logos/Theories.lean) covers
-[more theories](spec.md#theories-through-logos) with Logos's definitions.
+For [Telos, Eremos and Kairos](spec.md#theories-through-logos), the structure is
+[`LogosTheories.smt`](../probes/logos/Theories.lean). It says which Logos operator each
+SMT-LIB name stands for, and takes the meaning from Logos.
 
 **SMT-LIB's n-ary operators are a parameter.** In the structure of a signature
 (`SmtLib.Structure.ofSignature`), the signature gives sorts, declared functions
@@ -187,16 +185,14 @@ file, `M` for a model of it, and `op` for SMT-LIB's operators in `M`.
 - **(C)** For the signature-based readings, `Σ` supplies the names and
   declarations used in elaboration.
 
-The [Kairos reference theorem](../probes/kairos/Reference.lean) specializes
-(A) to `SmtLib.UnsatisfiableText SmtLib.BoolInt.smt problem`. Its only
-premise is `checkReference sig problem proof = .ok ()`. The scope and CPC
-proof occur only in the check. A successful check establishes the same
-claim about the problem for any choice of scope.
-
-The [Telos integration](../probes/telos/TelosSolver.lean) specializes
-(A) to the same claim for `unsat` and to
-`SmtLib.SatisfiableText SmtLib.BoolInt.smt text` for `sat`. Each follows from the corresponding
-answer of `Noesis.TelosSolver.solve`, for all solver options.
+The results about problems specialize (A) to the structures `LogosTheories.smt M` of
+the well-formed Logos models `M`, without a signature. `LogosTheories.UnsatisfiableText text`
+says that every `M` gives the text a meaning and none satisfies it, and
+`LogosTheories.SatisfiableText text` that some `M` satisfies it.
+[Telos](../probes/telos/TelosAnswers.lean) and [Eremos](../probes/eremos/EremosAnswers.lean)
+prove one for `unsat` and the other for `sat`. [Kairos](../probes/kairos/KairosTheories.lean)
+proves the first when it accepts a proof for the problem. The only premise is the
+answer of the call, or the success of the check.
 
 ## 3. Text
 
@@ -476,8 +472,8 @@ as `datatypeOp` gives them. A constructor name can be used only once.
 its own, with a number. `expandSorts` checks a list of such `Instance`s against
 the declarations: each one's fields are those declared, with its arguments for the
 parameters. It does not find the list, because solvers number and order instances
-in their own ways. The results over Boolean and integer terms leave it empty. The
-[results for more theories](spec.md#theories-through-logos) say that some list fits.
+in their own ways. The [results about problems](spec.md#theories-through-logos) say that some
+list fits.
 `instanceOp` uses the only instance that suits the sorts of the arguments. A
 constructor whose fields do not determine every parameter has no value without `as`.
 
@@ -519,36 +515,23 @@ associative with `false` as its identity. The remaining fields say that the
 model gives sorts and function sorts their usual meaning, and its quantifiers
 theirs.
 
-### 6.2 Boolean and integer reference checking
+### 6.2 The structure of a Logos model
 
-The [Logos model shared by Kairos and Telos](../probes/logos/LogosBridge.lean) uses helper values
-for partially applied operators. For example, `.unary (fun _ => .Boolean true)`
-maps every Boolean to a Boolean. The reverse implication of `arrow_inSort`
-would therefore put it in the function sort from Bool to Bool. Yet
-`sortedValue` admits only wrapped Logos values of the form `.smt v`.
-The generic `Link` would impose this impossible obligation even for a script
-that declares only constants.
+The [results about problems](spec.md#theories-through-logos) use neither a signature nor a `Link`.
+[`LogosTheories.smt M`](../probes/logos/Theories.lean) is a structure whose values, sorts and
+operators are those of the Logos model `M`. For example, `bvadd` is
+`__smtx_model_eval_bvadd`. [One reader](../probes/logos/Reader.lean) gives a Logos term for each
+assertion, and Lean proves that the term has the value that `SmtLib.denote` gives the assertion.
 
-For the restricted reader, [`Cvc5.Reference.Embedding`](../Noesis/Proof/BoolInt.lean)
-asks how to represent a Boolean or integer, how truth and sorts are preserved,
-and how the [primitive operations](../Noesis/Proof/BoolIntOps.lean) evaluate.
-[The shared bridge proves these properties](../probes/logos/LogosBridge.lean)
-for the supplied scope after checking that declared names leave the
-operators available. Given any satisfying assignment to the source constants,
-the proof encodes it in a well-formed Logos model and obtains the same
-Boolean values for the lowered assertions. This direction alone carries
-a refutation back to the source. The [reader](../Noesis/Proof/BoolInt.lean)
-excludes functions with arguments because the source structure contains
-no function values.
+**Both directions need the declared symbols.** For `unsat`, an assignment to them that
+satisfies the text gives a Logos model that satisfies the terms, which contradicts the
+tool's theorem. For `sat`, the model that the tool's theorem gives assigns a value of the
+declared sort to every symbol, also to those that no assertion mentions.
 
-**Recovering a model for `sat` goes the other way.** The reader proves
-that declared names are distinct and every declaration has a ground type.
-Given Telos's satisfying Logos model, `LogosBridge.satisfiableText_of_agreement`
-reads the Boolean or integer stored under each matched key. Distinct names
-let us assemble those values into a single assignment. The proof checks the
-sort of each value, even if no assertion mentions its name. The same
-comparison of assertions then shows that every source assertion is true.
-See [Telos solving](spec.md#telos-solving) for the checks and theorem statements.
+The standalone check of a CPC proof uses the signature instead. Its
+[model](../probes/logos/LogosBridge.lean) has helper values for operators that are
+applied to only some of their arguments. A `Link` would put these into the function sorts, where they
+do not belong, so the check proves the agreement of its terms directly.
 
 ## 7. (B) Eunoia proofs
 
@@ -599,14 +582,11 @@ standard axioms: `propext`, `Classical.choice` and `Quot.sound`.
 | `Proof.readText_iff`, `Proof.refutedText_iff` | [`Proof/ProofReader.lean`](../Noesis/Proof/ProofReader.lean) | the standalone proof reader is the definition, and refutation of the text is refutation of its terms |
 | `Problem.readProblem_agrees`, `Problem.unsatisfiable_iff` | [`ProblemAgrees.lean`](../Noesis/Proof/ProblemAgrees.lean) | given a `Link`, each assertion the problem reader reads has the value `SmtLib.denote` gives it in `L.smt`, and the problem is `Unsatisfiable` exactly when its `Query` is refuted |
 | `Problem.unsatisfiable_of_refuted_assumptions` | [`ProblemAgrees.lean`](../Noesis/Proof/ProblemAgrees.lean) | refuting proof assumptions that are among the problem's assertions refutes the problem |
-| `Cvc5.readExpr_sound`, `Cvc5.lowerReadExpr_sound` | [`Cvc5Agrees.lean`](../Noesis/Proof/Cvc5Agrees.lean) | cvc5's typed tree, and its CPC lowering, have the value `SmtLib.denote` gives the expression, in the signature's structure with cvc5's arity rules as `op` |
-| `Cvc5.Reference.readText_typed`, `Cvc5.Reference.readText_agrees` | [`BoolInt.lean`](../Noesis/Proof/BoolInt.lean) | the restricted reader agrees with the full typed read and gives every assertion its source Boolean value under sorted assignments |
-| `Cvc5.Reference.unsatisfiableText_of_refuted` | [`BoolInt.lean`](../Noesis/Proof/BoolInt.lean) | given an embedding and successful read and lowering, refutation of the lowered terms implies unsatisfiability of the original problem |
-| `Cvc5.Reference.ground_of_lower`, `Cvc5.Reference.satisfiableText_of_model` | [`BoolInt.lean`](../Noesis/Proof/BoolInt.lean) | names are distinct and declarations are ground, and a correctly typed satisfying assignment of the lowered terms gives a model of the text |
-| `TelosSolver.solve_sat_correct`, `TelosSolver.solve_unsat_correct` | [`TelosSolver.lean`](../probes/telos/TelosSolver.lean) | both definite solver answers hold for the original problem in `BoolInt.smt` |
-| `TelosSolver.solve_assertions_ok` | [`TelosSolver.lean`](../probes/telos/TelosSolver.lean) | every successful call requires a node for every assertion in the parsed Telos script, including when the answer is `unknown` |
+| `TelosTheories.solve_sat_correct`, `TelosTheories.solve_unsat_correct` | [`TelosAnswers.lean`](../probes/telos/TelosAnswers.lean) | both definite answers of Telos hold for the problem's text, with Logos's operators |
+| `EremosTheories.solve_sat_correct`, `EremosTheories.solve_unsat_correct` | [`EremosAnswers.lean`](../probes/eremos/EremosAnswers.lean) | the same for Eremos |
 | `TelosScript.readScript_terms`, `TelosScript.readScript_terms_generic`, `EremosCommands.readProblem?_terms` | [`TelosScript.lean`](../probes/telos/TelosScript.lean), [`EremosCommands.lean`](../probes/eremos/EremosCommands.lean) | for the texts that each theorem covers, the terms that Telos and Eremos solve are those that `LogosTheories.readProblem` gives. |
-| `KairosReference.correct_reference` | [`Reference.lean`](../probes/kairos/Reference.lean) | successful integrated reference checking implies unsatisfiability in `BoolInt.smt` |
+| `KairosTheories.check_correct` | [`KairosTheories.lean`](../probes/kairos/KairosTheories.lean) | if Kairos accepts a proof for the problem and the check succeeds, then the problem's text is unsatisfiable |
+| `KairosStandalone.refutedText_of_check` | [`Standalone.lean`](../probes/kairos/Standalone.lean) | if Kairos accepts a standalone proof with assumptions that agree with Noesis's, then the proof's text is refuted |
 | `Probes.*` | [`Probes.lean`](../Noesis/Proof/Probes.lean) | expected terms and refusals, including cases where Ethos can elaborate more terms |
 
 With the problem, the parser to verify is the SMT-LIB one. A misread proof
@@ -620,16 +600,17 @@ instantiation is a theorem, or failing that a differential test, that relates
 what the parser returns to the definition. For a parser that returns
 a signature's terms, the theorem has the shape of `Problem.unsatisfiable_iff`
 or `Proof.refutedText_iff`. For a parser with its own terms, it is a
-correspondence of values in corresponding models, as cvc5, Kairos and Telos have.
+correspondence of values in corresponding models, as Telos, Eremos and Kairos have.
 The Noesis entries reflect the grammar changes of 2026-12-19.
 
 | | parser | how it reads | status in Noesis |
 | --- | --- | --- | --- |
-| (A) | [cvc5](https://github.com/cvc5/cvc5)'s SMT-LIB parser | built-in symbols, with its own arity rules | [`Cvc5.lean`](../Noesis/Proof/Cvc5.lean) models the quantifier-free Boolean and integer fragment of cvc5 `a307c0f79e`, with agreement and lowering theorems. [`probes/cvc5/`](../probes/cvc5/) compares it with cvc5's Term API |
-| (A) | [Telos](https://github.com/ajreynol/telos) | reads terms as nodes, then checks the Boolean inputs in `Frontend.inputAssertions` | [Noesis checks agreement](spec.md#telos-solving) of the translated input nodes with an independent reading of the source before accepting either verdict. For more theories, its parser is [proved](spec.md#teloss-parser) to read the right terms in most texts |
+| (A) | [cvc5](https://github.com/cvc5/cvc5)'s SMT-LIB parser | built-in symbols, with its own arity rules | none yet. It is written in C++, so Lean cannot reason about it |
+| (A) | [Telos](https://github.com/ajreynol/telos) | reads terms as nodes, then checks the Boolean inputs in `Frontend.inputAssertions` | its parser is [proved](spec.md#teloss-parser) to read the right terms in most texts. For the others, Noesis [compares](spec.md#theories-through-logos) the terms with its own before it accepts an answer |
+| (A) | [Eremos](https://github.com/ajreynol/eremos) | reads terms into a table of nodes | its parser is [proved](spec.md#eremos) to read the right terms in most texts, and Noesis compares the others |
 | (A) | [ethos](https://github.com/cvc5/ethos)'s `reference` reader | the problem read with the signature in scope; `define-fun` becomes an assertion | [`probes/problems/`](../probes/problems/) compares assumption membership with Noesis's readers |
 | (A) | [pathos](https://github.com/daniel-larraz/pathos)'s reference reader | | none yet |
-| (A) | [Kairos](https://github.com/ajreynol/kairos) with a reference | Kairos supplies its input store and Noesis reads the problem independently | [`correct_reference`](spec.md#kairos-reference-checking) uses a checked comparison with the reference assertions and the Kairos store soundness theorem |
+| (A) | [Kairos](https://github.com/ajreynol/kairos) with a reference | Kairos supplies its input store and Noesis reads the problem independently | [`check_correct`](spec.md#theories-through-logos) uses a checked comparison with the assertions of the reference and the soundness theorem of Kairos |
 | (A) | Noesis's `Problem.readText` | the first query read into the signature's terms, as a proof writes them | `Problem.unsatisfiableText_iff` under a `Link` and a successful read |
 | (B) | ethos's proof reader | | [`probes/terms/`](../probes/terms/) compares assumption terms |
 | (B) | [Logos](https://github.com/cvc5/logos)'s `Logos.Parser.parseProof`, which kairos also uses | a shared parser with a configuration generated from the calculus; Logos lists it as unverified | [`probes/kairos/Assumptions.lean`](../probes/kairos/Assumptions.lean) compares Noesis's assumptions with Logos's. [`probes/kairos/Standalone.lean`](../probes/kairos/Standalone.lean) composes Kairos's soundness with `Proof.refutedText_iff` for the first fragment |
@@ -643,12 +624,13 @@ instantiation.
 ## 10. What has to be trusted
 
 For the [Telos and Kairos problem examples](spec.md#why-the-input-text-matters),
-start at [`SatisfiableText` and `UnsatisfiableText`](../Noesis/SmtLib.lean#L456).
+start at `SatisfiableText` and `UnsatisfiableText` in [`Theories.lean`](../probes/logos/Theories.lean).
 Follow [`Lexer.Reads`](../Noesis/Lexer.lean) for the characters,
-[`Syntax.problem`](../Noesis/SmtLib/Syntax.lean) for the first query and
-[`BoolInt.smt`](../Noesis/SmtLib/BoolInt.lean) for the meanings of the
-operators. The two conclusions together depend on **995 local source lines**.
-The table below explains what that count covers.
+[`Syntax.problem`](../Noesis/SmtLib/Syntax.lean) for the first query,
+[`SmtLib.lean`](../Noesis/SmtLib.lean) for names, scopes and binders, and
+[`LogosTheories.smt`](../probes/logos/Theories.lean) for the Logos operator of each name.
+The conclusions together depend on **2,758 source lines**, of which 1,319 are Logos's. The text
+after the table below explains that count.
 
 **To review the claim about a file**, start with `Lexer.Reads`, the concrete
 grammar (§3.1), and the definition of meaning for that language. The
@@ -676,64 +658,49 @@ It counts each source line in Lean's recorded ranges once per row. It omits
 theorem proof bodies and reports declarations without ranges separately.
 It rejects dependencies from either concrete grammar into any other Noesis
 module except `Sexp`, and from the specification into `Noesis.Proof.*` or
-`Noesis.Tool`. For both Boolean and integer conclusions the only permitted local
+`Noesis.Tool`. For the two SMT-LIB conclusions, over any structure, the only permitted local
 dependencies are `Noesis.Sexp`, `Noesis.Lexer` and the `Noesis.SmtLib` modules.
-The axiom audit follows proof bodies separately. It checks 17 local theorems
+The axiom audit follows proof bodies separately. It checks 11 local theorems
 and fails on any axiom outside `propext`, `Classical.choice` and `Quot.sound`.
-The [Kairos tests](../probes/kairos/ReferenceTests.lean) and
-[Telos tests](../probes/telos/SolverTests.lean) enforce the same limit on
-the three end-to-end soundness theorems and `solve_assertions_ok`, including
-their external proof dependencies.
+The tests of [Telos](../probes/telos/TheoryTests.lean), [Eremos](../probes/eremos/TheoryTests.lean)
+and [Kairos](../probes/kairos/TheoryTests.lean) enforce the same limit on
+the five theorems about their answers, including their external proof dependencies.
 
 | part | root | source lines |
 | --- | --- | ---: |
 | lexical grammar | `Lexer.Reads` | 107 |
-| (A) concrete grammar | `SmtLib.Syntax.problem` | 259 |
+| (A) concrete grammar | `SmtLib.Syntax.problem` | 263 |
 | (B) concrete grammar and standalone policy | `Eunoia.Syntax.proof`, `Eunoia.Syntax.standalone` | 118 |
 | (C) concrete grammar | `Eunoia.Syntax.signature` | 135 |
-| all three concrete grammars | | 436 |
-| lexical and concrete grammars | | 539 |
+| all three concrete grammars | | 440 |
+| lexical and concrete grammars | | 543 |
 | (C) term elaboration | `Eunoia.readTerm` | 601 |
 | (C) signature elaboration | `Eunoia.elabSignature` | 926 |
 | refuted terms in a model | `Model.RefutedTerms` | 251 |
 | (B) proof refutation over an elaborated signature | `Proof.RefutedText` | 1,009 |
-| (A) over any structure | `SmtLib.Unsatisfiable` | 827 |
-| (A) from text over any structure | `SmtLib.UnsatisfiableText` | 935 |
-| (A) Boolean and integer `unsat` conclusion | `SmtLib.UnsatisfiableText`, `SmtLib.BoolInt.smt` | **992** |
-| (A) Boolean and integer `sat` conclusion | `SmtLib.SatisfiableText`, `SmtLib.BoolInt.smt` | **982** |
-| (A) both Boolean and integer conclusions | | **995** |
-| (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 1,492 |
-| combined generic specification | | **2,143** |
-| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **2,227** |
-| combined with Ethos and the Boolean and integer structure | | **2,284** |
+| (A) over any structure | `SmtLib.Unsatisfiable` | 834 |
+| (A) `unsat` from text over any structure | `SmtLib.UnsatisfiableText` | 942 |
+| (A) `sat` from text over any structure | `SmtLib.SatisfiableText` | 932 |
+| (A) both conclusions from text | | **945** |
+| (A) over a signature | `SmtLib.Unsatisfiable`, `SmtLib.Structure.ofSignature` | 1,499 |
+| combined generic specification | | **2,150** |
+| combined with Ethos's native operators | includes `Eunoia.Scope.builtin` | **2,234** |
 
-**The `unsat` conclusion depends on 992 local source lines** by this
-measure. These are 348 lines of SMT-LIB semantics, 478 of concrete grammar and
-sort expansion, 105 of the lexer, 57 of Boolean and integer semantics and four of
-s-expressions. The 57 lines are the increment over the generic 935-line claim from
-text. The `sat` conclusion shares almost all of its lines with `unsat`, since
-`Unsatisfiable` already depends on `Satisfiable`. The combined count of 995
-excludes the success conditions, readers, solver, checker and proof bodies.
+**The results about problems depend on 2,758 lines** by this measure. Of these, 939 are general
+definitions above: 484 of concrete grammar and sort expansion, 346 of SMT-LIB semantics,
+105 of the lexer and four of s-expressions. Another 500 are
+[the structure](../probes/logos/Theories.lean) that gives each SMT-LIB name its
+Logos operator, and 1,319 are Logos's own SMT semantics at `0f941182`. The probe counts only the
+general definitions, because the others need a Logos build. All were counted in the
+same way on 2026-12-27. Telos, Kairos and Eremos all use this version of Logos.
+
+The count excludes the success conditions, readers, solvers, checker and proof bodies.
 Review each success condition to see which inputs are accepted. Lean checks
 the proofs connecting these conditions to the conclusions.
 
-**The definition of SMT-LIB grew for the other theories**, from 458 lines to 995
-for both conclusions. It now has sort declarations and definitions, datatypes,
-instances of sorts that take sorts,
-literals, and indexed and qualified operators. The Boolean and integer readers refuse
-all of these. The definition still has to be reviewed as a whole, because both
-sets of results use it.
-
-**The results for [more theories](spec.md#theories-through-logos) depend on 2,751
-lines.** Of these, 932 are the general definitions above, 500 are
-[the structure](../probes/logos/Theories.lean) that gives each SMT-LIB name its
-Logos operator, and 1,319 are Logos's own SMT semantics at `0f941182`. The probe
-does not include them, because they need a Logos build. They were counted in the
-same way on 2026-12-26. Telos, Kairos and Eremos all use this version of Logos.
-
 The rows overlap. The two concrete grammar modules contribute 177 Eunoia lines
-and 484 SMT-LIB lines to the combined generic count, including the lines that pass
-sorts to Eunoia. The rest comprises 825 lines of Eunoia, 365 of SMT-LIB, 122 of
+and 490 SMT-LIB lines to the combined generic count, including the lines that pass
+sorts to Eunoia. The rest comprises 825 lines of Eunoia, 366 of SMT-LIB, 122 of
 models, 107 of lexical definitions, 59 of proof semantics and four of
 s-expressions. Sort interpretation alone pulls in Eunoia elaboration
 when using `Structure.ofSignature`.
@@ -742,8 +709,8 @@ These local counts exclude Lean's kernel and standard library. The language
 definitions still need review against the intended standards.
 [Differential tests](spec.md#how-far-the-code-is-from-this) provide evidence
 for that match. For the signature-based problem theorem the caller must
-also supply the model and prove `Link`. The Telos and Kairos reference
-proofs discharge the operator and model obligations in Lean. As with any
+also supply the model and prove `Link`. The results about problems have no such
+obligations left. As with any
 imported Lean modules, a verification run relies on the provenance of
 the compiled dependencies, including published Logos proofs if used.
 Applying a result to files via a CLI also relies on faithful UTF-8 decoding,

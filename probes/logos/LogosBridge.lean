@@ -1,10 +1,11 @@
 import Noesis.Eunoia.Ethos
-import Noesis.Proof.BoolInt
+import Noesis.Proof.Problem
 import Cpc.Proofs.TypePreservation.Full
 import Cpc.Proofs.CommonBoolOps
 import Cpc.Proofs.TypePreservation.Nonvacuity
 
-/-! Model correspondence for Noesis terms and Logos assertions. -/
+/-! Model correspondence for the terms of a CPC proof and Logos assertions. Only the check of
+standalone proofs uses it: a problem's text is read in `Reader.lean`, without a signature. -/
 
 namespace Noesis.LogosBridge
 
@@ -471,8 +472,8 @@ theorem refutedTerms_of_agreement {sig : Scope} {p : Query}
 
 /-! ## Checking the fragment -/
 
-/-- Kairos numbers declarations in order. Telos encodes the name.
-Agreement is checked against the resulting keys in both cases. -/
+/-- Make a key for each declaration. `idOf` gives its number from its position and name, and Kairos
+numbers them in order. Agreement is checked against these keys. -/
 def allocate (idOf : Nat → String → Nat) (i : Nat) : (cs : List (String × Term)) →
     Option {ds : Declarations // ds.valid ∧ cs = ds.constants}
   | [] => some ⟨[], by simp [Declarations.valid, Declarations.constants]⟩
@@ -625,140 +626,5 @@ def checkFormulas (sig : Scope) (ds : Declarations) :
     let ⟨hs⟩ ← checkFormulas sig ds ts es
     return ⟨.cons he hs⟩
   | _, _ => none
-
-/-! ## Boolean and integer operations in the Logos model -/
-
-open Cvc5.Reference (Embedding Operations)
-
-private def encode : SmtLib.BoolInt.Value → Value
-  | .bool b => .smt (.Boolean b)
-  | .int n => .smt (.Numeral n)
-
-/-- The primitive heads after lowering. A declaration cannot shadow one of
-these constants and the signature cannot treat one as a binder. -/
-private def heads : List String :=
-  ["true", "false", "not", "and", "or", "=>", "=", "+", "*", "-", "-|2", "<", "<=", ">", ">="]
-
-def headsOk (sig : Scope) (q : Query) : Bool :=
-  heads.all fun x => Cvc5.ordinaryHead sig x && decide (x ∉ q.consts.map Prod.fst)
-
-private theorem operations {sig q} (h : headsOk sig q) (M : SmtModel) (J : String → Value) :
-    Operations (Cvc5.semantics (model M) sig ((model M).interp q.consts J)) (some ∘ encode) := by
-  let A := Cvc5.semantics (model M) sig ((model M).interp q.consts J)
-  have atom (x : String) (hx : x ∈ heads) : A.atom x = signatureValue x := by
-    have hn := of_decide_eq_true (Bool.and_eq_true_iff.mp (List.all_eq_true.mp h x hx)).2
-    simp [A, Cvc5.semantics, Model.constValue, Model.interp, hn, model]
-  have app (x : String) (hx : x ∈ heads) (args : List (Option (model M).Val)) :
-      A.apply x args = (model M).applyAllO (signatureValue x) args := by
-    have ho := (Bool.and_eq_true_iff.mp (List.all_eq_true.mp h x hx)).1
-    change (if Cvc5.ordinaryHead sig x then (model M).applyAllO (A.atom x) args else none) = _
-    rw [ho, atom x hx]
-    rfl
-  change Operations A _
-  constructor
-  · exact atom "true" (by decide)
-  · exact atom "false" (by decide)
-  · intro n; rfl
-  all_goals
-    intros
-    refine (app _ ?_ _).trans ?_
-    · decide
-    try rfl
-  · rename_i x y
-    have he : native_veq (.Boolean x) (.Boolean y) = decide (x = y) := by simp [native_veq]
-    exact congrArg (fun b => some (Value.smt (.Boolean b))) he
-  · rename_i x y
-    have he : native_veq (.Numeral x) (.Numeral y) = decide (x = y) := by simp [native_veq]
-    exact congrArg (fun b => some (Value.smt (.Boolean b))) he
-
-noncomputable def embedding {sig q} (h : headsOk sig q) (M : SmtModel) :
-    Embedding (model M) sig q where
-  encode := encode
-  truth := by simp [encode, Model.true, model]
-  sorted v := by
-    cases v with
-    | bool => exact ⟨.Bool, rfl, rfl, rfl⟩
-    | int => exact ⟨.Int, rfl, rfl, rfl⟩
-  ops := operations h M
-
-/-! ## From a Logos model back to a source assignment -/
-
-open SmtLib.BoolInt (smt)
-open Cvc5.Reference (base)
-
-/-- The well-formedness of a Logos model fixes the shape of its Boolean
-and integer values, including constants that occur in no assertion. -/
-private theorem decode {M : SmtModel} (hM : model_wf M) (k : SmtModelKey)
-    (s : Cvc5.BaseSort) (h : readSort s.cpc = some k.ty) :
-    ∃ v, s.cpc = (base v).cpc ∧ encode v = .smt (M.values k) := by
-  obtain ⟨isVar, name, ty⟩ := k
-  cases s with
-  | bool =>
-    change some SmtType.Bool = some ty at h
-    cases h
-    obtain ⟨b, hb⟩ := bool_value_canonical (hM.1 isVar name .Bool (BaseSort.wf .bool))
-    exact ⟨.bool b, rfl, congrArg Value.smt hb.symm⟩
-  | int =>
-    change some SmtType.Int = some ty at h
-    cases h
-    obtain ⟨i, hi⟩ := int_value_canonical (hM.1 isVar name .Int (BaseSort.wf .int))
-    exact ⟨.int i, rfl, congrArg Value.smt hi.symm⟩
-
-/-- Distinct source names let us assemble one assignment from all the keys.
-This needs no inverse for either checker's numbering of symbols. -/
-private theorem project {M : SmtModel} (hM : model_wf M) (ds : Declarations)
-    (hd : ds.valid) (hn : (ds.constants.map Prod.fst).Nodup)
-    (ht : ∀ c ∈ ds.constants, ∃ s : Cvc5.BaseSort, c.2 = s.cpc) :
-    ∃ I : String → SmtLib.BoolInt.Value, ∀ d ∈ ds,
-      d.2.2 = (base (I d.2.1)).cpc ∧ encode (I d.2.1) = .smt (M.values d.1) := by
-  induction ds with
-  | nil => exact ⟨fun _ => .bool false, by simp⟩
-  | cons d ds ih =>
-    change (d.2.1 :: (Declarations.constants ds).map Prod.fst).Nodup at hn
-    obtain ⟨hf, hn⟩ := List.nodup_cons.mp hn
-    obtain ⟨I, hi⟩ := ih (fun a ha => hd a (List.mem_cons_of_mem _ ha)) hn
-      (fun c hc => ht c (List.mem_cons_of_mem _ hc))
-    obtain ⟨s, hs⟩ := ht d.2 List.mem_cons_self
-    have hty := hd d List.mem_cons_self
-    rw [hs] at hty
-    obtain ⟨v, hv, he⟩ := decode hM d.1 s hty
-    refine ⟨fun x => if x = d.2.1 then v else I x, ?_⟩
-    intro a ha
-    rcases List.mem_cons.mp ha with rfl | ha
-    · simpa only [↓reduceIte] using And.intro (hs.trans hv) he
-    · have hne : a.2.1 ≠ d.2.1 := by
-        intro heq
-        apply hf
-        rw [← heq]
-        exact List.mem_map_of_mem (List.mem_map_of_mem ha)
-      simpa only [hne, ↓reduceIte] using hi a ha
-
-/-- Every well-formed Logos model satisfying the compared assertions yields
-a sorted assignment satisfying the original problem. -/
-theorem satisfiableText_of_agreement {sig q ds es text p M}
-    (hr : Cvc5.Reference.readText text = some p) (hl : Cvc5.lowerScript sig p = some q)
-    (hh : headsOk sig q) (hd : Declarations.valid ds) (hc : q.consts = ds.constants)
-    (ha : List.Forall₂ (fun t e => Agrees sig ds [] t (__eo_to_smt e)) q.formulas es)
-    (hM : model_wf M) (hall : Holds M es) : SmtLib.SatisfiableText smt text := by
-  let B := embedding hh M
-  have hg := Cvc5.Reference.ground_of_lower hr hl
-  obtain ⟨I, hi⟩ := project hM ds hd (hc ▸ hg.distinct) (hc ▸ hg.types)
-  let w : World M ds (encode ∘ I) := by
-    refine ⟨M, hM, rfl, rfl, ?_⟩
-    intro n ty c t h
-    exact (hi _ (lookup_mem h)).2
-  refine Cvc5.Reference.satisfiableText_of_model B hr hl (by
-    simp [B, embedding, encode, Model.true, model]) I ?_ ?_
-  · rw [hc]
-    intro c hm
-    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hm
-    exact (hi d hd).1
-  · intro t ht
-    obtain ⟨e, he, hagree⟩ := agrees_left ha ht
-    rw [hc]
-    refine (hagree M _ w .empty (by simp [Bound])).trans ?_
-    change some (Value.smt (__smtx_model_eval M (__eo_to_smt e))) = _
-    rw [hall e he]
-    simp [Model.true, model]
 
 end Noesis.LogosBridge

@@ -23,6 +23,16 @@ private def parametric := "(declare-datatypes ((P 1) (D 0) (U 0)) ((par (X) ((p 
 private def type := "(declare-datatypes ((Type 0)) (((a) (b)))) (declare-const x Type) (declare-const p Bool)"
 
 private def unsatCases : List (String × String) := [
+  ("falsehood", "(assert false)"),
+  ("integers", "(declare-const x Int) (declare-fun y () Int)
+    (assert (=> (and (> x 0) (> y 0)) (> (+ x y) 0))) (assert (< (- x (- y)) 1))
+    (assert (> x 0)) (assert (> y 0))"),
+  ("parallel let", "(declare-const p Bool) (declare-const q Bool)
+    (assert (let ((p q) (q p)) (and (not p) q))) (assert q)"),
+  ("nested let", "(declare-const p Bool)
+    (assert (let ((q p)) (let ((p false)) (and (not p) q)))) (assert (not p))"),
+  ("capture", "(declare-fun r (Int Int) Bool) (assert (forall ((x Int))
+    (let ((y x)) (forall ((x Int)) (r y x))))) (assert (not (r 1 2)))"),
   ("functions", "(declare-sort U 0) (declare-fun f (U) U) (declare-const a U)
     (assert (= (f a) a)) (assert (distinct (f (f a)) a))"),
   ("reals", "(declare-const x Real) (assert (< x 0.5)) (assert (> (* 2 x) 1))"),
@@ -115,6 +125,12 @@ private def unsatCases : List (String × String) := [
   ("instance for a tuple", boxes ++ " (assert (= (open (box (tuple 1 true))) (tuple 2 true)))")]
 
 private def satCases : List (String × String) := [
+  ("no assertions", ""),
+  ("unused constants", "(declare-const flag Bool) (declare-fun x () Int)"),
+  ("names in bars", "(declare-const |flag| Bool) (declare-const |a b| Int)
+    (assert (not flag)) (assert (= |a b| (- 2)))"),
+  ("parallel let model", "(declare-const x Int) (assert (= x 7))
+    (assert (let ((x 0) (y x)) (and (= y 7) (= x 0))))"),
   ("bit-vector model", "(declare-const x (_ BitVec 4)) (assert (= (bvadd x #x1) #x0))"),
   ("array model", "(declare-const a (Array Int Int)) (assert (= (select a 1) 2))"),
   ("model with a datatype called Type", type ++ " (assert (not p)) (assert true)"),
@@ -161,6 +177,14 @@ private def refused : List (String × String) := [
   ("missing component", "(assert (= ((_ tuple.select 2) (tuple 1 true)) 1)) (assert false)"),
   ("operator redeclared as tester", list ++ " (assert ((_ is head) nil)) (assert false)")]
 
+/-- Whole texts. -/
+private def refusedTexts : List (String × String) := [
+  ("empty text", ""),
+  ("no check-sat", "(set-logic ALL) (assert false)"),
+  ("check-sat-assuming", "(set-logic ALL) (check-sat-assuming (false))"),
+  ("only after the exit", "(set-logic ALL) (assert false) (exit) (check-sat)"),
+  ("name declared twice", "(set-logic ALL) (declare-const x Int) (declare-const |x| Bool) (check-sat)")]
+
 /-- Numerals are reals in these. -/
 private def realCases : List (String × String × Telos.Solver.Answer) := [
   ("numerals", "(declare-const x Real) (assert (< x 1)) (assert (> (* 2 x) 2))", .unsat),
@@ -174,9 +198,9 @@ private def realCases : List (String × String × Telos.Solver.Answer) := [
 private def script (body : String) (logic := "ALL") : String :=
   s!"(set-logic {logic}) {body} (check-sat)"
 
-private def check (name body : String) (expected : Telos.Solver.Answer) (logic := "ALL") :
-    IO Unit := do
-  match solve (script body logic) with
+private def check (name body : String) (expected : Telos.Solver.Answer) (logic := "ALL")
+    (u : Telos.Preprocess.UserOptions := {}) (viaSat := false) : IO Unit := do
+  match solve (script body logic) u viaSat with
   | .error msg => throw (IO.userError s!"{name}: {msg}")
   | .ok a =>
     unless a == expected do
@@ -193,6 +217,19 @@ private def mismatch (name body other : String)
     unless msg == expected do throw (IO.userError s!"{name}: unexpected error {msg}")
     IO.println s!"{name}: disagreement detected"
 
+/-- Telos records why it could not read an assertion and reads on. A later
+false must not turn that into an answer. -/
+private def checkUnreadable : IO Unit := do
+  let text := script "(declare-const p Bool) (assert (= p r)) (assert false)"
+  let .ok sc := Telos.Frontend.readScript text | throw (IO.userError "unreadable: bad script")
+  let [.error _, .ok _] := sc.assertions.map Telos.Frontend.Assertion.node
+    | throw (IO.userError "unreadable: expected a failed assertion followed by false")
+  let .error msg := Telos.Frontend.inputAssertions sc
+    | throw (IO.userError "unreadable: accepted an assertion that was not read")
+  unless msg.contains "unknown identifier r" do
+    throw (IO.userError s!"unreadable: unexpected error {msg}")
+  IO.println "unreadable assertion: rejected"
+
 /-- `y_n` stands for `2 ^ n` additions. -/
 private def nested (n : Nat) : String :=
   (List.range n).foldr (fun i body => s!"(let ((y{i + 1} (+ y{i} y{i}))) {body})") s!"(> y{n} 0)"
@@ -205,6 +242,17 @@ def main : IO Unit := do
     match solve (script body) with
     | .error _ => IO.println s!"{name}: rejected"
     | .ok a => throw (IO.userError s!"{name}: unexpected answer {repr a}")
+  for (name, text) in refusedTexts do
+    match solve text with
+    | .error _ => IO.println s!"{name}: rejected"
+    | .ok a => throw (IO.userError s!"{name}: unexpected answer {repr a}")
+  let choice := "(declare-const p Bool) (declare-const q Bool)
+    (assert (or p q)) (assert (or (not p) (not q)))"
+  check "via SAT" choice .sat (viaSat := true)
+  check "resource limit" choice .unknown (u := { rlimit := 1 }) (viaSat := true)
+  checkUnreadable
+  let query := fun x => s!"(declare-const p Bool) (declare-const q Bool) (assert p) (assert {x})"
+  mismatch "other variable" (query "(not q)") (query "(not p)")
   let bits := fun f => s!"(declare-const x (_ BitVec 4)) (assert (= ({f} x #x1) #x0))"
   mismatch "other operator" (bits "bvadd") (bits "bvsub")
   mismatch "signed comparison" (bits "bvadd" ++ "(assert (bvslt x #x1))")

@@ -1,10 +1,9 @@
 import Instances
-import TelosSolver
+import TelosFull.Main
 
 /-!
-# Telos answers about SMT-LIB text, for all theories the reader covers
+# Telos answers about SMT-LIB text
 
-`TelosSolver.lean` covers Booleans and integers with a meaning that does not use Logos.
 This file covers the theories of `probes/logos/Theories.lean`, whose meaning is Logos's.
 
 Telos's input assertions must be exactly the terms that `readProblem` reads. No CPC
@@ -16,8 +15,8 @@ the proof about Telos's parser does not cover the text.
 namespace Noesis.TelosTheories
 
 open Smtm SmtEval LogosTheories
-open Telos (Node TrueIn)
-open Telos.Frontend (Script inputAssertions)
+open Telos (Node TrueIn and_bool_iff and_true_iff)
+open Telos.Frontend (Script inputAssertions inputAssertions_bool inputNode_bool good_true and_good)
 open Telos.Preprocess (inputNode)
 open Telos.Solver (Answer)
 
@@ -81,6 +80,37 @@ def Correct (text : String) : Answer → Prop
 /-- The SMT term that Telos's theorem gives a node. -/
 def termOf (n : Node) : SmtTerm := __eo_to_smt n.toEo
 
+/-- Telos pads its input conjunction with two copies of true, even for
+zero or one assertion. Its typing and conjunction lemmas cover both cases. -/
+theorem input_iff {sc : Script} {ns : List Node} {M : SmtModel}
+    (hn : inputAssertions sc = .ok ns) (hw : model_wf M) :
+    TrueIn M (inputNode ns).toEo ↔ ∀ n ∈ ns, TrueIn M n.toEo := by
+  have hb := inputNode_bool (inputAssertions_bool hn)
+  have hsize : 2 ≤ (ns ++ [Node.mkTrue, Node.mkTrue]).toArray.size := by simp
+  constructor
+  · intro hv n hm
+    exact (and_good hw hsize ⟨hb, hv⟩ n (by simp [hm])).2
+  · intro hall
+    have hgood : ∀ n ∈ ns ++ [Node.mkTrue, Node.mkTrue], TrueIn M n.toEo := by
+      intro n hm
+      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with hm | rfl | rfl
+      · exact hall n hm
+      · exact (good_true M).2
+      · exact (good_true M).2
+    apply (and_true_iff _ hsize M hw ((and_bool_iff _ hsize).mp hb)).mpr
+    intro i hi
+    exact hgood _ (by simp)
+
+/-- Telos's theorem is about the assertions that Noesis compares. -/
+theorem input_satisfiability {sc : Script} {ns : List Node} {b : Bool}
+    (hn : inputAssertions sc = .ok ns) (h : sc.satisfiability b) :
+    smt_satisfiability (__eo_to_smt (inputNode ns).toEo) b := by
+  obtain ⟨ns', ht, he⟩ := h
+  rw [hn] at ht
+  cases ht
+  exact he
+
 theorem correct_of_equal {naming text instances p sc ns u viaSat answer}
     (hp : readProblem naming text instances = some p) (hn : inputAssertions sc = .ok ns)
     (he : ns.map termOf = p.assertions)
@@ -88,12 +118,12 @@ theorem correct_of_equal {naming text instances p sc ns u viaSat answer}
   have holds : ∀ {M : SmtModel}, model_wf M → (TrueIn M (inputNode ns).toEo ↔
       ∀ t ∈ p.assertions, __smtx_model_eval M t = .Boolean true) := by
     intro M hM
-    rw [TelosSolver.input_iff hn hM, ← he]
-    simp [LogosBridge.Holds, termOf]
+    rw [input_iff hn hM, ← he]
+    simp [TrueIn, termOf]
   cases answer with
   | unknown => trivial
   | unsat =>
-    have hu := TelosSolver.input_satisfiability hn (Telos.solve_unsat_correct hs)
+    have hu := input_satisfiability hn (Telos.solve_unsat_correct hs)
     refine unsatisfiableText hp fun W hW hall => ?_
     have hv := (holds hW).mpr hall
     unfold TrueIn at hv
@@ -102,7 +132,7 @@ theorem correct_of_equal {naming text instances p sc ns u viaSat answer}
       rw [hf W hW] at hv
       contradiction
   | sat =>
-    have ht := TelosSolver.input_satisfiability hn (Telos.solve_sat_correct hs)
+    have ht := input_satisfiability hn (Telos.solve_sat_correct hs)
     cases ht with
     | intro_true ht =>
       obtain ⟨M, hM, hv⟩ := ht

@@ -2,7 +2,7 @@
 
 ## Kairos request for reading reference assertions
 
-**Optional performance improvement.** The [Noesis reference checker](../probes/kairos/Reference.lean)
+**Optional performance improvement.** The [Noesis reference checker](../probes/kairos/KairosTheories.lean)
 already works with `Kairos.Soundness.correct___kairos_input`. The only terms
 Noesis needs to read back are `p.toLogos.assertions`. At
 [Kairos `7169328`](https://github.com/ajreynol/kairos/blob/71693286a469e6668909cd5fb28753a2088b4ea9/Kairos/Checker/Input.lean#L80-L115),
@@ -52,7 +52,7 @@ as `proof.cpc` and run `kairos --reference=problem.smt2 proof.cpc`. A minimal
 With cvc5 `a307c0f79e` and Kairos built against Logos `7d6ace3`, this returned
 `correct` for Boolean, integer and quantified predicate inputs. The same
 inputs with standalone CPC output failed the membership check.
-The [Noesis reference checker](spec.md#kairos-reference-checking) uses this proof format.
+The [Noesis reference checker](spec.md#theories-through-logos) uses this proof format.
 
 ## Logos: expose the proof parser's declarations for term comparison
 

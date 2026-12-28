@@ -13,6 +13,75 @@ run_cmd Lean.Elab.Command.liftCoreM do
   IO.println s!"check_correct axioms: {axioms}"
 
 private def positive : List (String × String × String) := [
+  ("names in bars",
+   "(set-logic QF_UF)
+(declare-const |flag| Bool)
+(assert |flag|)
+(assert (not |flag|))
+(check-sat)",
+   "(assume @p1 flag)
+(assume @p2 (not flag))
+(step @p3 false :rule contra :premises (@p1 @p2))"),
+  ("let",
+   "(set-logic QF_UF)
+(declare-const p Bool)
+(declare-const q Bool)
+(assert (let ((s (or p q))) (not s)))
+(assert p)
+(check-sat)",
+   "(define @t1 () (or p q))
+(assume @p1 (not @t1))
+(assume @p2 p)
+(step @p3 :rule cnf_or_neg :args (@t1 0))
+(step @p4 :rule resolution :premises (@p3 @p2) :args (false p))
+(step @p5 false :rule contra :premises (@p4 @p1))"),
+  ("integers",
+   "(set-logic QF_LIA)
+(declare-const x Int)
+(declare-fun y () Int)
+(assert (< (- x y) 0))
+(assert (>= x y))
+(check-sat)",
+   "(define @t1 () (- x y))
+(define @t2 () (>= x y))
+(define @t3 () (+ x (* -1 y)))
+(define @t4 () (>= @t1 0))
+(assume @p1 (< @t1 0))
+(assume @p2 @t2)
+(step @p3 :rule refl :args (0))
+(step @p4 :rule arith_poly_norm :args ((= @t1 @t3)))
+(step @p5 :rule cong :premises (@p4 @p3) :args (@t4))
+(step @p6 :rule cong :premises (@p5) :args ((not @t4)))
+(step @p7 :rule arith-elim-lt :args (@t1 0))
+(step @p8 :rule trans :premises (@p7 @p6))
+(step @p9 :rule eq_resolve :premises (@p1 @p8))
+(step @p10 :rule arith_poly_norm :args ((= (* 1 @t1) (* 1 (- @t3 0)))))
+(step @p11 :rule arith_poly_norm_rel :premises (@p10) :args ((= @t2 (>= @t3 0))))
+(step @p12 :rule eq_resolve :premises (@p2 @p11))
+(step @p13 false :rule contra :premises (@p12 @p9))"),
+  ("parallel let",
+   "(set-logic QF_UF)
+(declare-const p Bool)
+(declare-const q Bool)
+(assert (let ((p q) (q p)) (and (not p) q)))
+(assert q)
+(check-sat)",
+   "(assume @p1 (and (not q) p))
+(assume @p2 q)
+(step @p3 :rule and_elim :premises (@p1) :args (0))
+(step @p4 false :rule contra :premises (@p2 @p3))"),
+  ("nested let",
+   "(set-logic QF_UF)
+(set-info :status unsat)
+(declare-const p Bool)
+(assert (let ((q p)) (let ((p false)) (and (not p) q))))
+(assert (not p))
+(check-sat)
+(exit)",
+   "(assume @p1 (and (not false) p))
+(assume @p2 (not p))
+(step @p3 :rule and_elim :premises (@p1) :args (1))
+(step @p4 false :rule contra :premises (@p3 @p2))"),
   ("functions",
    "(set-logic ALL)
 (declare-sort U 0) (declare-fun f (U) U) (declare-const a U)
@@ -547,6 +616,12 @@ private def refuse (name problem proof reason : String) : IO Unit := do
 
 def main : IO Unit := do
   for (name, problem, proof) in positive do checkPair name problem proof true
+  -- The proof need not use every assertion.
+  let some (_, bars, proof) := positive.head? | throw (IO.userError "no fixture")
+  checkPair "unused assertion" (bars.replace "(check-sat)" "(assert true) (check-sat)") proof true
+  checkPair "unused ill-sorted assertion" (bars.replace "(check-sat)" "(assert 1) (check-sat)") proof false
+  checkPair "no query" (bars.replace "(check-sat)" "") proof false
+  checkPair "no refutation" bars "(assume @p1 flag)" false
   mismatch "other constant" "bit-vectors" (·.replace "#b0001" "#b0000")
   mismatch "other operator" "bit-vectors" (·.replace "bvult" "bvslt")
   mismatch "other string" "strings" (·.replace "\"ab\"" "\"abc\"")

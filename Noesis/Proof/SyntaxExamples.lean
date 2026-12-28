@@ -1,6 +1,5 @@
 import Noesis.Proof.ProblemAgrees
 import Noesis.Proof.ProofReader
-import Noesis.Proof.BoolInt
 
 /-! # Concrete grammar examples, checked by the kernel -/
 
@@ -20,20 +19,14 @@ example :
 example : Problem.readText Scope.initial "(assert (let () false)) (check-sat)" = none := by
   decide +kernel
 
-example : (Cvc5.readText "(set-logic QF_UF) (assert (let () false)) (check-sat)").isNone := by
-  decide +kernel
-
 /-- Grammar checks also apply in unused bindings, metadata and sort positions. -/
 example : ["(assert (let ((unused (f))) true))", "(assert (exists () false))",
     "(assert (forall ((x)) true))", "(declare-const x (Array))", "(set-logic)",
     "(set-info :status sat extra)", "(set-option bad true)", "(assert 007)", "(assert 1/2)"].all
     (fun s => (SmtLib.Syntax.readProblem (s ++ "(check-sat)")).isNone) := by decide +kernel
 
-/-- The problem grammar covers the first query. The cvc5 model checks the
-whole script and requires exactly one query. -/
-example :
-    (SmtLib.Syntax.readProblem "(check-sat) (check-sat)").isSome ∧
-    (Cvc5.readText "(set-logic QF_UF) (check-sat) (check-sat)").isNone := by decide +kernel
+/-- The problem grammar covers the first query. -/
+example : (SmtLib.Syntax.readProblem "(check-sat) (check-sat)").isSome := by decide +kernel
 
 /-- The grammar has a production for define-fun even though the generic
 reader into signature terms does not implement it yet. -/
@@ -87,19 +80,3 @@ example :
     some ⟨[], [Eunoia.app2 "or" (.const "true") (.const "false")]⟩ := by decide +kernel
 
 end Noesis.SyntaxExamples
-
-namespace Noesis.Cvc5.Reference
-
-/-- The integration checks the entire script, including unused assertions
-and the suffix after the first query. -/
-example : ["(check-sat) (exit) (check-sat)", "(check-sat) (assert true)",
-    "(check-sat-assuming ())", "(assert false) (assert 1) (check-sat)",
-    "(declare-fun f (Int) Bool) (check-sat)", "(assert (< 0 1 2)) (check-sat)",
-    "(assert (distinct 0 1)) (check-sat)", "(assert (let () true)) (check-sat)"].all
-    (fun s => (readText ("(set-logic QF_UFLIA)" ++ s)).isNone) := by decide +kernel
-
-example : (readText "(set-logic QF_LIA) (declare-fun x () Int)
-    (assert (let ((x 0) (y x)) (and (= x 0) (>= (+ y 1 2) x)))) (check-sat) (exit)").isSome :=
-  by decide +kernel
-
-end Noesis.Cvc5.Reference

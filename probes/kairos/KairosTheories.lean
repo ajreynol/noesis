@@ -1,4 +1,4 @@
-import KairosBridge
+import KairosVerification.Soundness
 import Instances
 import Asserted
 import Kairos.Parser

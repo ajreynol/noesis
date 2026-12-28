@@ -2,27 +2,45 @@
 
 **Noesis is still in development.**
 
-Noesis connects solver and proof checker answers to the **original input
-text**. It targets SMT-LIB problems and the CPC proofs that cvc5 emits in
-safe mode. Telos, Eremos and Kairos prove results about parsed terms. Noesis
-reads the input independently and checks that the terms agree. Lean proves what
-each successful Noesis call means.
+Solvers and proof checkers prove results about the terms that their parsers build. If a
+parser misreads a file, the result is right for those terms and wrong for the file. Noesis closes
+this gap: it proves in Lean that an answer holds for the **original text** of an SMT-LIB problem.
 
-| Input to Noesis | Result | What Lean proves |
+1. **Noesis defines how a file is read:** its grammar, names, scopes, binders, sorts and
+   commands. What an operator such as `bvadd` means comes from
+   [Logos](https://github.com/cvc5/logos), the reference semantics.
+2. **Noesis has its own reader, with a proof** that every term it builds has the meaning of the text.
+3. **The tool must have read the same terms.** For most texts, Lean proves this about
+   the parsers of Telos and Eremos. For the others, and for Kairos, Noesis compares the terms of each file.
+
+The target is what [cvc5's safe mode](docs/spec.md#scope) accepts.
+
+| Input | Result | What Lean proves |
 | --- | --- | --- |
-| SMT-LIB problem | [Telos `sat`](probes/telos/TelosSolver.lean#L136) | Some assignment gives each constant a value of its declared sort and makes every assertion true. |
-| SMT-LIB problem | [Telos `unsat`](probes/telos/TelosSolver.lean#L132) | Every assertion has a value under every assignment of the declared sorts, and no such assignment satisfies them all. |
-| SMT-LIB problem and reference CPC proof | [Kairos accepts](probes/kairos/Reference.lean) | The same `unsat` conclusion holds for the problem, even if the proof uses only some assertions. |
-| Standalone CPC proof | [Kairos accepts](probes/kairos/Standalone.lean) | The assumptions written in the proof cannot all hold in any well-formed Logos model of the supplied signature. |
+| SMT-LIB problem | [Telos](probes/telos/TelosAnswers.lean) or [Eremos](probes/eremos/EremosAnswers.lean) answers `sat` | Some model gives each declared symbol a value of its sort and makes every assertion true. |
+| SMT-LIB problem | [Telos](probes/telos/TelosAnswers.lean) or [Eremos](probes/eremos/EremosAnswers.lean) answers `unsat` | Every assertion has a value in every model, and no model makes them all true. |
+| SMT-LIB problem and its CPC proof | [Kairos accepts](probes/kairos/KairosTheories.lean) | The same as for `unsat`, even if the proof uses only some assertions. |
+| CPC proof alone | [Kairos accepts](probes/kairos/Standalone.lean) | The assumptions written in the proof cannot all hold. This covers [few operators](docs/spec.md#standalone-cpc-reader) so far. |
 
-The problem results cover [one query over Boolean and integer constants](docs/spec.md#shared-problem-fragment).
-An error or `unknown` gives no verdict. The [standalone proof reader](docs/spec.md#standalone-cpc-reader)
-has its own scope. These guarantees require the Noesis checks in addition
-to the upstream solver or checker verdict.
+An error or `unknown` gives no verdict. These guarantees need the Noesis checks, not only the
+answer of the tool. The specification says [what they cover](docs/spec.md#theories-through-logos),
+which includes reals, functions, arrays, bit-vectors, strings, sequences, sets, datatypes and
+quantifiers, and [what is missing](docs/spec.md#what-comes-next).
 
-## Where the languages are defined
+## Where things are
 
-Start with the BNF and Lean definitions for [SMT-LIB problems](Noesis/SmtLib/Syntax.lean)
+| Folder | What it has |
+| --- | --- |
+| [`Noesis/`](Noesis/) | the definitions of the SMT-LIB, Eunoia and CPC formats, and readers for them. It needs only Lean |
+| [`probes/logos/`](probes/logos/) | the [table](probes/logos/Theories.lean) that says which Logos operator each SMT-LIB name stands for, and the [verified reader](probes/logos/Reader.lean) of problems |
+| [`probes/telos/`](probes/telos/), [`probes/eremos/`](probes/eremos/) | the proofs about the parsers and answers of these solvers |
+| [`probes/kairos/`](probes/kairos/) | the proofs about the checks of CPC proofs |
+| the rest of [`probes/`](probes/) | tests against Ethos, and a count of the lines that have to be trusted |
+
+The results are in `probes/` and not in `Noesis/` because they need a build of the tool and of Logos.
+
+To review the definitions, start with the BNF and Lean definitions for
+[SMT-LIB problems](Noesis/SmtLib/Syntax.lean)
 and [Eunoia signatures and proofs](Noesis/Eunoia/Syntax.lean). Both use
 [`Lexer.Reads`](Noesis/Lexer.lean) for tokens and parentheses. The
 [review guide](docs/frontend.md#31-concrete-grammars) traces the grammar
@@ -37,12 +55,6 @@ Lean version pinned in [`lean-toolchain`](lean-toolchain).
 lake build Noesis noesis
 ```
 
-To inspect the typed assertions of an example problem, run
-
-```sh
-.lake/build/bin/noesis cvc5 docs/examples/sat.smt2
-```
-
 ### Try both solver answers
 
 The [two example problems](docs/spec.md#why-the-input-text-matters) differ
@@ -50,14 +62,12 @@ by one symbol. Both assert `p`. The first also asserts `(not q)`, so
 `p = true` and `q = false` work. The second asserts `(not p)`, making
 the assertions contradictory.
 
-Build [Telos's verification project](docs/spec.md#telos-solving) through
-`TelosFull` and set the paths to its verification directory and the
-[flattened CPC signature](docs/spec.md#safe-mode-baseline).
+Build [Telos's verification project](docs/spec.md#theories-through-logos) through
+`TelosFull` and give the path to its verification directory.
 
 ```sh
 telos=/path/to/telos/verification
-sig=/path/to/Cpc.eo
-probes/telos/run.sh "$telos" solve "$sig" docs/examples/sat.smt2 docs/examples/unsat.smt2
+probes/telos/run.sh "$telos" theories solve docs/examples/sat.smt2 docs/examples/unsat.smt2
 ```
 
 ```text
@@ -65,42 +75,25 @@ docs/examples/sat.smt2: sat
 docs/examples/unsat.smt2: unsat
 ```
 
+The first run compiles the proofs, which can take a few minutes. Later runs reuse them.
+[Eremos](docs/spec.md#eremos) works in the same way.
+
+```sh
+probes/eremos/run.sh /path/to/eremos/verification solve docs/examples/sat.smt2 docs/examples/unsat.smt2
+```
+
 ### Check the contradiction with Kairos
 
-The [Kairos integration](docs/spec.md#kairos-reference-checking) requires
-Kairos's verification build and the same signature. The included proof was
+This needs Kairos's verification build. The included proof was
 generated with [`--proof-print-reference`](docs/upstream-requests.md#generating-a-proof-for-reference-checking).
 
 ```sh
 kairos=/path/to/kairos/verification
-sig=/path/to/Cpc.eo
-probes/kairos/run.sh "$kairos" reference "$sig" docs/examples/unsat.smt2 docs/examples/unsat-reference.cpc
+probes/kairos/run.sh "$kairos" theories check docs/examples/unsat.smt2 docs/examples/unsat-reference.cpc
 ```
 
 This verifies that `unsat.smt2` is unsatisfiable. Replacing it with
 `sat.smt2` makes the check fail because the proof assumes `(not p)`.
-
-### More theories
-
-Both tools also work on problems with reals, functions, arrays, bit-vectors,
-strings, sequences, sets, tuples, datatypes and quantifiers. These results take the
-meaning of the operators from Logos. The specification explains
-[what they prove and what they trust](docs/spec.md#theories-through-logos).
-
-```sh
-probes/telos/run.sh "$telos" theories solve problem.smt2
-probes/kairos/run.sh "$kairos" theories check problem.smt2 proof.cpc
-```
-
-The first run compiles the proofs, which can take a few minutes. Later runs reuse them.
-
-The same reader checks answers of [Eremos](docs/spec.md#eremos) about Booleans,
-integers, reals, bit-vectors, strings, regular expressions, arrays, datatypes, declared sorts,
-functions and quantifiers.
-
-```sh
-probes/eremos/run.sh /path/to/eremos/verification solve problem.smt2
-```
 
 ## The name
 
